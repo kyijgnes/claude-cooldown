@@ -114,7 +114,10 @@ object BuddyPack {
         }
     }
 
-    /** 사용량 → 기분: 한도 다 참(5시간·주간) `잠` · 5시간 80% 넘음 `허둥` · 5시간 한도가 막 풀림 `풀림:<시각>` · 그 밖 "". */
+    /**
+     * 사용량 → 기분 네 단계(+ 축하, 설계 3-5): 한도 다 참(5시간·주간) `잠` · 5시간 80% 이상 `허둥` ·
+     * 5시간 50% 이상 `보통` · 그 밖 `여유` · 5시간 한도가 막 풀림 `풀림:<시각>`. 주간은 「잠」에만 쓴다(v0.64).
+     */
     fun moodOf(raw: Snapshot, now: Long): String {
         val five = raw.five.resetAt
         // 폰은 PC 가 새 값을 보낼 때까지 지난 창의 값을 들고 있다. 그 창이 끝난 지 10분 안이면 막 풀린 것
@@ -126,11 +129,38 @@ object BuddyPack {
         return when {
             worst >= 99.5f -> "잠"
             (s.five.pct ?: 0f) >= 80f -> "허둥"          // 주간은 높아도 뛰지 않는다
-            else -> ""
+            (s.five.pct ?: 0f) >= 50f -> "보통"
+            else -> "여유"
         }
     }
 
     private const val JUST_RESET_MS = 10 * 60_000L
+
+    // ---------------------------------------------------------------- 새 동작 · 놀이 칸 (2026-12-02)
+
+    /**
+     * 옛 팩인가 — 폰이 새로 쓰기 시작한 동작 아홉(`Buddy.NEW_MOTIONS`) 가운데 하나도 없으면 참.
+     * 캐릭터 화면이 이름 아래에 `새 동작 그림 9개 없음 · PC 에서 팩 다시 만들기` 한 줄을 둔다. 놀이는 빌린 그림으로 다 된다.
+     */
+    fun lacksNewMotions(ch: Buddy.Character): Boolean = Buddy.NEW_MOTIONS.none { it in ch.motions }
+
+    /** 놀이 칸 칩 이름 — 칩 이름이 곧 하는 법이다. `Mascot.onPlay` 가 이 이름으로 알린다. */
+    val PLAYS = listOf("톡", "두 번 톡", "쓸기", "끌기", "던지기", "기울이기", "흔들기", "거꾸로")
+
+    private const val K_PLAYED = "played"
+
+    /** 해 본 놀이 (앱을 다시 켜도 남는다). */
+    fun played(ctx: Context): Set<String> =
+        prefs(ctx).getStringSet(K_PLAYED, null)?.filter { it in PLAYS }?.toSet() ?: emptySet()
+
+    /** 해 본 놀이 하나를 남긴다. 처음 해 본 것이면 참(칩을 채울 때). */
+    fun markPlayed(ctx: Context, play: String): Boolean {
+        if (play !in PLAYS) return false
+        val now = played(ctx)
+        if (play in now) return false
+        prefs(ctx).edit().putStringSet(K_PLAYED, HashSet(now + play)).apply()
+        return true
+    }
     private const val MOOD_EVERY_MS = 5_000L
 
     // ---------------------------------------------------------------- 가져오기
