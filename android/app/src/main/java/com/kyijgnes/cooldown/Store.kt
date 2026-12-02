@@ -13,6 +13,7 @@ object Store {
     private const val K_URL = "url"
     private const val K_KEY = "key"
     private const val K_NOTIFY = "notify"
+    private const val K_ASKED_NOTIFY = "asked_notify"
     private const val K_FIVE_PCT = "five_pct"
     private const val K_FIVE_RESET = "five_reset"
     private const val K_WEEK_PCT = "week_pct"
@@ -80,6 +81,16 @@ object Store {
 
     fun setNotifyOn(ctx: Context, on: Boolean) {
         prefs(ctx).edit().putBoolean(K_NOTIFY, on).apply()
+    }
+
+    /**
+     * 연결 뒤 홈에서 시스템 알림 권한 창을 **한 번** 띄웠나 (안드로이드 13+).
+     * 스위치 기본값이 켜짐이라, 안 물으면 새로 깐 사람은 상태바에 아무것도 안 뜬다.
+     */
+    fun askedNotify(ctx: Context): Boolean = prefs(ctx).getBoolean(K_ASKED_NOTIFY, false)
+
+    fun setAskedNotify(ctx: Context) {
+        prefs(ctx).edit().putBoolean(K_ASKED_NOTIFY, true).apply()
     }
 
     // ---------------------------------------------------------------- 마지막 값

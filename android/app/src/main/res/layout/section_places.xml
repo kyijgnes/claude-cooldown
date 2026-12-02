@@ -1,0 +1,131 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 「보이는 곳」 칸: 이 앱의 값이 앱 밖 어디에 뜨나 (PlacesSection).
+     홈 게이지 아래에 <include> 로 선다. 설정으로 옮기려면 include 한 줄만 옮긴다. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical">
+
+    <TextView
+        style="@style/Section"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="보이는 곳" />
+
+    <LinearLayout
+        style="@style/Card"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingHorizontal="0dp">
+
+        <!-- 상태바·잠금화면·AOD: 한 알림 하나라 스위치도 하나 -->
+        <LinearLayout
+            android:id="@+id/place_notify"
+            style="@style/Row"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingHorizontal="16dp">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="상태바·잠금화면·AOD"
+                android:textColor="@color/title"
+                android:textSize="16sp" />
+
+            <TextView
+                android:id="@+id/place_notify_value"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:text="알림 권한 꺼짐"
+                android:textColor="@color/red"
+                android:textSize="14sp"
+                android:visibility="gone" />
+
+            <Switch
+                android:id="@+id/place_notify_switch"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:contentDescription="상태바·잠금화면·AOD" />
+        </LinearLayout>
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginHorizontal="16dp"
+            android:background="@color/line" />
+
+        <LinearLayout
+            android:id="@+id/place_widget"
+            style="@style/Row"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingHorizontal="16dp">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="홈 화면 위젯"
+                android:textColor="@color/title"
+                android:textSize="16sp" />
+
+            <TextView
+                android:id="@+id/place_widget_value"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:text="없음"
+                android:textColor="@color/label"
+                android:textSize="14sp" />
+
+            <ImageView
+                android:layout_width="24dp"
+                android:layout_height="24dp"
+                android:layout_marginStart="4dp"
+                android:importantForAccessibility="no"
+                android:src="@drawable/ic_chevron" />
+        </LinearLayout>
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginHorizontal="16dp"
+            android:background="@color/line" />
+
+        <LinearLayout
+            android:id="@+id/place_wallpaper"
+            style="@style/Row"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingHorizontal="16dp">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="배경화면"
+                android:textColor="@color/title"
+                android:textSize="16sp" />
+
+            <TextView
+                android:id="@+id/place_wallpaper_value"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:text="안 씀"
+                android:textColor="@color/label"
+                android:textSize="14sp" />
+
+            <ImageView
+                android:layout_width="24dp"
+                android:layout_height="24dp"
+                android:layout_marginStart="4dp"
+                android:importantForAccessibility="no"
+                android:src="@drawable/ic_chevron" />
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>

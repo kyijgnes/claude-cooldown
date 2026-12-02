@@ -21,11 +21,13 @@ import com.kyijgnes.cooldown.work.RefreshWorker
 import com.kyijgnes.cooldown.work.ResetAlarm
 
 /**
- * 홈 — **지금 값만** 본다. 손댈 것(PC 연결·알림·배경화면)은 전부 `SettingsActivity` 로 갔다.
+ * 홈 (docs/모바일 UI 설계.md 4-1·4-2). 위에서 아래로 지금 값 → 「보이는 곳」(`PlacesSection`) → 설정.
  *
- * ★ **PC 가 연결 안 돼 있으면 그것부터 하게 만든다** — 숫자가 있을 자리에
- *   [PC 연결하기] 가 대신 서고, 앱을 켤 때 한 번은 옵션 화면으로 곧장 보낸다.
- *   연결 전에는 새로고침할 것도 없다.
+ * ★ **PC 가 연결 안 돼 있으면 그것부터 하게 만든다.** 게이지·상태 줄·보이는 곳 대신
+ *   `PC 연결 전` 카드와 [PC 연결하기] 가 서고, 앱을 켤 때 한 번은 PC 연결 화면(`ConnectActivity`)으로
+ *   곧장 보낸다. 연결 전에는 새로고침할 것도 없다.
+ * ★ 연결된 뒤 홈으로 돌아오면 시스템 알림 권한 창을 **한 번만** 띄운다(`Store.askedNotify`).
+ *   알림 스위치 기본값이 켜짐이라 안 물으면 안드로이드 13+ 에서 상태바에 아무것도 안 뜬다.
  *
  * 제목 옆에 클로디가 산다(`ClaudiView`). **기절시키면 알이 굴러 나오고, 깨면 게이지 자리가
  * 공룡 점프 판이 된다**(새 화면을 띄우지 않는다). ✕ · 뒤로 가기 · 20초 그대로 두면 게이지로 돌아온다.
@@ -37,6 +39,10 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var connect: Button
     private lateinit var refresh: Button
+    private lateinit var statusRow: View
+    private lateinit var unpaired: View
+    private lateinit var placesBox: View
+    private lateinit var places: PlacesSection
     private lateinit var newVersion: Button
     private lateinit var claudi: ClaudiView
     private lateinit var stage: FrameLayout
@@ -50,9 +56,13 @@ class MainActivity : Activity() {
     /** 이번에 앱을 켠 뒤 연결 화면으로 한 번 보냈나 (계속 튕겨 나가지 않게). */
     private var sentToPair = false
 
+    /** 새로고침이 도는 중 (단추 글자 `불러오는 중`, 못 누름). */
+    private var loading = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+        Ui.fitBars(findViewById(R.id.root))
 
         gauge = findViewById(R.id.gauge)
         status = findViewById(R.id.status)
@@ -60,11 +70,17 @@ class MainActivity : Activity() {
         refresh = findViewById(R.id.refresh)
         claudi = findViewById(R.id.claudi)
         stage = findViewById(R.id.stage)
+        statusRow = findViewById(R.id.statusRow)
+        unpaired = findViewById(R.id.unpaired)
+        placesBox = findViewById(R.id.places)
+        places = PlacesSection(this, placesBox)
         claudi.mascot.onHatch = { startGame() }
 
-        connect.setOnClickListener { openOptions() }
+        connect.setOnClickListener { openConnect() }
         refresh.setOnClickListener { reload() }
-        findViewById<Button>(R.id.options).setOnClickListener { openOptions() }
+        // 오류일 때 상태 줄을 누르면 PC 연결 화면으로 (그때만 누를 수 있다. showValues)
+        status.setOnClickListener { openConnect() }
+        findViewById<View>(R.id.options).setOnClickListener { openOptions() }
         newVersion = findViewById(R.id.newVersion)
         newVersion.setOnClickListener { startUpdate() }
 
@@ -108,11 +124,33 @@ class MainActivity : Activity() {
         if (!Store.paired(this)) {
             if (!sentToPair) {
                 sentToPair = true
-                openOptions()
+                openConnect()
             }
             return
         }
+        askNotifyOnce()
         reload()
+    }
+
+    /**
+     * 연결된 상태로 홈에 왔을 때 시스템 알림 권한 창을 한 번 (앱 문구 없음).
+     * 안드로이드 13+ · 알림 스위치 켜짐 · 권한 없음 · 아직 안 물어봄, 넷 다일 때만.
+     */
+    private fun askNotifyOnce() {
+        if (Build.VERSION.SDK_INT < 33) return
+        if (!Store.notifyOn(this) || Store.askedNotify(this)) return
+        if (PlacesSection.notificationsAllowed(this)) return
+        Store.setAskedNotify(this)
+        PlacesSection.askNotificationPermission(this)
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == PlacesSection.REQ_NOTIFY) places.onPermissionResult()
     }
 
     // ---------------------------------------------------------------- 공룡 점프
@@ -195,23 +233,43 @@ class MainActivity : Activity() {
         startActivity(Intent(this, SettingsActivity::class.java))
     }
 
+    private fun openConnect() {
+        startActivity(Intent(this, ConnectActivity::class.java))
+    }
+
     // ---------------------------------------------------------------- 화면
 
     private fun showValues() {
         val paired = Store.paired(this)
-        connect.visibility = if (paired) View.GONE else View.VISIBLE
-        refresh.visibility = if (paired) View.VISIBLE else View.GONE
+        unpaired.visibility = if (paired) View.GONE else View.VISIBLE
+        statusRow.visibility = if (paired) View.VISIBLE else View.GONE
+        placesBox.visibility = if (paired) View.VISIBLE else View.GONE
         gauge.visibility = when {
             board != null -> if (paired) View.INVISIBLE else View.GONE   // 판이 그 자리를 쓰는 중
             paired -> View.VISIBLE
             else -> View.GONE
         }
 
-        if (paired) drawGauge()
-        status.text = statusLine()
+        if (paired) {
+            drawGauge()
+            val err = Store.error(this).isNotEmpty()
+            status.text = statusLine(this)
+            status.setTextColor(getColor(if (err) R.color.red else R.color.label))
+            status.isClickable = err
+            places.show()
+        }
+        refresh.isEnabled = !loading
+        refresh.alpha = if (loading) 0.4f else 1f
+        refresh.text = if (loading) "불러오는 중" else "새로고침"
+
         val ver = NewVersion.pending(this)
         newVersion.visibility = if (ver != null) View.VISIBLE else View.GONE
-        if (ver != null) newVersion.text = Updater.label(ver)
+        if (ver != null) {
+            newVersion.text = Updater.label(ver)
+            // 연결 전에는 [PC 연결하기] 가 본동작이다. 채운 단추는 한 화면에 하나만
+            newVersion.setBackgroundResource(if (paired) R.drawable.btn_primary else R.drawable.btn_secondary)
+            newVersion.setTextColor(getColor(if (paired) R.color.bg else R.color.title))
+        }
     }
 
     private fun drawGauge() {
@@ -225,24 +283,18 @@ class MainActivity : Activity() {
         gauge.setImageBitmap(GaugeRenderer.wide(this, w, (w * 0.32f).toInt(), snap, now, card = false))
     }
 
-    private fun statusLine(): String {
-        if (!Store.paired(this)) return "PC 와 연결하면 사용량이 보입니다"
-        val err = Store.error(this)
-        val fetched = Store.fetchedAt(this)
-        val clock = if (fetched > 0) DateFormat.getTimeFormat(this).format(fetched) else "--:--"
-        if (err.isNotEmpty()) return "$err · $clock 시도"
-        val snap = Store.snapshot(this)
-        val head = "$clock 갱신"
-        val age = snap.ageText(System.currentTimeMillis())
-        return if (age.isEmpty()) head else "$head · $age"
-    }
-
     // ---------------------------------------------------------------- 동작
 
     private fun reload() {
+        if (loading) return
+        loading = true
+        showValues()
         Thread {
             Refresher.refresh(this)
-            runOnUiThread { if (!isFinishing) showValues() }
+            runOnUiThread {
+                loading = false
+                if (!isFinishing) showValues()
+            }
         }.start()
     }
 
@@ -268,13 +320,32 @@ class MainActivity : Activity() {
     private fun takePairFrom(intent: Intent?) {
         if (Store.applyPairUri(this, intent?.data)) {
             Toast.makeText(this, "PC 와 연결됐어요", Toast.LENGTH_SHORT).show()
-            sentToPair = true   // QR 로 방금 붙였다 — 옵션으로 보낼 필요 없다
+            sentToPair = true   // QR 로 방금 붙였다. 연결 화면으로 보낼 필요 없다
             reload()
         }
     }
 
-    private companion object {
-        const val DINO_PREFS = "dino"
-        const val DINO_BEST = "best"
+    companion object {
+        private const val DINO_PREFS = "dino"
+        private const val DINO_BEST = "best"
+
+        /**
+         * 상태 줄 한 줄. 평소 `12:30 갱신 · PC 값 3시간 전`, 오류면 `PC 기록 없음 · 12:30 시도`.
+         * 홈과 PC 연결 화면이 같이 쓴다.
+         */
+        fun statusLine(ctx: android.content.Context): String {
+            val err = Store.error(ctx)
+            return if (err.isNotEmpty()) "$err · ${timeLine(ctx)}" else timeLine(ctx)
+        }
+
+        /** 오류 문구를 뺀 시각 줄: `12:30 갱신 · PC 값 3시간 전`, 오류면 `12:30 시도`. */
+        fun timeLine(ctx: android.content.Context): String {
+            val fetched = Store.fetchedAt(ctx)
+            val clock = if (fetched > 0) DateFormat.getTimeFormat(ctx).format(fetched) else "--:--"
+            if (Store.error(ctx).isNotEmpty()) return "$clock 시도"
+            val head = "$clock 갱신"
+            val age = Store.snapshot(ctx).ageText(System.currentTimeMillis())
+            return if (age.isEmpty()) head else "$head · $age"
+        }
     }
 }
