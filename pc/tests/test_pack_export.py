@@ -107,3 +107,24 @@ def test_user_pack_untouched(root, tmp_path):
     ex.export(str(tmp_path / "x.zip"), root=root)
     after = {p: os.path.getmtime(os.path.join(dp, p)) for dp, _d, fs in os.walk(root) for p in fs}
     assert before == after
+
+
+NEW_MOTIONS = ("어질", "헤롱", "끌림", "날아감", "헉헉", "꽈당", "허우적", "간지럼", "먹기")
+
+
+def test_phone_motions_are_27_and_all_known():
+    assert len(ex.PHONE_MOTIONS) == 27 and len(set(ex.PHONE_MOTIONS)) == 27
+    assert set(NEW_MOTIONS) <= set(ex.PHONE_MOTIONS)
+    assert ex.motions() == list(ex.PHONE_MOTIONS)  # PC 가 아는 이름이라 하나도 안 빠진다
+    assert ex.FORMAT == 1
+
+
+def test_new_motions_baked_with_borrowed_pictures(root, tmp_path):
+    """그림은 서기·놀람뿐이어도 새 동작 아홉이 빌린 그림·씹는 장면으로 들어간다."""
+    _z, m = _read(ex.export(str(tmp_path / "x.zip"), ["떡"], root=root))
+    assert m["형식"] == 1
+    table = m["캐릭터"][0]["동작"]
+    for mo in NEW_MOTIONS:
+        assert table.get(mo), mo
+        assert table[mo][0]["ms"], mo
+    assert len(table["먹기"][0]["ms"]) > 1  # 서기 그림을 씹는 장면으로 구움
