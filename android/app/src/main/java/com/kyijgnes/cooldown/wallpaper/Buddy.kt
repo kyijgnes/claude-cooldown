@@ -94,7 +94,9 @@ class Buddy(val character: Character) {
      */
     fun update(want: String, seq: Int, f: Int) {
         val cur = clip
-        val playing = cur != null && motion in INTERACT && (f - startF) * FRAME_MS < minOf(cur.total.toLong(), HOLD_MAX_MS)
+        // 이어지는 상호작용(끌림·날아감·어질…)은 입력이 끝나면 곧바로 다음 것으로 넘어간다 (붙잡지 않는다)
+        val playing = cur != null && motion in INTERACT && motion !in CONTINUOUS &&
+            (f - startF) * FRAME_MS < minOf(cur.total.toLong(), HOLD_MAX_MS)
         when {
             want == motion && want in INTERACT && seq != this.seq -> start(want, f, keep = true)  // 또 눌렀다: 처음부터
             want == motion -> {
@@ -129,8 +131,11 @@ class Buddy(val character: Character) {
     /**
      * 그린다. 발 가운데가 (`footX`,`footY`), 서 있는 키가 `height` px. `dir` 은 보는 쪽(-1 왼쪽 / 1 오른쪽).
      * 그림 칸의 바닥 가운데가 발 자리다(PC 가 바닥 가운데로 맞춰 굽는다).
+     * `lean` 은 **기우뚱**(발을 붙인 채 비스듬히, 키 1 에 대한 머리 쪽 가로 밀림, 양수면 머리가 오른쪽으로),
+     * `squash` 는 세로로 눌리는 정도(0~1, 먹기 그림이 없는 옛 팩의 씹기·꽈당 눌림).
      */
-    fun draw(c: Canvas, footX: Float, footY: Float, height: Float, dir: Int, f: Int, alpha: Int = 255) {
+    fun draw(c: Canvas, footX: Float, footY: Float, height: Float, dir: Int, f: Int, alpha: Int = 255,
+             lean: Float = 0f, squash: Float = 0f) {
         val cl = clip ?: return
         val bmp = Sheets.get(cl.file) ?: return
         val i = cl.frameAt((f - startF) * FRAME_MS, motion in ONCE)
@@ -139,12 +144,21 @@ class Buddy(val character: Character) {
         val dst = RectF(footX - dw / 2f, footY - height, footX + dw / 2f, footY)
         val flip = (dir > 0) != character.facesRight
         paint.alpha = alpha
+        val bent = lean != 0f || squash != 0f
+        if (bent) {                            // 발 자리를 붙박고 기울이거나 누른다
+            c.save()
+            c.translate(footX, footY)
+            if (lean != 0f) c.skew(-lean, 0f)  // y 가 위(음수)일수록 x 가 lean 쪽으로
+            if (squash != 0f) c.scale(1f + squash * 0.35f, 1f - squash * 0.5f)
+            c.translate(-footX, -footY)
+        }
         if (flip) {
             c.save()
             c.scale(-1f, 1f, footX, footY)
         }
         c.drawBitmap(bmp, cl.cell(i), dst, paint)
         if (flip) c.restore()
+        if (bent) c.restore()
     }
 
     /** 그려질 폭 (px) — 누름 판정에 쓴다. */
@@ -160,18 +174,31 @@ class Buddy(val character: Character) {
         const val HOLD_MAX_MS = 3_500L   // 상호작용 그림을 끝까지 틀어 주는 한도 (긴 움짤은 여기서 끊는다)
         const val SWAP_MS = 6_000L       // 평소 그림을 이만큼 틀면 다른 후보로
 
-        /** 폰이 쓰는 동작 — PC `cooldown_pack_export.PHONE_MOTIONS` 와 같게 둔다. 모르는 이름은 안 읽는다. */
+        /** 2026-12-02 폰이 새로 쓰기 시작한 동작 아홉 (흔들기·끌기·던지기·기울이기·쓸기·충전). PC 팩에 이미 있다. */
+        val NEW_MOTIONS = setOf("어질", "헤롱", "끌림", "날아감", "헉헉", "꽈당", "허우적", "간지럼", "먹기")
+
+        /** 폰이 쓰는 동작 27개 — PC `cooldown_pack_export.PHONE_MOTIONS` 와 같게 둔다. 모르는 이름은 안 읽는다. */
         val MOTIONS = setOf(
             "서기", "딴짓", "걷기", "인사", "뛰기", "점프",
             "놀람", "눌림", "짜증", "화남", "포기", "기절", "깡충", "깸",
             "허둥", "잠", "축하", "자리비움",
-        )
+        ) + NEW_MOTIONS
         val EVERYDAY = setOf("서기", "딴짓", "걷기", "잠", "허둥", "자리비움")
-        val INTERACT = setOf("놀람", "눌림", "짜증", "화남", "포기", "기절", "깡충", "깸", "인사", "점프", "뛰기")
+        /**
+         * 이어지는 상호작용 — 입력(흔들기·끌기·날기·미끄러짐)이 이어지는 동안 되풀이하고, 끝나면 붙잡지 않고 넘어간다.
+         * 나머지 상호작용(헉헉·꽈당·간지럼·먹기 포함)은 한 번 다 틀고 평소로 돌아간다.
+         */
+        val CONTINUOUS = setOf("어질", "헤롱", "끌림", "날아감", "허우적")
+        val INTERACT = setOf("놀람", "눌림", "짜증", "화남", "포기", "기절", "깡충", "깸", "인사", "점프", "뛰기") + NEW_MOTIONS
         /** 상호작용 그림이 덜 끝났어도 끼어드는 것. */
         private val STATES_URGENT = setOf("축하")
-        private val ONCE = setOf("기절", "깸")
+        private val ONCE = setOf("기절", "깸", "꽈당")
+        /** 빈 동작은 차례대로 빌린다 — PC `cooldown_pack.FALLBACK` 과 같은 차례(옛 팩·빠진 칸 대비). */
         private val FALLBACK = mapOf(
+            "어질" to listOf("끌림", "놀람"), "헤롱" to listOf("기절", "어질", "끌림"),
+            "끌림" to listOf("놀람", "허둥"), "날아감" to listOf("끌림", "놀람"),
+            "헉헉" to listOf("놀람", "눌림"), "꽈당" to listOf("놀람", "눌림"),
+            "허우적" to listOf("허둥", "끌림", "놀람"), "간지럼" to listOf("인사"), "먹기" to listOf("서기"),
             "딴짓" to listOf("서기"), "걷기" to listOf("서기"), "인사" to listOf("놀람"),
             "뛰기" to listOf("걷기"), "점프" to listOf("축하", "놀람"), "놀람" to listOf("서기"),
             "눌림" to listOf("놀람"), "짜증" to listOf("놀람"), "화남" to listOf("짜증", "놀람"),
