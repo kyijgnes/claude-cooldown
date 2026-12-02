@@ -1,59 +1,73 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 꾸미기 화면 — 뼈대만 XML 이고, 고르는 칸(선택지·슬라이더)은 CustomizeActivity 가
-     고른 값에 따라 다시 만든다. 안 쓰는 칸은 숨기는 게 아니라 아예 안 만든다. -->
-<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+<!-- 꾸미기 화면 (docs/모바일 UI 설계.md 4-6). 머리 줄은 코드(Ui.header)가 맨 위에 넣는다.
+     머리 줄·미리보기·아래 단추 줄은 고정이고 가운데 고르는 칸(controls)만 스크롤한다.
+     높이가 모자란 화면(h < 560dp)에서는 코드가 미리보기와 단추 줄을 스크롤 안으로 옮겨
+     전체가 스크롤된다. 고르는 칸은 CustomizeActivity 가 고른 값에 따라 다시 만든다. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/bg"
-    android:fillViewport="true">
+    android:orientation="vertical"
+    android:paddingHorizontal="20dp"
+    android:paddingTop="16dp"
+    android:paddingBottom="24dp">
 
-    <LinearLayout
-        android:layout_width="match_parent"
+    <!-- 지금 이대로 걸린다. 여기서 끌면 자리가 바뀐다 -->
+    <ImageView
+        android:id="@+id/preview"
+        android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:orientation="vertical"
-        android:paddingHorizontal="20dp"
-        android:paddingTop="24dp"
-        android:paddingBottom="32dp">
+        android:layout_gravity="center_horizontal"
+        android:layout_marginTop="8dp"
+        android:layout_marginBottom="8dp"
+        android:contentDescription="@string/wallpaper_name" />
 
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="배경화면 꾸미기"
-            android:textColor="@color/title"
-            android:textSize="22sp"
-            android:textStyle="bold" />
-
-        <!-- 지금 이대로 걸린다. 여기서 끌면 자리가 바뀐다 -->
-        <ImageView
-            android:id="@+id/preview"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_gravity="center_horizontal"
-            android:layout_marginTop="16dp"
-            android:contentDescription="@string/wallpaper_name" />
+    <ScrollView
+        android:id="@+id/scroll"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:fillViewport="true">
 
         <LinearLayout
-            android:id="@+id/controls"
+            android:id="@+id/body"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:orientation="vertical" />
+            android:orientation="vertical">
 
-        <!-- 글씨가 곧 상태다 — 손댄 게 있으면 '저장', 없으면 '저장됨'(누를 수 없음) -->
-        <Button
-            android:id="@+id/save"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="24dp"
-            android:text="저장"
-            android:textColor="@color/title" />
+            <LinearLayout
+                android:id="@+id/controls"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingBottom="16dp"
+                android:orientation="vertical" />
+        </LinearLayout>
+    </ScrollView>
+
+    <!-- 늘 보이는 단추 줄. 저장 글씨가 곧 상태다: 손댄 게 있으면 '저장', 없으면 '저장됨'(흐림) -->
+    <LinearLayout
+        android:id="@+id/bar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:orientation="horizontal">
 
         <Button
             android:id="@+id/reset"
-            android:layout_width="match_parent"
+            style="@style/Btn.Secondary"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:text="처음 모양으로"
-            android:textColor="@color/title" />
+            android:layout_weight="1"
+            android:text="처음 모양으로" />
+
+        <Button
+            android:id="@+id/save"
+            style="@style/Btn.Primary"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:layout_weight="1"
+            android:text="저장" />
     </LinearLayout>
-</ScrollView>
+</LinearLayout>
