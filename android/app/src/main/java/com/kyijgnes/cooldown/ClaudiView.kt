@@ -5,6 +5,9 @@ import android.graphics.Canvas
 import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.View
+import com.kyijgnes.cooldown.sense.Haptic
+import com.kyijgnes.cooldown.sense.PhoneSense
+import com.kyijgnes.cooldown.sense.PlugEdge
 import com.kyijgnes.cooldown.wallpaper.Mascot
 
 /**
@@ -15,6 +18,9 @@ import com.kyijgnes.cooldown.wallpaper.Mascot
  *   (처음엔 '아주 오래 꾹' 이었다가 2026-09-26 에 알로 바꿨다. 홈 화면에서 앱을 안 열고 하려고)
  * - 30fps 로 굴린다(`Mascot` 의 프레임 수가 30fps 기준이다). 화면이 안 보이면 멈춘다(`pause`).
  * - 칸 크기는 3dp — 뷰 아래쪽에 앉히고 위는 뛰어오를 자리로 비워 둔다.
+ * - 폰 몸짓(2026-12-02, `docs/모바일 캐릭터 설계.md` 3절 「앱 첫 화면」 칸): 톡 · 두 번 톡 · 쓸기 · **자리 안에서** 끌기
+ *   (던지기는 자리가 좁아 안 함, 놓으면 그 자리에서 떨어진다) · 기울이기 · 거꾸로 · 흔들기. 손가락 판정은 캐릭터 화면과
+ *   같은 `StageTouch`, 센서는 보일 때만(`resume`/`pause`, 「폰 움직임에 반응」이 켜져 있을 때).
  */
 class ClaudiView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) {
 
@@ -22,13 +28,36 @@ class ClaudiView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) {
     private val pal = Palette(ctx)
     private val u = 3f * ctx.resources.displayMetrics.density
     private var running = false
-    private var holding = false
     private var lastStep = 0L
     private val tick = Runnable { invalidate() }
+    private val plug = PlugEdge()
+    private var hiddenAt = 0L
+
+    val sense = PhoneSense(ctx, object : PhoneSense.Listener {
+        override fun onTilt(gx: Float, gy: Float, gz: Float) = mascot.tilt(gx, gy, gz)
+        override fun onShake(strength: Float) = mascot.shake(strength)
+    })
+
+    val touch = StageTouch(mascot, object : StageTouch.Place {
+        override fun cx() = this@ClaudiView.cx()
+        override fun cy() = this@ClaudiView.cy()
+        override fun u() = u
+    }, fling = false)
+
+    init {
+        mascot.onHaptic = { Haptic.play(this, it) }
+        mascot.onPlay = { BuddyPack.markPlayed(context, it) }
+    }
 
     fun resume() {
         running = true
-        if (!mascot.dino) mascot.rest()   // 공룡 점프 중이면 그대로 (판을 접을 때 돌아온다)
+        if (!mascot.dino) {               // 공룡 점프 중이면 그대로 (판을 접을 때 돌아온다)
+            mascot.rest()
+            val now = System.currentTimeMillis()
+            if (hiddenAt != 0L && now - hiddenAt >= GREET_AFTER_MS) mascot.greet()   // 오랜만에 보임 — 인사
+            if (plug.update(PhoneSense.charging(context))) mascot.feed()            // 막 꽂았다 — 먹기
+            if (PhoneSense.enabled(context)) sense.start()
+        }
         lastStep = System.nanoTime()
         invalidate()
     }
@@ -36,7 +65,9 @@ class ClaudiView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) {
     fun pause() {
         running = false
         removeCallbacks(tick)
-        if (holding) { holding = false; mascot.cancel() }
+        sense.stop()
+        touch.cancel()
+        hiddenAt = System.currentTimeMillis()
     }
 
     private fun cx() = width - 8f * u
@@ -60,28 +91,12 @@ class ClaudiView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) {
     }
 
     override fun onTouchEvent(ev: MotionEvent): Boolean {
-        when (ev.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                if (mascot.hitsEgg(cx(), cy(), u, ev.x, ev.y)) {   // 알부터 — 클로디 곁이라 겹칠 수 있다
-                    mascot.crackEgg()
-                    return true
-                }
-                holding = mascot.hits(cx(), cy(), u, ev.x, ev.y)
-                if (!holding) return false
-                parent?.requestDisallowInterceptTouchEvent(true)   // 누르고 있는 동안 스크롤이 채 가지 않게
-                mascot.press()
-            }
-            MotionEvent.ACTION_UP -> if (holding) {
-                holding = false
-                mascot.release()
-                performClick()
-            }
-            MotionEvent.ACTION_CANCEL -> if (holding) {
-                holding = false
-                mascot.cancel()
-            }
+        val took = touch.onEvent(ev.actionMasked, ev.x, ev.y, ev.eventTime)
+        if (took && ev.actionMasked == MotionEvent.ACTION_DOWN) {
+            parent?.requestDisallowInterceptTouchEvent(true)   // 누르고 있는 동안 스크롤이 채 가지 않게
         }
-        return true
+        if (took && ev.actionMasked == MotionEvent.ACTION_UP && touch.lastWasTap) performClick()
+        return took
     }
 
     override fun performClick(): Boolean = super.performClick()
@@ -94,5 +109,6 @@ class ClaudiView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) {
     private companion object {
         const val FRAME_MS = 33L
         const val FRAME_NS = 33_333_333L
+        const val GREET_AFTER_MS = 5 * 60_000L
     }
 }

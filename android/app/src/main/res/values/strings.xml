@@ -8,4 +8,24 @@
     <!-- 위젯 고르는 화면에 이름 밑에 뜨는 한 줄. 배경화면 설명을 돌려 쓰면 위젯인데 "배경화면"이라고 적힌다 -->
     <string name="widget_desc">5시간·주간 사용량</string>
     <string name="channel_name">사용량</string>
+
+    <!-- 캐릭터 화면 (BuddyActivity) -->
+    <string name="buddy_title">캐릭터</string>
+    <string name="buddy_stage">캐릭터 놀이터</string>
+    <string name="buddy_plays">놀이</string>
+    <string name="buddy_pick">캐릭터 고르기</string>
+    <string name="buddy_react">반응</string>
+    <string name="buddy_motion">폰 움직임에 반응</string>
+    <string name="buddy_haptic">진동</string>
+    <string name="buddy_import">캐릭터팩 가져오기</string>
+    <string name="buddy_remove_none">고른 캐릭터 빼기</string>
+    <string name="buddy_remove">「%1$s」 빼기</string>
+    <string name="buddy_removed">「%1$s」 뺌</string>
+    <string name="buddy_lacks">새 동작 그림 9개 없음 · PC 에서 팩 다시 만들기</string>
+    <string name="buddy_importing">가져오는 중</string>
+    <string name="buddy_got_one">「%1$s」 가져옴 · 위에서 고르기</string>
+    <string name="buddy_got_many">「%1$s」 등 %2$d명 가져옴 · 위에서 고르기</string>
+    <string name="buddy_import_failed">가져오지 못함: %1$s</string>
+    <string name="buddy_not_pack">캐릭터팩 파일이 아님</string>
+    <string name="buddy_no_picker">파일 고르는 화면을 못 열었어요</string>
 </resources>
