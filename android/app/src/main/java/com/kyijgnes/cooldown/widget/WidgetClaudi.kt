@@ -10,6 +10,7 @@ import android.graphics.Canvas
 import com.kyijgnes.cooldown.Palette
 import com.kyijgnes.cooldown.dino.DinoOverlayActivity
 import com.kyijgnes.cooldown.dino.DinoSpec
+import com.kyijgnes.cooldown.sense.PhoneSense
 import com.kyijgnes.cooldown.wallpaper.Mascot
 import com.kyijgnes.cooldown.wallpaper.MascotSprite
 
@@ -36,6 +37,22 @@ object WidgetClaudi {
 
     /** `idle` 평소 · `poke` 막 찔림 · `egg` 뻗은 채 곁에 알(금 `cracks`) · `away` 판 속에 들어가 있음. */
     data class State(val stage: String, val cracks: Int)
+
+    const val SCENE_STAND = "stand"
+    const val SCENE_EAT = "eat"
+    const val SCENE_GREET = "greet"
+    /** 평소 장면 후보. 충전 중이 아닐 때 시각으로 하나를 고른다 (`type` 노트북 · `nap` 낮잠 · `ball` 공놀이). */
+    val SCENES = listOf(SCENE_STAND, SCENE_GREET, "type", "nap", "ball")
+    /** 한 번 갱신마다 장면이 바뀌도록 고르는 시간 칸(분). 갱신은 30분마다라 이보다 길면 같은 장면이 겹친다. */
+    private const val SCENE_SLOT_MS = 60_000L
+
+    /** 이 시각의 평소 장면. 충전 중이면 늘 먹기, 아니면 분 단위 시각으로 정해지는 난수(같은 시각이면 같은 장면). */
+    fun sceneFor(now: Long, charging: Boolean): String {
+        if (charging) return SCENE_EAT
+        var h = (now / SCENE_SLOT_MS) * -7046029254386353131L
+        h = h xor (h ushr 32)
+        return SCENES[((h and 0x7fffffff) % SCENES.size).toInt()]
+    }
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
@@ -111,7 +128,11 @@ object WidgetClaudi {
      * 클로디 칸 그림. 칸 크기는 **알까지 들어가는 크기**(가로 23칸 · 세로 14칸)로 잡아 어느 장면에서나
      * 클로디 덩치가 같다. 평소엔 가운데, 알이 있으면 클로디는 왼쪽·알은 오른쪽. 바탕은 투명이다.
      */
-    fun bitmap(ctx: Context, wPx: Int, hPx: Int, s: State): Bitmap {
+    fun bitmap(
+        ctx: Context, wPx: Int, hPx: Int, s: State,
+        now: Long = System.currentTimeMillis(),
+        charging: Boolean = if (s.stage == "idle") PhoneSense.charging(ctx) else false,
+    ): Bitmap {
         val bmp = Bitmap.createBitmap(wPx.coerceAtLeast(8), hPx.coerceAtLeast(8), Bitmap.Config.ARGB_8888)
         if (s.stage == "away") return bmp     // 판 속에 들어가 있다
         val p = Palette(ctx)
@@ -123,6 +144,14 @@ object WidgetClaudi {
         val cx = if (egg) 6.5f * u else wPx / 2f
         val cy = hPx - MascotSprite.ROWS / 2f * u - 1.5f * u
         m.poseForWidget(s.stage, s.cracks)
+        if (s.stage == "idle") {      // 평소는 갱신마다 장면이 바뀐다 · 충전 중이면 먹기 한 장
+            when (val scene = sceneFor(now, charging)) {
+                SCENE_EAT -> m.feed()
+                SCENE_GREET -> m.greet()
+                SCENE_STAND -> {}
+                else -> m.poseForPreview(scene)
+            }
+        }
         m.draw(Canvas(bmp), cx, cy, u, p.coral, p.bg, p.amber, p.label, p.green, p.red, p.title)
         return bmp
     }
