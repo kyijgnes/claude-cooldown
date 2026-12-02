@@ -26,23 +26,31 @@
             android:layout_height="wrap_content"
             android:paddingHorizontal="16dp">
 
-            <TextView
+            <!-- 권한 꺼짐은 이름 아래 줄에 둔다. 값 자리(오른쪽)에 두면 360dp 폭에서
+                 이름이 「상태바·잠금화면 / ·AOD」로 꺾인다(미리보기 그림에서 확인). -->
+            <LinearLayout
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:text="상태바·잠금화면·AOD"
-                android:textColor="@color/title"
-                android:textSize="16sp" />
+                android:orientation="vertical">
 
-            <TextView
-                android:id="@+id/place_notify_value"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
-                android:text="알림 권한 꺼짐"
-                android:textColor="@color/red"
-                android:textSize="14sp"
-                android:visibility="gone" />
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="상태바·잠금화면·AOD"
+                    android:textColor="@color/title"
+                    android:textSize="16sp" />
+
+                <TextView
+                    android:id="@+id/place_notify_value"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:text="알림 권한 꺼짐"
+                    android:textColor="@color/red"
+                    android:textSize="14sp"
+                    android:visibility="gone" />
+            </LinearLayout>
 
             <Switch
                 android:id="@+id/place_notify_switch"
