@@ -15,6 +15,7 @@ import android.os.Looper
 import android.provider.Settings
 import android.util.TypedValue
 import android.view.MotionEvent
+import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.ImageView
@@ -62,9 +63,14 @@ class CustomizeActivity : Activity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_customize)
 
+        val root = findViewById<LinearLayout>(R.id.root)
+        Ui.fitBars(root)
+        root.addView(Ui.header(this, "배경화면 꾸미기"), 0)
+
         preview = findViewById(R.id.preview)
         controls = findViewById(R.id.controls)
         save = findViewById(R.id.save)
+        if (resources.configuration.screenHeightDp < LOW_DP) scrollAll(root)
 
         saved = Look.read(this)
         draft = saved
@@ -79,6 +85,22 @@ class CustomizeActivity : Activity() {
         }
 
         buildControls()
+    }
+
+    /**
+     * 높이가 모자란 화면(가로 방향·작은 창)은 고정할 자리가 없다. 머리 줄·미리보기·단추 줄을
+     * 스크롤 안으로 옮겨 전체가 스크롤되게 한다(설계 4-6, `layout-land` 를 따로 두지 않는다).
+     */
+    private fun scrollAll(root: LinearLayout) {
+        val body = findViewById<LinearLayout>(R.id.body)
+        val header = root.getChildAt(0)
+        val bar = findViewById<LinearLayout>(R.id.bar)
+        root.removeView(header)
+        root.removeView(preview)
+        root.removeView(bar)
+        body.addView(header, 0)
+        body.addView(preview, 1)
+        body.addView(bar)
     }
 
     override fun onResume() {
@@ -107,6 +129,7 @@ class CustomizeActivity : Activity() {
         val dirty = draft != saved
         save.text = if (dirty) "저장" else "저장됨"
         save.isEnabled = dirty
+        save.alpha = if (dirty) 1f else 0.4f   // 못 누르는 단추는 같은 색에 알파 40%
     }
 
     /** 지금 우리 배경화면이 걸려 있나. */
@@ -244,12 +267,14 @@ class CustomizeActivity : Activity() {
         val ownWallpaper = grabbed.isNotEmpty() && (draft.photo.isEmpty() || draft.photo == grabbed)
 
         // 걸기/해제는 **토글 하나**다 — 켜면 배경화면이 되고, 끄면 쓰던 배경화면으로 되돌린다.
+        card()
         toggle("배경화면으로 쓰기", hung()) { on ->
             if (on) apply() else unset()
             buildControls()
         }
 
         section("배경")
+        card()
         // 상어는 **상어 앱이 깔려 있을 때만** 뜬다 — 그림을 그 앱에서 읽어 오기 때문
         val shark = SharkPack.installed(this)
         if (shark) {
@@ -277,6 +302,7 @@ class CustomizeActivity : Activity() {
         }
 
         section("미터기")
+        card()
         chips(
             listOf("막대" to Look.BARS, "링" to Look.RINGS, "숫자만" to Look.NUMBERS),
             draft.meter,
@@ -286,22 +312,41 @@ class CustomizeActivity : Activity() {
             change(draft.copy(meterSize = it.coerceIn(Look.METER_MIN, Look.METER_MAX)), rebuild = false)
         }
         toggle("글씨 뒤 판", draft.plateOn) { change(draft.withPlate(it), rebuild = false) }
-        toggle("클로디", draft.mascot) { change(draft.copy(mascot = it)) }
+        // 배경화면에는 캐릭터 화면에서 고른 캐릭터가 선다. 그래서 이름이 '클로디' 가 아니다
+        toggle("캐릭터", draft.mascot) { change(draft.copy(mascot = it)) }
     }
+
+    /** 지금 채우는 카드. 고르는 칸은 전부 이 안에 들어간다. */
+    private lateinit var box: LinearLayout
+
+    /** 카드 하나를 열어 [box] 로 삼는다. 모서리 16dp, 바탕 `card`, 안쪽 좌우 16dp. */
+    private fun card() {
+        box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = getDrawable(R.drawable.card)
+            setPadding(dp(16), dp(4), dp(16), dp(4))
+            layoutParams = rowParams(top = 0)
+        }
+        controls.addView(box)
+    }
+
+    /** 카드 안 첫 줄은 위 여백을 덜 준다. 카드 안쪽 여백이 이미 있다. */
+    private fun inBox(top: Int) = rowParams(if (box.childCount == 0) 8 else top)
 
     private fun section(title: String) {
         controls.addView(TextView(this).apply {
             text = title
             setTextColor(getColor(R.color.label))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            layoutParams = rowParams(top = 20)
+            setPadding(dp(4), 0, dp(4), 0)
+            layoutParams = rowParams(top = 24).apply { bottomMargin = dp(8) }
         })
     }
 
     private fun chips(items: List<Pair<String, String>>, chosen: String, onPick: (String) -> Unit) {
-        val row = LinearLayout(this).apply { layoutParams = rowParams(top = 8) }
+        val row = LinearLayout(this).apply { layoutParams = inBox(top = 8).apply { bottomMargin = dp(4) } }
         Chips.fill(row, items, chosen, onPick)
-        controls.addView(row)
+        box.addView(row)
     }
 
     /** 크기 슬라이더. **지금 값은 칸 이름에 그대로 적는다** — 따로 설명하지 않는다. */
@@ -309,16 +354,17 @@ class CustomizeActivity : Activity() {
         val label = TextView(this).apply {
             text = "$title · ${Math.round(value * 100)}%"
             setTextColor(getColor(R.color.label))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            layoutParams = rowParams(top = 20)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            layoutParams = inBox(top = 16)
         }
-        controls.addView(label)
+        box.addView(label)
 
         val span = hi - lo
-        controls.addView(SeekBar(this).apply {
+        box.addView(SeekBar(this).apply {
             max = 100
             progress = Math.round((value - lo) / span * 100f).coerceIn(0, 100)
-            layoutParams = rowParams(top = 4)
+            minimumHeight = dp(48)
+            layoutParams = rowParams(top = 0)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(sb: SeekBar, p: Int, fromUser: Boolean) {
                     val v = lo + span * p / 100f
@@ -332,23 +378,28 @@ class CustomizeActivity : Activity() {
         })
     }
 
+    /** 스위치 행. 카드 안에서 앞 줄이 있으면 사이에 `line` 한 줄을 긋는다. */
     private fun toggle(title: String, on: Boolean, onSet: (Boolean) -> Unit) {
-        controls.addView(Switch(this).apply {
+        if (box.childCount > 0) {
+            box.addView(View(this).apply {
+                setBackgroundColor(getColor(R.color.line))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1))
+            })
+        }
+        box.addView(Switch(this).apply {
             text = title
             isChecked = on
-            minHeight = dp(48)
+            minHeight = dp(56)
             setTextColor(getColor(R.color.title))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            layoutParams = rowParams(top = 12)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            layoutParams = rowParams(top = 0)
             setOnCheckedChangeListener { _, checked -> onSet(checked) }
         })
     }
 
     private fun button(text: String, onTap: () -> Unit) {
-        controls.addView(Button(this).apply {
-            this.text = text
-            setTextColor(getColor(R.color.title))
-            layoutParams = rowParams(top = 8)
+        box.addView(Ui.button(this, Ui.Kind.SECONDARY, text).apply {
+            layoutParams = inBox(top = 8).apply { bottomMargin = dp(4) }
             setOnClickListener { onTap() }
         })
     }
@@ -439,5 +490,8 @@ class CustomizeActivity : Activity() {
 
     private companion object {
         const val REQ_PHOTO = 7
+
+        /** 이보다 낮은 화면은 미리보기를 고정하지 않고 전체를 스크롤한다(설계 4-6). */
+        const val LOW_DP = 560
     }
 }
