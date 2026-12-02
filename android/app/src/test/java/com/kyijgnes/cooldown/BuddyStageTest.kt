@@ -1,0 +1,429 @@
+package com.kyijgnes.cooldown
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.hardware.Sensor
+import android.hardware.SensorManager
+import android.view.MotionEvent
+import android.view.View
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.Switch
+import android.widget.TextView
+import com.kyijgnes.cooldown.sense.Haptic
+import com.kyijgnes.cooldown.sense.PhoneSense
+import com.kyijgnes.cooldown.wallpaper.Mascot
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ActivityController
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowSensor
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+
+/**
+ * 캐릭터 화면(`BuddyActivity`)·놀이터(`BuddyStageView`)·손가락 판정(`StageTouch`) 시험 (캐C, 2026-12-02).
+ *
+ * - 놀이터의 두 번 톡·끌기·던지기·쓸기·기울이기·흔들기가 엔진(`Mascot`)으로 가고, 놀이 칸 칩이 채워진다.
+ * - 고르기·가져오기·빼기가 예전 설정 칸과 같은 결과를 낸다. 센서는 보일 때만 걸린다.
+ * - 미리보기 `build/미리보기/캐릭터화면_{밝게,어둡게}.png`.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w360dp-h780dp-xxhdpi")   // 1080×2340 — 놀이터 칸 크기가 폰과 같게
+class BuddyStageTest {
+
+    private val ctx get() = RuntimeEnvironment.getApplication()
+    private val out = File("build/미리보기").apply { mkdirs() }
+
+    @Before
+    fun clean() {
+        BuddyPack.root(ctx).deleteRecursively()
+        BuddyPack.setActive(ctx, null)
+        ctx.getSharedPreferences("buddy", 0).edit().clear().apply()
+        ctx.getSharedPreferences("sense", 0).edit().clear().apply()
+        // Robolectric 의 센서 관리자는 비어 있다 — 가속도계 하나를 넣어 둔다 (PhoneSense 는 앱 Context 로 찾는다)
+        val sm = ctx.getSystemService(SensorManager::class.java)
+        if (sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) == null) {
+            shadowOf(sm).addSensor(ShadowSensor.newInstance(Sensor.TYPE_ACCELEROMETER))
+        }
+    }
+
+    // ---------------------------------------------------------------- 손가락 판정 (Mascot 하나로)
+
+    private val U = 20f
+    private val CX = 540f
+    private val CY = 600f
+
+    private class Rig(val m: Mascot, val t: StageTouch, val plays: MutableList<String>)
+
+    private fun rig(fling: Boolean = true): Rig {
+        val m = Mascot()
+        val plays = ArrayList<String>()
+        m.onPlay = { plays.add(it) }
+        val t = StageTouch(m, object : StageTouch.Place {
+            override fun cx() = CX
+            override fun cy() = CY
+            override fun u() = U
+        }, fling)
+        step(m, 2)
+        return Rig(m, t, plays)
+    }
+
+    private fun step(m: Mascot, n: Int) = repeat(n) { m.step(CX, CY, U, 1080f, 900f) }
+
+    /** 클로디 몸 한가운데. */
+    private fun body() = floatArrayOf(CX, CY)
+
+    @Test
+    fun `톡을 두 번 빨리 하면 두 번 톡`() {
+        val r = rig()
+        val (x, y) = body().let { it[0] to it[1] }
+        assertTrue(r.t.onEvent(MotionEvent.ACTION_DOWN, x, y, 1000))
+        r.t.onEvent(MotionEvent.ACTION_UP, x, y, 1060)
+        assertTrue(r.t.lastWasTap)
+        r.t.onEvent(MotionEvent.ACTION_DOWN, x + 3, y, 1200)
+        r.t.onEvent(MotionEvent.ACTION_UP, x + 3, y, 1250)
+        assertEquals(listOf("톡", "톡", "두 번 톡"), r.plays)
+    }
+
+    @Test
+    fun `톡 사이가 길면 두 번 톡이 아니다`() {
+        val r = rig()
+        r.t.onEvent(MotionEvent.ACTION_DOWN, CX, CY, 1000)
+        r.t.onEvent(MotionEvent.ACTION_UP, CX, CY, 1050)
+        r.t.onEvent(MotionEvent.ACTION_DOWN, CX, CY, 1000 + StageTouch.DOUBLE_MS + 200)
+        assertFalse("두 번 톡" in r.plays)
+    }
+
+    @Test
+    fun `빈 곳을 누르면 안 받는다`() {
+        val r = rig()
+        assertFalse(r.t.onEvent(MotionEvent.ACTION_DOWN, 20f, 20f, 1000))
+        assertTrue(r.plays.isEmpty())
+    }
+
+    @Test
+    fun `들어 올리면 끌기 세게 놓으면 던지기`() {
+        val r = rig()
+        r.t.onEvent(MotionEvent.ACTION_DOWN, CX, CY, 1000)
+        var y = CY
+        var ms = 1000L
+        repeat(6) { y -= 30f; ms += 16; r.t.onEvent(MotionEvent.ACTION_MOVE, CX, y, ms) }
+        assertTrue(r.t.isDragging)
+        assertTrue(r.m.phoneDebug().dragging)
+        assertTrue("끌기" in r.plays)
+        // 마지막 0.1초에 옆으로 휙
+        var x = CX
+        repeat(5) { x += 60f; ms += 16; r.t.onEvent(MotionEvent.ACTION_MOVE, x, y, ms) }
+        r.t.onEvent(MotionEvent.ACTION_UP, x, y, ms + 8)
+        assertTrue(r.m.phoneDebug().flying)
+        assertTrue("던지기" in r.plays)
+    }
+
+    @Test
+    fun `천천히 놓으면 던지기가 아니고 첫 화면은 늘 내려놓는다`() {
+        val slow = rig()
+        slow.t.onEvent(MotionEvent.ACTION_DOWN, CX, CY, 1000)
+        var y = CY
+        var ms = 1000L
+        repeat(6) { y -= 30f; ms += 16; slow.t.onEvent(MotionEvent.ACTION_MOVE, CX, y, ms) }
+        ms += 500
+        slow.t.onEvent(MotionEvent.ACTION_MOVE, CX, y, ms)
+        slow.t.onEvent(MotionEvent.ACTION_UP, CX, y, ms + 200)
+        assertFalse("던지기" in slow.plays)
+
+        val home = rig(fling = false)   // ClaudiView: 자리가 좁아 던지기 없음
+        home.t.onEvent(MotionEvent.ACTION_DOWN, CX, CY, 1000)
+        var x = CX
+        y = CY
+        ms = 1000L
+        repeat(6) { y -= 30f; ms += 16; home.t.onEvent(MotionEvent.ACTION_MOVE, x, y, ms) }
+        repeat(5) { x += 80f; ms += 16; home.t.onEvent(MotionEvent.ACTION_MOVE, x, y, ms) }
+        home.t.onEvent(MotionEvent.ACTION_UP, x, y, ms + 8)
+        assertTrue("끌기" in home.plays)
+        assertFalse("던지기" in home.plays)
+    }
+
+    @Test
+    fun `몸 위에서 좌우로 문지르면 쓸기이고 끌기가 아니다`() {
+        val r = rig()
+        r.t.onEvent(MotionEvent.ACTION_DOWN, CX, CY, 1000)
+        var ms = 1000L
+        val xs = listOf(CX + 40, CX - 40, CX + 40, CX - 40, CX + 40)
+        for (x in xs) { ms += 90; r.t.onEvent(MotionEvent.ACTION_MOVE, x, CY + 4, ms) }
+        r.t.onEvent(MotionEvent.ACTION_UP, CX, CY, ms + 30)
+        assertTrue("쓸기" in r.plays)
+        assertFalse("끌기" in r.plays)
+        assertFalse(r.t.lastWasTap)
+    }
+
+    @Test
+    fun `옆으로 몸 밖까지 끌면 끌기`() {
+        val r = rig()
+        r.t.onEvent(MotionEvent.ACTION_DOWN, CX, CY, 1000)
+        var x = CX
+        var ms = 1000L
+        repeat(8) { x += 25f; ms += 16; r.t.onEvent(MotionEvent.ACTION_MOVE, x, CY, ms) }
+        assertTrue("끌기" in r.plays)
+        assertFalse("쓸기" in r.plays)
+    }
+
+    // ---------------------------------------------------------------- 화면 (BuddyActivity)
+
+    private fun open(): ActivityController<BuddyActivity> = Robolectric.buildActivity(BuddyActivity::class.java).setup()
+
+    private fun stage(a: BuddyActivity) = a.findViewById<BuddyStageView>(R.id.stage)
+
+    private fun chip(a: BuddyActivity, play: String) = a.findViewById<LinearLayout>(R.id.plays).findViewWithTag<TextView>(play)
+
+    /** 놀이터를 폰 크기로 늘어놓는다 (Robolectric 화면은 작다). */
+    private fun layout(a: BuddyActivity, w: Int = 1080, h: Int = 2340) {
+        val root = a.window.decorView
+        root.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY))
+        root.layout(0, 0, w, h)
+    }
+
+    private fun touch(v: View, action: Int, x: Float, y: Float, ms: Long) {
+        val e = MotionEvent.obtain(0L, ms, action, x, y, 0)
+        v.dispatchTouchEvent(e)
+        e.recycle()
+    }
+
+    @Test
+    fun `놀이터 입력이 엔진으로 가고 놀이 칸이 채워져 다시 열어도 남는다`() {
+        val c = open()
+        val a = c.get()
+        layout(a)
+        val s = stage(a)
+        s.stepForPreview(2)
+        assertTrue(BuddyPack.PLAYS.all { !chip(a, it).isSelected })
+
+        // 손가락: 두 번 톡 → 끌기 → 던지기
+        val x = s.cx(); val y = s.cy()
+        touch(s, MotionEvent.ACTION_DOWN, x, y, 1000); touch(s, MotionEvent.ACTION_UP, x, y, 1050)
+        touch(s, MotionEvent.ACTION_DOWN, x, y, 1150); touch(s, MotionEvent.ACTION_UP, x, y, 1200)
+        assertTrue(chip(a, "톡").isSelected)
+        assertTrue(chip(a, "두 번 톡").isSelected)
+        s.stepForPreview(60)
+        var ms = 3000L
+        var yy = s.cy()
+        touch(s, MotionEvent.ACTION_DOWN, x, yy, ms)
+        repeat(8) { yy -= 20f; ms += 16; touch(s, MotionEvent.ACTION_MOVE, x, yy, ms) }
+        var xx = x
+        repeat(5) { xx += 70f; ms += 16; touch(s, MotionEvent.ACTION_MOVE, xx, yy, ms) }
+        touch(s, MotionEvent.ACTION_UP, xx, yy, ms + 8)
+        assertTrue(chip(a, "끌기").isSelected)
+        assertTrue(chip(a, "던지기").isSelected)
+
+        // 몸: 기울기 30° 와 흔들기 → 엔진 → 칩
+        s.stepForPreview(120)
+        val g = 9.8f
+        val rad = Math.toRadians(30.0)
+        repeat(40) { i -> s.sense.feed((-g * Math.sin(rad)).toFloat(), (g * Math.cos(rad)).toFloat(), 0f, 10_000L + i * 20) }
+        assertTrue(chip(a, "기울이기").isSelected)
+        s.sense.feed(0f, g, 0f, 20_000L)
+        var t = 20_020L
+        repeat(20) { k -> val sgn = if (k % 2 == 0) 1 else -1; s.sense.feed(sgn * 25f, g, 0f, t); t += 40 }
+        assertTrue(chip(a, "흔들기").isSelected)
+
+        // 앱을 다시 켜도 남는다
+        c.pause().stop().destroy()
+        val again = open().get()
+        for (p in listOf("톡", "두 번 톡", "끌기", "던지기", "기울이기", "흔들기")) assertTrue(p, chip(again, p).isSelected)
+        assertFalse(chip(again, "거꾸로").isSelected)
+    }
+
+    @Test
+    fun `칩을 누르면 보여 주기만 하고 해 본 놀이로 남기지 않는다`() {
+        val a = open().get()
+        layout(a)
+        stage(a).stepForPreview(2)
+        chip(a, "흔들기").performClick()
+        stage(a).stepForPreview(5)
+        assertTrue(stage(a).mascot.phoneDebug().dizzy > 0f)
+        assertFalse(chip(a, "흔들기").isSelected)
+        assertTrue(BuddyPack.played(a).isEmpty())
+    }
+
+    @Test
+    fun `센서는 보일 때만 걸고 스위치를 끄면 바로 푼다`() {
+        val c = open()
+        val a = c.get()
+        val s = stage(a)
+        assertTrue(s.sense.running)
+        c.pause()
+        assertFalse(s.sense.running)
+        c.resume()
+        assertTrue(s.sense.running)
+        a.findViewById<Switch>(R.id.sw_motion).isChecked = false
+        assertFalse(s.sense.running)
+        assertFalse(PhoneSense.enabled(a))
+        c.pause(); c.resume()
+        assertFalse(s.sense.running)
+        a.findViewById<Switch>(R.id.sw_motion).isChecked = true
+        assertTrue(s.sense.running)
+        c.pause().stop().destroy()
+        assertFalse(s.sense.running)
+    }
+
+    @Test
+    fun `진동은 기본 끔이고 스위치가 곧바로 먹는다`() {
+        val a = open().get()
+        val sw = a.findViewById<Switch>(R.id.sw_haptic)
+        assertFalse(sw.isChecked)
+        assertTrue(a.findViewById<Switch>(R.id.sw_motion).isChecked)
+        sw.isChecked = true
+        assertTrue(Haptic.enabled(a))
+        sw.isChecked = false
+        assertFalse(Haptic.enabled(a))
+    }
+
+    // ---------------------------------------------------------------- 고르기 · 가져오기 · 빼기
+
+    private fun sheet(n: Int, color: Int): ByteArray {
+        val bmp = Bitmap.createBitmap(40 * minOf(4, n), 60 * ((n + 3) / 4), Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val p = Paint().apply { this.color = color }
+        for (i in 0 until n) c.drawRect((i % 4) * 40f + 4, (i / 4) * 60f + 6, (i % 4) * 40f + 36, (i / 4) * 60f + 60, p)
+        return ByteArrayOutputStream().also { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+    }
+
+    private fun pack(name: String): ByteArray {
+        val files = ArrayList<Pair<String, ByteArray>>()
+        val table = JSONObject()
+        listOf("서기" to Color.BLUE, "걷기" to Color.GREEN, "놀람" to Color.YELLOW).forEachIndexed { k, (m, col) ->
+            val pic = "c0/%016x.webp".format(k + 1)
+            files.add(pic to sheet(3, col))
+            table.put(m, JSONArray().put(JSONObject().put("그림", pic).put("폭", 40).put("높이", 60).put("열", 4)
+                .put("ms", JSONArray(List(3) { 200 })).put("되감기", 0)))
+        }
+        val manifest = JSONObject().put("형식", 1).put("캐릭터", JSONArray().put(
+            JSONObject().put("이름", name).put("폴더", "c0").put("보는 쪽", "오른쪽").put("동작", table)))
+        val bytes = ByteArrayOutputStream()
+        ZipOutputStream(bytes).use { z ->
+            z.putNextEntry(ZipEntry("폰팩.json")); z.write(manifest.toString().toByteArray()); z.closeEntry()
+            for ((n, b) in files) { z.putNextEntry(ZipEntry(n)); z.write(b); z.closeEntry() }
+        }
+        return bytes.toByteArray()
+    }
+
+    /** 캐릭터 칩 (고르는 칸). */
+    private fun pickChip(a: BuddyActivity, name: String): TextView? {
+        val rows = a.findViewById<LinearLayout>(R.id.buddy_rows)
+        for (i in 0 until rows.childCount) {
+            val row = rows.getChildAt(i) as LinearLayout
+            for (k in 0 until row.childCount) {
+                val v = row.getChildAt(k) as TextView
+                if (v.text == name && v.visibility == View.VISIBLE) return v
+            }
+        }
+        return null
+    }
+
+    @Test
+    fun `고르기 빼기가 예전 설정 칸과 같은 결과를 낸다`() {
+        BuddyPack.importStream(ctx, ByteArrayInputStream(pack("시험떡")))
+        val c = open()
+        val a = c.get()
+        val remove = a.findViewById<Button>(R.id.buddy_remove)
+        // 처음엔 클로디, 빼기 못 누름
+        assertTrue(pickChip(a, BuddyPack.CLAUDI) != null)
+        assertFalse(remove.isEnabled)
+        assertEquals("고른 캐릭터 빼기", remove.text.toString())
+        // 옛 팩(새 동작 없음)이 아니라 클로디라 그 줄은 없다
+        assertEquals(View.GONE, a.findViewById<TextView>(R.id.buddy_lacks).visibility)
+
+        pickChip(a, "시험떡")!!.performClick()
+        assertEquals("시험떡", BuddyPack.active(a))
+        assertTrue(remove.isEnabled)
+        assertEquals("「시험떡」 빼기", remove.text.toString())
+        assertEquals(View.VISIBLE, a.findViewById<TextView>(R.id.buddy_lacks).visibility)   // 새 동작 그림이 없는 팩
+        // 놀이터도 곧바로 그 캐릭터
+        layout(a)
+        stage(a).draw(Canvas(Bitmap.createBitmap(1080, 900, Bitmap.Config.ARGB_8888)))   // 그릴 때 고른 캐릭터를 세운다
+        assertTrue(stage(a).mascot.buddy != null)
+
+        remove.performClick()
+        assertEquals(null, BuddyPack.active(a))
+        assertTrue(BuddyPack.names(a).isEmpty())
+        val note = a.findViewById<TextView>(R.id.buddy_note)
+        assertEquals(View.VISIBLE, note.visibility)
+        assertEquals("「시험떡」 뺌", note.text.toString())
+        assertFalse(remove.isEnabled)
+        assertTrue(pickChip(a, "시험떡") == null)
+    }
+
+    @Test
+    fun `가져오기는 파일 고르는 화면을 열고 돌아온 파일을 넣는다`() {
+        val c = open()
+        val a = c.get()
+        a.findViewById<Button>(R.id.buddy_import).performClick()
+        val started = shadowOf(a).nextStartedActivityForResult
+        assertEquals(android.content.Intent.ACTION_OPEN_DOCUMENT, started.intent.action)
+        assertEquals(BuddyActivity.PICK_PACK, started.requestCode)
+
+        val good = android.net.Uri.parse("content://시험/팩.zip")
+        shadowOf(a.contentResolver).registerInputStream(good, ByteArrayInputStream(pack("곰돌")))
+        shadowOf(a).receiveResult(started.intent, android.app.Activity.RESULT_OK, android.content.Intent().setData(good))
+        // 가져오기는 딴 실에서 돈다 — 끝날 때까지 기다린다
+        val note = a.findViewById<TextView>(R.id.buddy_note)
+        val until = System.currentTimeMillis() + 10_000
+        while (note.text.toString() == "가져오는 중" && System.currentTimeMillis() < until) {
+            Thread.sleep(50)
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+        }
+        assertEquals("「곰돌」 가져옴 · 위에서 고르기", note.text.toString())
+        assertTrue(pickChip(a, "곰돌") != null)
+        assertEquals(null, BuddyPack.active(a))   // 가져오기는 고르기를 안 바꾼다
+
+        // 이상한 파일은 빨간 줄
+        val bad = android.net.Uri.parse("content://시험/아님.zip")
+        shadowOf(a.contentResolver).registerInputStream(bad, ByteArrayInputStream(byteArrayOf(1, 2, 3)))
+        shadowOf(a).receiveResult(started.intent, android.app.Activity.RESULT_OK, android.content.Intent().setData(bad))
+        val until2 = System.currentTimeMillis() + 10_000
+        while (note.text.toString() == "가져오는 중" && System.currentTimeMillis() < until2) {
+            Thread.sleep(50)
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+        }
+        assertTrue(note.text.toString(), note.text.startsWith("가져오지 못함: "))
+        assertEquals(a.getColor(R.color.red), note.currentTextColor)
+    }
+
+    // ---------------------------------------------------------------- 미리보기
+
+    private fun preview(name: String) {
+        val a = open().get()
+        BuddyPack.markPlayed(a, "톡"); BuddyPack.markPlayed(a, "기울이기"); BuddyPack.markPlayed(a, "끌기")
+        a.showPlays()
+        layout(a, 1080, 2340)
+        stage(a).stepForPreview(20)
+        val bmp = Bitmap.createBitmap(1080, 2340, Bitmap.Config.ARGB_8888)
+        a.window.decorView.draw(Canvas(bmp))
+        File(out, "$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    @Test
+    fun `캐릭터화면 밝게 미리보기`() = preview("캐릭터화면_밝게")
+
+    @Test
+    @Config(qualifiers = "+night")
+    fun `캐릭터화면 어둡게 미리보기`() = preview("캐릭터화면_어둡게")
+}
