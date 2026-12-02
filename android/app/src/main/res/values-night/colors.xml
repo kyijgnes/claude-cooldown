@@ -2,6 +2,8 @@
 <!-- 어둡게 — '상어' 파란 테마 (깊은 바다) -->
 <resources>
     <color name="bg">#0d1620</color>
+    <!-- 카드 바탕: bg 보다 한 단계 뜬 면 (새 화면 뼈대용) -->
+    <color name="card">#14202d</color>
     <color name="title">#e6eef7</color>
     <color name="label">#8ba6bf</color>
     <color name="sub">#c2d3e4</color>

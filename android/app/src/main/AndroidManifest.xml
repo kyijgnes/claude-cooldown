@@ -5,6 +5,8 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- 캐릭터 반응 진동(기본 끔, 캐릭터 화면 스위치로 켠다) -->
+    <uses-permission android:name="android.permission.VIBRATE" />
 
     <!-- 새 버전 APK 를 받아 시스템 설치 화면을 띄우기 위한 것 (update/Updater).
          「출처를 알 수 없는 앱」 허용은 사람이 설정에서 켠다. 설치도 시스템이 묻고 한다. -->
@@ -60,11 +62,11 @@
             </intent-filter>
         </activity>
 
-        <!-- 옵션 — PC 연결·알림·배경화면 -->
+        <!-- 설정 -->
         <activity
             android:name=".SettingsActivity"
             android:exported="false"
-            android:label="옵션"
+            android:label="설정"
             android:parentActivityName=".MainActivity" />
 
         <!-- 배경화면 꾸미기 (미리보기 + 끌어서 자리) -->
@@ -72,7 +74,21 @@
             android:name=".CustomizeActivity"
             android:exported="false"
             android:label="배경화면 꾸미기"
-            android:parentActivityName=".SettingsActivity" />
+            android:parentActivityName=".MainActivity" />
+
+        <!-- PC 연결 (QR·직접 입력) -->
+        <activity
+            android:name=".ConnectActivity"
+            android:exported="false"
+            android:label="PC 연결"
+            android:parentActivityName=".MainActivity" />
+
+        <!-- 캐릭터 -->
+        <activity
+            android:name=".BuddyActivity"
+            android:exported="false"
+            android:label="캐릭터"
+            android:parentActivityName=".MainActivity" />
 
         <!-- 홈 위젯에서 공룡알을 깨면 뜨는 공룡 점프 — 투명해서 판만 위젯 줄에 보인다.
              최근 앱 목록에 안 남고 앱 본체와 다른 작업으로 뜬다(누르면 앱이 딸려 오지 않게). -->
