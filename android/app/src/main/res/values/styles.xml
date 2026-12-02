@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 새 화면 뼈대용 공용 스타일. 색·크기는 docs/모바일 UI 설계.md 6·7절 값.
+     화면에서는 style="@style/Btn.Primary" 처럼 쓴다. 코드는 Ui.button(). -->
+<resources>
+    <!-- 채운 단추: 지금 누를 것 -->
+    <style name="Btn.Primary" parent="@android:style/Widget.DeviceDefault.Button">
+        <item name="android:background">@drawable/btn_primary</item>
+        <item name="android:foreground">?android:attr/selectableItemBackground</item>
+        <item name="android:textColor">@color/bg</item>
+        <item name="android:textSize">16sp</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:minHeight">48dp</item>
+        <item name="android:minWidth">0dp</item>
+        <item name="android:stateListAnimator">@null</item>
+    </style>
+
+    <!-- 곁 단추 -->
+    <style name="Btn.Secondary" parent="Btn.Primary">
+        <item name="android:background">@drawable/btn_secondary</item>
+        <item name="android:textColor">@color/title</item>
+    </style>
+
+    <!-- 글자 단추: 바탕 없음 -->
+    <style name="Btn.Text" parent="Btn.Primary">
+        <item name="android:background">@android:color/transparent</item>
+        <item name="android:textColor">@color/sub</item>
+    </style>
+
+    <!-- 카드: 모서리 16dp, 안쪽 좌우 16dp -->
+    <style name="Card">
+        <item name="android:background">@drawable/card</item>
+        <item name="android:paddingHorizontal">16dp</item>
+        <item name="android:orientation">vertical</item>
+    </style>
+
+    <!-- 행: 높이 56dp 이상, 이름 왼쪽·값 오른쪽 -->
+    <style name="Row">
+        <item name="android:minHeight">56dp</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:orientation">horizontal</item>
+        <item name="android:foreground">?android:attr/selectableItemBackground</item>
+    </style>
+
+    <style name="Row.Title">
+        <item name="android:textColor">@color/title</item>
+        <item name="android:textSize">16sp</item>
+    </style>
+
+    <style name="Row.Value">
+        <item name="android:textColor">@color/label</item>
+        <item name="android:textSize">14sp</item>
+    </style>
+
+    <!-- 칸 이름(카드 위 작은 제목) -->
+    <style name="Section">
+        <item name="android:textColor">@color/label</item>
+        <item name="android:textSize">13sp</item>
+        <item name="android:layout_marginTop">24dp</item>
+        <item name="android:layout_marginBottom">8dp</item>
+        <item name="android:paddingHorizontal">4dp</item>
+    </style>
+
+    <!-- 화면 제목 -->
+    <style name="ScreenTitle">
+        <item name="android:textColor">@color/title</item>
+        <item name="android:textSize">22sp</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+</resources>
