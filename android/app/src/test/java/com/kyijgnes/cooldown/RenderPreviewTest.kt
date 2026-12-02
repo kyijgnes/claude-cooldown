@@ -185,29 +185,6 @@ class RenderPreviewTest {
     private data class Quad(val layout: Int, val w: Int, val h: Int, val name: String)
 
     /**
-     * 꾸미기 화면 자체도 폰 없이 본다 — 미리보기 판·선택지가 한 화면에 들어오는지.
-     * 미리보기 크기가 화면 크기에서 나오므로 **진짜 폰 해상도(1080×2340)로 재야** 뜻이 있다.
-     */
-    @Test
-    @Config(sdk = [34], qualifiers = "w360dp-h780dp-xxhdpi")
-    fun `꾸미기 화면 그림을 남긴다`() {
-        Look.write(RuntimeEnvironment.getApplication(), Look.DEFAULT)
-        val controller = Robolectric.buildActivity(CustomizeActivity::class.java).setup()
-        val root = controller.get().window.decorView
-        val w = 1080
-        val h = 2340
-        root.measure(
-            View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
-            View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY),
-        )
-        root.layout(0, 0, w, h)
-        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        root.draw(Canvas(bmp))
-        save(bmp, "꾸미기화면.png")
-        controller.pause().destroy()
-    }
-
-    /**
      * ★ **위젯 그림은 1MB 를 넘으면 안 된다** — RemoteViews 로 못 넘겨 위젯이 통째로
      * 빈 칸이 된다(4×1 을 4×2 로 늘렸을 때 실제로 미터기가 사라졌다).
      * 4×2·5×3 처럼 큰 칸에서도 총량이 줄어드는지 여기서 지킨다.
@@ -428,9 +405,9 @@ class RenderPreviewTest {
      */
     @Test
     @Config(sdk = [34], qualifiers = "w360dp-h780dp-xxhdpi")
-    fun `앱 첫 화면 그림을 남긴다`() {
+    fun `앱 첫 화면 공룡 점프 그림을 남긴다`() {
         val ctx = RuntimeEnvironment.getApplication()
-        for (playing in listOf(false, true)) {
+        for (playing in listOf(true)) {   // 평소 모습은 아래 `화면 그림` 이 실제 화면으로 그린다
             val root = android.view.LayoutInflater.from(ctx).inflate(R.layout.activity_main, null)
             val gauge = root.findViewById<android.widget.ImageView>(R.id.gauge)
             gauge.setImageBitmap(GaugeRenderer.wide(ctx, 960, 307, snap(37f, 62f), now, card = false))
@@ -707,5 +684,136 @@ class RenderPreviewTest {
         assertEquals("https://a.vercel.app", Store.normalizeUrl("https://a.vercel.app/api/cooldown"))
         assertEquals("", Store.normalizeUrl("  "))
         assertEquals("", Store.normalizeUrl("ftp://a"))
+    }
+
+    // ---------------------------------------------------------------- 앱 화면 (밝게·어둡게)
+
+    private val themes = listOf("밝게" to "+notnight", "어둡게" to "+night")
+
+    /** 화면을 진짜 폰 크기로 재고 그린다. 그리기 전에 미뤄 둔 일(게이지 그리기 등)을 한 번 돌린다. */
+    private fun shoot(a: android.app.Activity, name: String, w: Int = 1080, h: Int = 2340) {
+        val root = a.window.decorView
+        val measure = {
+            root.measure(
+                View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY),
+            )
+            root.layout(0, 0, w, h)
+        }
+        measure()
+        // 창에 안 붙은 화면이라 view.post 가 안 돈다. 크기를 안 뒤 그려야 하는 것(홈 게이지)은 여기서 부른다
+        if (a is MainActivity) call(a, "drawGauge")
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        measure()
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        root.draw(Canvas(bmp))
+        save(bmp, "$name.png")
+        // 스크롤되는 화면은 맨 아래까지 내린 모습도 한 장 (`_아래`)
+        val scroll = scrollOf(root) ?: return
+        val child = scroll.getChildAt(0) ?: return
+        if (child.height <= scroll.height) return
+        scroll.scrollTo(0, child.height)
+        val low = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        root.draw(Canvas(low))
+        save(low, "${name}_아래.png")
+    }
+
+    private fun scrollOf(v: View): android.widget.ScrollView? {
+        if (v is android.widget.ScrollView) return v
+        if (v is android.view.ViewGroup) for (i in 0 until v.childCount) scrollOf(v.getChildAt(i))?.let { return it }
+        return null
+    }
+
+    /** private 함수를 부른다 (화면 값을 네트워크 없이 맞추려고). */
+    private fun call(a: Any, fn: String, vararg args: Any?) {
+        val m = a.javaClass.declaredMethods.first { it.name == fn && it.parameterCount == args.size }
+        m.isAccessible = true
+        m.invoke(a, *args)
+    }
+
+    private fun pair(ctx: android.content.Context, on: Boolean) {
+        ctx.getSharedPreferences("cooldown", 0).edit().clear().commit()
+        if (!on) return
+        Store.setPair(ctx, "http://127.0.0.1:9", "0123456789abcdef0123456789abcdef")
+        val t = System.currentTimeMillis()
+        Store.save(ctx, Snapshot(
+            five = Limit("5시간", 37f, t + 2 * 3600_000L + 7 * 60_000L),
+            week = Limit("주간", 62f, t + 3 * 86_400_000L + 4 * 3600_000L),
+            updatedAt = t - 60_000L,
+            stale = false,
+        ))
+    }
+
+    /**
+     * 홈은 켜질 때 작업 예약·새로고침(네트워크)까지 돌린다. 그래서 onCreate 까지만 띄우고
+     * 화면 값 맞추기(`showValues`)만 직접 부른다. 작업 예약용 WorkManager 는 여기서 한 번 띄운다.
+     */
+    private fun workManager(ctx: android.content.Context) {
+        try {
+            androidx.work.WorkManager.initialize(ctx, androidx.work.Configuration.Builder()
+                .setExecutor(java.util.concurrent.Executors.newSingleThreadExecutor()).build())
+        } catch (_: IllegalStateException) { /* 이미 떠 있다 */ }
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "ko-rKR-w360dp-h780dp-xxhdpi")
+    fun `앱 화면 그림을 밝게 어둡게 남긴다`() {
+        val ctx = RuntimeEnvironment.getApplication()
+        workManager(ctx)
+        for ((theme, q) in themes) {
+            RuntimeEnvironment.setQualifiers(q)
+
+            // 홈: 연결됨 · 연결 전
+            for (paired in listOf(true, false)) {
+                pair(ctx, paired)
+                val c = Robolectric.buildActivity(MainActivity::class.java).create()
+                val a = c.get()
+                call(a, "showValues")
+                shoot(a, if (paired) "앱첫화면_$theme" else "앱첫화면_연결전_$theme")
+                c.destroy()
+            }
+
+            // PC 연결: 연결 전 · 직접 입력 펼침 · 연결됨
+            for ((paired, name) in listOf(false to "연결화면_연결전", false to "연결화면_직접입력", true to "연결화면_연결됨")) {
+                pair(ctx, paired)
+                val c = Robolectric.buildActivity(ConnectActivity::class.java).setup()
+                if (name.endsWith("직접입력")) call(c.get(), "openManual", true)
+                shoot(c.get(), "${name}_$theme")
+                c.pause().destroy()
+            }
+
+            // 설정: 연결됨 · 연결 전 (원격 상태는 네트워크 없이 맞춘다)
+            for (paired in listOf(true, false)) {
+                pair(ctx, paired)
+                val c = Robolectric.buildActivity(SettingsActivity::class.java).create().start()
+                call(c.get(), "show")
+                call(c.get(), "showRemote", null, false)
+                shoot(c.get(), if (paired) "설정화면_$theme" else "설정화면_연결전_$theme")
+                c.destroy()
+            }
+
+            // 캐릭터
+            pair(ctx, true)
+            val b = Robolectric.buildActivity(BuddyActivity::class.java).setup()
+            shoot(b.get(), "캐릭터화면_$theme")
+            b.pause().destroy()
+
+            // 꾸미기 (미리보기 크기가 화면 크기에서 나오므로 진짜 폰 해상도로 잰다)
+            Look.write(ctx, Look.DEFAULT)
+            val k = Robolectric.buildActivity(CustomizeActivity::class.java).setup()
+            shoot(k.get(), "꾸미기화면_$theme")
+            k.pause().destroy()
+        }
+        RuntimeEnvironment.setQualifiers("+notnight")
+    }
+
+    /** 높이가 모자란 화면(560dp 아래)에서는 미리보기까지 통째로 스크롤된다. */
+    @Test
+    @Config(sdk = [34], qualifiers = "ko-rKR-w360dp-h500dp-xxhdpi")
+    fun `낮은 화면의 꾸미기 그림을 남긴다`() {
+        Look.write(RuntimeEnvironment.getApplication(), Look.DEFAULT)
+        val k = Robolectric.buildActivity(CustomizeActivity::class.java).setup()
+        shoot(k.get(), "꾸미기화면_낮은화면", 1080, 1500)
+        k.pause().destroy()
     }
 }

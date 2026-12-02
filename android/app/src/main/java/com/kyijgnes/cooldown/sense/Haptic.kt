@@ -1,6 +1,5 @@
 package com.kyijgnes.cooldown.sense
 
-import android.annotation.SuppressLint
 import android.content.Context
 import android.os.Build
 import android.os.VibrationEffect
@@ -54,9 +53,8 @@ object Haptic {
 
     /**
      * 배경화면(뷰가 없는 곳). `VIBRATE` 권한이 없거나 진동기가 없으면 조용히 넘어간다. 낸 것이면 참.
-     * 권한 줄은 매니페스트 담당(UI 덩어리 A)이 넣는다. 그전에는 `SecurityException` 으로 조용히 빠진다.
+     * 권한은 매니페스트에 있다. 그래도 막힌 폰이면 `SecurityException` 으로 조용히 빠진다.
      */
-    @SuppressLint("MissingPermission")
     fun vibrate(ctx: Context, kind: Kind): Boolean {
         if (!allowed(ctx)) return false
         val v = vibrator(ctx) ?: return false
