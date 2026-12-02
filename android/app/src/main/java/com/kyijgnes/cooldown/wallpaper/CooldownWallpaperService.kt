@@ -15,6 +15,9 @@ import com.kyijgnes.cooldown.dino.DinoBoard
 import com.kyijgnes.cooldown.dino.DinoHost
 import com.kyijgnes.cooldown.dino.DinoOverlayActivity
 import com.kyijgnes.cooldown.dino.DinoSpec
+import com.kyijgnes.cooldown.sense.Haptic
+import com.kyijgnes.cooldown.sense.PhoneSense
+import com.kyijgnes.cooldown.sense.PlugEdge
 
 /**
  * 클로드 전용 라이브 배경화면 — 홈 화면과 잠금 화면에 그대로 걸린다.
@@ -47,6 +50,11 @@ class CooldownWallpaperService : WallpaperService() {
         /** 공룡 점프 판 — 알이 깨진 동안만 있다. 클로디는 그동안 판 속에 있다. */
         private var board: DinoBoard? = null
         private var hiddenAt = 0L
+
+        /** 폰 몸짓(기울기·흔들기)·두 번 톡·인사·먹기·진동 — 무엇을 할지는 `WallpaperReactions` 가 정한다. */
+        private val reactions = WallpaperReactions(
+            this@CooldownWallpaperService, mascot, ::locked, { board != null || DinoHost.overlayUp },
+        )
 
         override fun onCreate(holder: SurfaceHolder?) {
             super.onCreate(holder)
@@ -134,7 +142,7 @@ class CooldownWallpaperService : WallpaperService() {
                         return
                     }
                     holding = WallpaperArt.hitsMascot(lastW, lastH, look, mascot, event.x, event.y)
-                    if (holding) mascot.press()
+                    if (holding) { mascot.press(); reactions.tapped() }
                 }
 
                 android.view.MotionEvent.ACTION_UP -> if (holding) {
@@ -164,8 +172,10 @@ class CooldownWallpaperService : WallpaperService() {
                 } else {
                     b.resume()         // 잠깐 다녀왔다 — 멈춘 판 그대로 (눌러서 이어 하기)
                 }
+                reactions.shown(Look.read(this@CooldownWallpaperService))   // rest() 뒤 — 인사·먹기·센서 걸기
                 drawFrame()
             } else {
+                reactions.hidden()     // 센서 풀기
                 hiddenAt = System.currentTimeMillis()
                 board?.pause()
                 if (holding) { holding = false; mascot.cancel() }   // 런처 메뉴가 채 갔다
@@ -179,11 +189,14 @@ class CooldownWallpaperService : WallpaperService() {
 
         override fun onSurfaceDestroyed(holder: SurfaceHolder?) {
             showing = false
+            reactions.stop()
             handler.removeCallbacks(runner)
         }
 
         override fun onDestroy() {
             handler.removeCallbacks(runner)
+            reactions.stop()
+            mascot.onHaptic = null
             super.onDestroy()
         }
 
@@ -237,6 +250,7 @@ class CooldownWallpaperService : WallpaperService() {
                     lastW = canvas.width.toFloat()
                     lastH = canvas.height.toFloat()
                     val look = Look.read(ctx)
+                    if (showing) reactions.tick(look)
                     val b = board
                     val overlay = DinoHost.overlayUp
                     // 판이 떠 있으면 클로디는 판 속에 있다 — 안 그리고 안 굴린다. 미터기는 판이 다 열리면
@@ -286,5 +300,107 @@ class CooldownWallpaperService : WallpaperService() {
 
         const val DINO_PREFS = "dino"   // 앱 첫 화면과 같은 최고 기록
         const val DINO_BEST = "best"
+    }
+}
+
+/**
+ * 배경화면이 **폰 몸짓을 클로디에게 잇는 자리** (2026-12-02, `docs/모바일 캐릭터 설계.md` 3절·3-4·3-6·3-7).
+ * 엔진(`CooldownEngine`)은 언제 보이고 숨는지·누가 눌렀는지만 알려 주고, 무엇을 할지는 여기서 정한다.
+ * 안드로이드 화면 없이 시험되게 엔진 밖에 둔다(`WallpaperReactionsTest`).
+ *
+ * - **센서는 보일 때만** 건다: 캐릭터를 켰고(`look.mascot`) 「폰 움직임에 반응」이 켜져 있을 때.
+ *   숨을 때·표면이 사라질 때·엔진이 죽을 때 푼다. 스위치는 보이는 동안 `CHECK_MS` 마다 다시 본다.
+ * - 홈 배경화면: 손가락은 **톡 계열만**(톡·두 번 톡·박자 톡). 나머지는 몸(기울기·흔들기).
+ * - **잠금화면**: 몸만 받고, 흔들어도 헤롱까지(기절·공룡알 없음), **진동 없음**.
+ * - 공룡 점프 중(판·투명 판)에는 몸짓을 넘기지 않는다.
+ * - 5분 넘게 숨었다 보이면 **인사**, 충전기를 꽂은 순간(또는 꽂고 처음 보일 때) **먹기**.
+ * - 진동은 「진동」 스위치(기본 끔)와 폰 터치 진동 설정이 켜졌을 때만(`Haptic.vibrate` 가 본다).
+ */
+internal class WallpaperReactions(
+    private val ctx: android.content.Context,
+    private val mascot: Mascot,
+    private val locked: () -> Boolean,
+    /** 공룡 점프 판(배경화면 판·투명 판)이 떠 있는가 — 그동안은 몸짓을 안 넘긴다. */
+    private val playing: () -> Boolean,
+    private val clock: () -> Long = { android.os.SystemClock.elapsedRealtime() },
+    private val charging: () -> Boolean = { PhoneSense.charging(ctx) },
+    private val buzz: (Haptic.Kind) -> Unit = { Haptic.vibrate(ctx, it) },
+) : PhoneSense.Listener {
+
+    /** 가속도계 (시험이 등록 여부를 본다). */
+    val sense = PhoneSense(ctx, this)
+    private val plug = PlugEdge()
+    private var visible = false
+    private var hiddenAt = -1L         // 숨은 때 (-1 = 아직 한 번도 안 숨음)
+    private var lastTap = -1L          // 지난 톡 (두 번 톡 재기, -1 = 없음)
+    private var checkedAt = -1L        // 충전·스위치를 마지막으로 본 때
+
+    init {
+        mascot.onHaptic = { kind -> if (!locked()) buzz(kind) }   // 잠금화면은 진동 없음
+    }
+
+    /** 보이기 시작했다. 엔진이 `rest()` 를 부른 **뒤에** 부른다(인사가 지워지지 않게). */
+    fun shown(look: Look.Values) {
+        val now = clock()
+        visible = true
+        if (hiddenAt >= 0L && now - hiddenAt > GREET_AWAY_MS && !playing()) mascot.greet()
+        check(look, now)
+    }
+
+    /** 숨었다 — 센서를 풀고 기울기를 잊는다. */
+    fun hidden() {
+        visible = false
+        hiddenAt = clock()
+        lastTap = -1L
+        stop()
+    }
+
+    /** 표면이 사라짐·엔진이 죽음 — 센서만 푼다. */
+    fun stop() {
+        if (!sense.running) return
+        sense.stop()
+        mascot.tilt(0f, 0f, 9.8f)   // 눕힌 폰으로 본다 → 기울기 반응 없음 (미끄러지던 채 멈추지 않게)
+    }
+
+    /** 프레임마다 — `CHECK_MS` 마다 충전기와 「폰 움직임」 스위치를 다시 본다. */
+    fun tick(look: Look.Values) {
+        val now = clock()
+        if (checkedAt < 0L || now - checkedAt >= CHECK_MS) check(look, now)
+    }
+
+    /** 클로디를 눌렀다(`press()` 뒤에). 바로 전 톡과 `DOUBLE_TAP_MS` 안이면 두 번 톡 → 깡충. */
+    fun tapped() {
+        val now = clock()
+        if (lastTap >= 0L && now - lastTap <= DOUBLE_TAP_MS) {
+            mascot.doubleTap()
+            lastTap = -1L                  // 세 번째 톡이 또 깡충이 되지 않게
+        } else {
+            lastTap = now
+        }
+    }
+
+    private fun check(look: Look.Values, now: Long) {
+        checkedAt = now
+        if (plug.update(charging()) && !playing()) mascot.feed()
+        if (visible && look.mascot && PhoneSense.enabled(ctx)) sense.start() else stop()
+    }
+
+    override fun onTilt(gx: Float, gy: Float, gz: Float) {
+        if (playing()) return
+        mascot.tilt(gx, gy, gz)
+    }
+
+    override fun onShake(strength: Float) {
+        if (playing()) return
+        mascot.shake(strength, allowFaint = !locked())   // 잠금화면에서는 알을 깰 수 없다 → 헤롱까지
+    }
+
+    companion object {
+        /** 이보다 오래 숨었다 보이면 인사 (3-4). */
+        const val GREET_AWAY_MS = 5 * 60_000L
+        /** 두 톡 사이가 이 안이면 두 번 톡 (안드로이드 기본 두 번 누르기 시간). */
+        const val DOUBLE_TAP_MS = 300L
+        /** 충전기·스위치를 다시 보는 간격 — 붙박이 방송 읽기를 프레임마다 하지 않게. */
+        const val CHECK_MS = 2_000L
     }
 }
