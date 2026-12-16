@@ -112,9 +112,9 @@ def basic(tmp_path):
 
 # ------------------------------------------------------------------ 약속
 def test_seventeen_motions():
-    """열일곱 + 상호작용 열다섯(어질·헤롱 포함) = 서른둘 (11-21, 감정 여섯은 뺐다), 헉헉·먹기 더해 서른넷 (11-22)."""
-    assert len(pack.MOTIONS) == 34 and len(set(pack.MOTIONS)) == 34
-    assert sum(len(ms) for _, ms in pack.GROUPS) == 34
+    """열일곱 + 상호작용 열다섯(어질·헤롱 포함) = 서른둘 (11-21, 감정 여섯은 뺐다), 헉헉·먹기 더해 서른넷 (11-22), 빼꼼 빼서 서른셋 (12-16)."""
+    assert len(pack.MOTIONS) == 33 and len(set(pack.MOTIONS)) == 33
+    assert sum(len(ms) for _, ms in pack.GROUPS) == 33
     assert [g for g, _ in pack.GROUPS] == ["평소", "이동", "상호작용", "상태"]
     for m in pack.MOTIONS:
         assert pack.MOTION_LABELS[m] and m in pack.FALLBACK and m in pack.DEFAULT_FX
@@ -563,18 +563,16 @@ def test_everyday_mixes_stand_and_play(tkroot, calm):
     assert len({s[1] for s in home}) == 4             # 서기 셋·딴짓 하나가 다 나온다
     for a, nxt in zip(seq, seq[1:]):
         assert a[1] != nxt[1]
-    for s in seq:                                     # 움직이는 그림은 바퀴가 끝나는 데까지
+    for s in seq:                                     # 움직이는 그림은 딱 한 바퀴
         if s[0] == "딴짓":
-            assert 3.9 <= s[3] - s[2] <= 7.4
-            laps = (s[3] - s[2] - len(FADE) * FADE_MS / 1000) / 1.4
-            assert abs(laps - round(laps)) < 0.1 and round(laps) >= 1
+            assert s[3] - s[2] - len(FADE) * FADE_MS / 1000 == pytest.approx(1.4, abs=0.05)
 
 
 def test_fade_frames_on_change(tkroot, calm):
     b, clock = make_buddy(tkroot, calm)
-    b._show("딴짓", 3.0)
+    b._show("딴짓")
     assert b._fade_n == len(FADE) and len(b.frames) == len(FADE) + 7
-    assert b.loop_from == len(FADE)
+    assert b.loop_from == len(b.frames) - 1            # 한 바퀴만: 되감지 않는다
     run(b, clock, 0.4)
     b._face(-b.dir)                                    # 돌아서도 엉키지 않는다
     assert b._fade_n == 0 and len(b.frames) == 7
@@ -594,7 +592,7 @@ def test_next_is_read_but_not_chained(tkroot, calm):
     nexts = set()
     for _ in range(40):
         b._idled = []
-        b._show("딴짓", 3.0)
+        b._show("딴짓")
         b.until = clock.t
         clock.t += 0.04
         b.step()

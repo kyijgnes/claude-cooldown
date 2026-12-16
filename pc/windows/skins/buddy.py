@@ -32,12 +32,18 @@
   놓으면 그 자리에서 어질·헤롱은 잠깐(`DIZZY_SEC`), 기절은 `FAINT_SEC` 비틀댄 뒤(바 밖이면 떠 있는 창 그대로)
   뛰어 돌아간다. ★ 기절해도 넘어지지 않는다(11-22 사용자): 헤롱 효과는 제자리에서 별이 돌며 비틀댈 뿐.
   어지러운 채로는 던져지지 않는다.
-- 던지기: 세게 휙 던지며 놓으면(`THROW_SPEED`) 날아감. 잘 보이게 조금 크게(`TOSS_K`), 처음에 잠깐 멈칫한 뒤
+- 다시 잡기(12-16 사용자: 던지거나 놓고 돌아갈 때도 다시 잡게, 판정은 넉넉하게): 나는 중·헉헉·꽈당·앉음·
+  돌아오는 중(`GRAB_OUT`)에 누르면 그 자리에 멈추고, 끌면 곧바로 끌림이 되어 다시 던질 수 있다. 끌지 않고
+  떼면 하던 일을 잇는다(앉은 중이면 내려온다). 판정은 그림 둘레에 여유를 더한 네모(`_out_rect`)이고, 빨리 나는
+  동안은 지난 틱 자리까지 늘린다. 투명한 곳도 눌리게 같은 네모에 잡기 창(`carry.Carry.cover`)을 그동안만 얹는다.
+- 던지기: 세게 휙 던지며 놓으면(`THROW_SPEED`) 날아감. 크기는 바 안에 선 그대로(12-16 사용자), 처음에 잠깐 멈칫한 뒤
   (`TOSS_PAUSE`) 조금 느린 시간(`TOSS_SLOW`)으로 중력을 받아 날아 화면 벽·천장·바 끝에 튕기고 바 높이 바닥에서
   통통 튀다 멈춘다. 나는 동안은 날아감 하나에 버둥(`pack` 기본 효과, 움직이는 그림에도 덧입힘). 부딪혀도
   꽈당으로 안 바꾼다(11-22). 멈추면 그 자리에서 헉헉 `PANT_SEC` 숨을 고르고 뛰어 돌아온다.
 - 창 제목 줄에 앉기: 다른 창 제목 줄 위에 놓으면(`wins.title_bar_at`) 거기 앉아 있다가(앉기 하나), 그 창이
-  움직이거나 닫히면 떨어져(중력) 돌아오고, 누르거나 `PERCH_SEC` 지나면 폴짝 내려온다.
+  움직이거나 닫히면 떨어져(중력) 돌아오고, 누르거나 `PERCH_SEC` 지나면 내려온다.
+  내려올 때는 던진 것과 달리 부드럽다(12-16 사용자: 너무 과하게 튄다): 앉은 그림 그대로, 눌렀을 때만 엉덩이를 떼듯
+  살짝 들렸다가(`DROP_LIFT`) `DROP_MAX` 안의 빠르기로 떨어지고, 튕기지 않고 살짝 눌렸다 펴지며 바로 뛰어 돌아간다.
 - 먹기: 바 안 사용량 막대 위(캐릭터 칸 왼쪽)에 놓으면 먹기 그림을 `EAT_SEC` 틀고 뛰어 돌아간다(11-22).
   먹기 칸이 비었을 때만 냠냠: 서기 그림을 쭈그렸다 폈다 굽어 씹고 「냠」 글자가 오른다.
 - 휠 굴리기: 빙글(굴린 쪽으로, 빙글 그림이 없으면 지금 그림을 돌려 굽는다). `SPIN_WINDOW` 안에 `SPIN_FAINT` 번이면 헤롱.
@@ -46,21 +52,22 @@
   (거닐던 것도 멈춤, 그림은 지금 것 그대로. 안 멈추면 커서에서 멀어져 못 채운다, v0.62 고침).
   오른 뒤에는 커서가 떠날 때까지 그것 하나. 그사이 몸 위를 좌우로 문지르면(`RUB_TURNS`) 간지럼으로 올라가 그대로.
   누르거나 끈 뒤에는 커서가 한 번 떠났다 와야 다시 본다(누른 손이 곧 커서라 놀람 뒤에 바로 섞이지 않게).
-- 하트: 가운데 단추(「♥」가 오름) · 빼꼼: 바 양 끝 바로 밖(`PEEK_RANGE`)에 놓으면 바 끝에 반쯤 숨어 들락날락,
-  누르면 돌아옴 · 밀기: 거닐다 왼쪽 끝(사용량 막대)에 닿으면 가끔(`PUSH_P`) · 깸: 잠·자리비움 중에 누름 ·
+- 하트: 가운데 단추(「♥」가 오름) · 밀기: 거닐다 왼쪽 끝(사용량 막대)에 닿으면 가끔(`PUSH_P`) · 깸: 잠·자리비움 중에 누름 ·
   허우적: 화면 위쪽(`FLAIL_TOP`)에 놓으면 허우적대며 바로 떨어지고, 닿으면 꽈당. 칸이 비면 `pack.FALLBACK`.
-- 놓는 자리는 던지기 > 바 위(어지러움 > 먹기 > 복귀) > 빼꼼 > 창 제목 줄 > 허우적 > 날아 돌아옴.
+- 놓는 자리는 던지기 > 바 위(어지러움 > 먹기 > 복귀) > 창 제목 줄 > 허우적 > 날아 돌아옴.
   누르기는 깸 > 포기 > 짜증·화남 > 깡충 > 놀람.
 - 움직이는 그림은 파일에 든 장면 길이 그대로 넘긴다(`pack.read_frames`). 틱(`TICK_MS`)이 장면보다 길면
   사이 장면을 건너뛸 뿐 시간은 맞는다(`_advance`).
 - 감정 묶음(슬픔·당황·부끄럼·신남·심심)은 11-21 에 뺐다. 팩에 그 폴더가 남아 있어도 안 쓴다.
+  바 끝에 숨던 빼꼼도 12-16 에 같은 식으로 뺐다(사용자: 필요 없다).
   먹기만 11-22 에 상호작용(막대 위에 놓음)으로 되살렸다.
 - 그림: 후보(`pack.pick_clip`) 하나 = 그림 한 장(고정 그림은 효과를 구워 움직인다) 또는 이어 붙이기 묶음.
   평소 동작은 후보가 많으면 최근에 튼 절반은 피해 고른다(`_avoid`). 어두운 바에서는 둘레에
   1px 밝은 테두리를 깐다(`pack.halo`, 어두운 선이 묻히지 않게). 여백은 `pack.content_box` 가 걷는다.
-- 평소에는 집 자리에서 서기·딴짓 칸의 후보 전부를 섞어 한 그림씩 짧게(`SHOW_MIN`~`SHOW_MAX` 초) 돌린다
-  (`_idle`, 12-16 사용자: 한 그림이 10~20초는 너무 길다, 예전처럼 다양하게). 움직이는 그림은 바퀴가 끝나는
-  데까지, 짧은 그림은 되풀이하고 멈춰 세우지 않는다. 최근에 나온 절반은 피한다.
+- 평소에는 집 자리에서 서기·딴짓 칸의 후보 전부를 섞어 한 그림씩 **딱 한 바퀴만** 돌린다
+  (`_idle`·`_show`, 12-16 사용자: 원래 움직이는 이모티콘이라 한 바퀴가 알맞다, 같은 동작 되풀이가 더 어색하다).
+  움직이는 그림은 파일에 든 길이 그대로 한 바퀴. 짧아도 되풀이하지 않고 끝에 멈춰 두지도 않는다.
+  효과를 구운 고정 그림은 효과 바퀴를 채워 `STILL_MIN`~`STILL_MAX` 초. 최근에 나온 절반은 피한다.
 - 볼거리(거닐기·밀기·인사·점프)는 1~2분에 하나만 나오고 곧 집으로 돌아온다(`_show_off`, 12-16 사용자:
   상호작용 없을 때는 더 간소하게). 팩의 「다음」은 바에서 안 쓴다(줄줄이 잇지 않는다). 상호작용·자리비움·
   기분 바뀜이 끝나면 처음부터 다시 센다(`_next_at`).
@@ -97,11 +104,11 @@ SPRING_DAMP = 0.7
 EVENT_MIN, EVENT_MAX = 0.9, 4.0
 FAINT_SEC = 2.8     # 기절해 제자리에서 비틀대는 시간 (헤롱 효과 한 바퀴)
 GIVEUP_SEC = 6.0    # 포기하고 축 처져 있는 시간 (그동안 눌러도 반응 안 함)
-REST_MIN, REST_MAX = 1.5, 3.0   # 거닐러 나간 자리에서 잠깐 서 있는 시간
-SHOW_MIN, SHOW_MAX = 4.0, 7.0   # 서기·딴짓·인사 한 그림을 두는 시간 (움직이는 그림은 바퀴 수로 맞춘다)
+STILL_MIN, STILL_MAX = 2.0, 3.0  # 효과를 구운 고정 그림 하나를 두는 시간 (움직이는 그림은 파일 길이대로 한 바퀴)
 IDLE = ("서기", "딴짓")         # 집 자리에서 늘 섞어 돌리는 동작
-FADE = (0.6, 0.25, 0.45, 0.8)   # 평소 그림이 바뀔 때: 옛 그림 옅게 두 장 → 새 그림 옅게 두 장 (짙기)
-FADE_OUT = 2                    # FADE 앞 몇 장이 옛 그림인가
+# 평소 그림이 바뀔 때: 옛 그림 옅게 한 장 → 새 그림 옅게 한 장 (짙기). 몇 초마다 바뀌므로 짧게(12-16, 네 장이었다)
+FADE = (0.45, 0.55)
+FADE_OUT = 1                    # FADE 앞 몇 장이 옛 그림인가
 FADE_MS = 50
 WELCOME_SEC = 2.4   # 돌아온 사람을 반기는 시간
 WIDE_FX = ("쓰러짐", "빙글")  # 옆으로 눕거나 도는 효과는 폭을 더 준다 (안 주면 작아진다)
@@ -113,14 +120,26 @@ HOLD_WAIT = 0.25    # 앱이 꾹 누름을 알린 뒤 이만큼 더 누르고 �
 DIZZY_SEC = {"어질": 0.9, "헤롱": 1.6}  # 어지러운 채로 놓으면 그 자리에서 이만큼 비틀댄 뒤 돌아간다
 THROW_SPEED = 1100.0  # 놓는 순간 이보다 빠르면(px/초) 던진 것
 THROW_MAX = 4000.0
-# 날아감이 빨라 잘 안 보인다(11-21 사용자): 조금 크게, 처음에 잠깐 멈칫, 조금 느린 시간으로 난다
-TOSS_K = 1.5        # 나는 동안 이만큼 크게 (끄는 동안 CARRY_K 보다 조금 더)
+# 날아감이 빨라 잘 안 보인다(11-21 사용자): 처음에 잠깐 멈칫, 조금 느린 시간으로 난다. 크기는 1배(12-16)
 TOSS_PAUSE = 0.14   # 던진 순간 그 자리에서 멈칫하는 시간 (그림이 먼저 눈에 들어오게)
 TOSS_SLOW = 0.72    # 나는 동안 시간 흐름 (1 보다 작으면 같은 길을 더 천천히)
+SIZE_RATE = 1.6     # 크기가 바뀔 때 1초에 이만큼 (끌기 1.3 과 나머지 1.0 사이를 툭 튀지 않게)
+# 바 밖에서 다시 잡을 수 있는 때와, 그림 둘레에 더하는 잡기 여유(px). 움직일 때 더 넉넉하게.
+# 앉음은 오래 있으므로 뒤 창을 덜 가리게 좁다
+GRAB_OUT = {"던짐": 24, "날기": 24, "헉헉": 12, "꽈당": 12, "앉음": 4}
+GRAB_TRAIL = 48     # 빨리 날 때 지난 틱 자리 쪽으로 더 늘리는 한도
+GRAB_BAR = 12       # 바 안에서 뛰어 돌아가는 동안의 여유
+GRAB_SLOP = 4       # 이만큼 넘게 움직여야 끈 것
 GRAVITY = 2600.0    # px/초²
 BOUNCE = 0.5        # 바닥에 튕길 때 남는 빠르기
 WALL_BOUNCE = 0.6
 TOSS_MAX = 6.0      # 던진 뒤 이 시간이 지나면 어디 있든 돌아온다
+# 앉은 창에서 내려올 때 (던지기와 따로): 살짝 들렸다 천천히 떨어져 튕기지 않고 내려앉는다
+DROP_LIFT = 10.0    # 눌러 내려올 때 들리는 높이 (px)
+DROP_GRAVITY = 1800.0
+DROP_MAX = 900.0    # 떨어지는 빠르기 한도 (px/초)
+SQUASH_SEC = 0.2    # 닿아서 눌렸다 펴지는 시간
+SQUASH = 0.14       # 눌리는 몫 (높이)
 PERCH_SEC = 40.0    # 창 제목 줄에 앉아 있는 시간
 PERCH_CHECK = 4     # 이 틱마다 앉은 창 자리를 본다
 EAT_SEC = 2.4       # 사용량 막대 위에서 먹는 시간 (먹기 그림 · 냠냠)
@@ -146,9 +165,6 @@ HEART_SEC = 2.2
 HEART_N = 3         # 「♥」 글자 수
 HEART_EVERY = 0.35
 HEART_COLOR = "#ff6f91"
-PEEK_RANGE = 90.0   # 바 끝에서 이만큼 밖에 놓으면 빼꼼
-PEEK_DEEP = 0.25    # 깊이 숨을 때 몸 폭의 이만큼 더 밖으로
-PEEK_SEC = (1.5, 3.5)
 PUSH_P = 0.25       # 거닐러 나갈 때 사용량 막대 끝으로 가서 미는 몫 (밀기)
 PUSH_SEC = 1.8
 WAKE_SEC = 1.6
@@ -217,6 +233,7 @@ class Buddy:
         self._fade_n = 0  # self.frames 앞에 붙인 겹침 장면 수
         self._grab_off = (0.0, 0.0)
         self._ret: tuple[float, float, float] | None = None  # 바 안 뛰어 돌아가기: (떠난 x, 떠난 때, 걸릴 시간)
+        self._rate = 1.0  # 지금 그림을 넘기는 빠르기 (`_show` 가 길이를 맞출 때만 1 이 아니다)
         self._pace = 1.0  # 그림 넘기는 빠르기 (뛰어 돌아갈 때 점점 빨라진다)
         self._trail: list[tuple[float, float, float]] = []  # 최근 끈 자리 (때, x, 발 y) — 던진 빠르기
         self._toss: dict | None = None  # 던져져 날아가는 중 (화면 좌표)
@@ -239,12 +256,16 @@ class Buddy:
         self._watch_armed = True  # 누르거나 끈 뒤에는 커서가 한 번 떠나야 다시 본다
         self._ticks = 0
         self.pointer = None  # 커서 자리 (화면) 를 주는 함수. None 이면 tk 로 잰다 (시험은 바꿔 끼운다)
-        self._big = False  # 떠 있는 창에 크게 그린다 (끄는 동안)
-        self._fly_k = 1.0  # 던져져 나는 동안 그림 배수
+        self._k = 1.0  # 떠 있는 창의 그림 배수 (`_want_k` 로 부드럽게 다가간다)
+        self._squash_at: float | None = None  # 앉은 데서 내려와 땅에 닿은 때 (잠깐 눌렸다 펴진다)
+        self._mid: tuple = (None, None)  # 크기가 바뀌거나 눌린 사이의 그림 한 장 (key, PhotoImage)
+        self._grabbed = False  # 지금 누른 손이 캐릭터를 잡았다 (떼면 풀린다. 안 잡은 끌기는 안 받는다)
+        self._out_press = False  # 바 밖의 캐릭터를 눌렀고 아직 안 끌었다 (그동안 멈춰 있다)
+        self._pad_from: tuple[float, float] | None = None  # 떠 있는 창에서 누른 자리 (화면)
+        self._out_prev = (0.0, 0.0)  # 지난 틱의 떠 있는 자리
         self._rub: dict = {"x": None, "dir": 0, "peak": 0.0, "turns": []}
         self._hover: tuple[float, float, float] | None = None  # 커서가 몸 위에 머문 (때, x, y)
         self._hearts: list[float] = []  # 아직 안 띄운 「♥」 글자의 때
-        self._peek: dict | None = None  # 바 끝에 숨어 내다보는 중: {"side": -1·1, "deep": bool}
         self._push_next = False  # 이번 거닐기 끝(왼쪽 끝)에 닿으면 민다
         try:  # 어두운 바면 그림 둘레에 밝은 테두리
             rgb = canvas.winfo_rgb(P.bg)
@@ -281,6 +302,9 @@ class Buddy:
     def react(self, x: float | None = None, y: float | None = None) -> None:
         """눌렀다 (앱 `_press`). 그림은 아직 안 바꾸고 받아 두기만 한다: 끌기로 이어지면 끌림만,
         꾹 누르면 눌림만, 그냥 떼면(`tap_up`) 그때 누르기 반응을 정한다 (11-21 1모션)."""
+        if self._out_press:  # 바 밖에 떠 있는 캐릭터를 바 창 쪽에서 눌렀다 (`catch` 가 잡아 둠)
+            self._played = True
+            return
         if not self._hit(x, y):
             return
         now = self.now()
@@ -290,6 +314,13 @@ class Buddy:
 
     def tap_up(self) -> None:
         """누른 손을 끌지 않고 뗐다: 받아 둔 누르기를 이제 정한다."""
+        self._grabbed = False
+        self._pad_from = None
+        if self._out_press:  # 바 밖에서 눌렀다 그냥 뗐다: 하던 일을 잇는다. 앉은 중이면 내려온다
+            self._out_press = False
+            if self.mode == "앉음":
+                self._hop_off()
+            return
         if self._pending is None:
             return
         self._pending = None
@@ -300,11 +331,6 @@ class Buddy:
             return
         if self.mode == "자리비움":  # 누른 사람이 곧 돌아온 사람이다: 화들짝 깬다
             self.set_away(False, woke=True)
-            return
-        if self.mode == "빼꼼":  # 숨어 있다 들켰다: 제자리로 뛰어간다
-            self._peek = None
-            self.vy += POKE_VY * 0.6
-            self._go_home()
             return
         if self.mode == "" and self.motion == "잠":  # 한도가 차 자고 있다: 화들짝 깼다가 다시 잔다
             self._wake()
@@ -397,7 +423,7 @@ class Buddy:
 
     def hold(self, x: float, y: float) -> None:
         """꾹 누르고 있다 (앱이 HOLD_MS 뒤 한 번). 곧 끌 수도 있으니 HOLD_WAIT 더 지나야 눌림 그림."""
-        if self.mode in ("기절", "끌림", "자리비움", "포기", "냠냠", "빼꼼") or not self._hit(x, y):
+        if self.mode in ("기절", "끌림", "자리비움", "포기", "냠냠") or not self._hit(x, y):
             return
         self._ret = None
         self._played = True
@@ -434,21 +460,92 @@ class Buddy:
     # -------------------------------------------------- 끌기
     def catch(self, x: float | None, y: float | None) -> bool:
         """누른 자리가 캐릭터 위인가. 끌기를 시작하면 이 자리를 잡은 채로 따라간다."""
-        if self._carry is not None or not self._hit(x, y):
+        self._grabbed = False
+        if self._carry is not None:
+            return self._catch_out(x, y)
+        if not self._hit(x, y):
             return False
+        self._grabbed = True
         self._grab_off = (self.x - x, (self.y1 + self.y) - y)
         self._held_at = (self.x, self.y1 + self.y)
         return True
 
+    def _catch_out(self, x: float | None, y: float | None) -> bool:
+        """바 밖에 떠 있는 캐릭터를 바 창 쪽에서 눌렀나 (바가 떠 있는 창 위로 올라와 있을 때)."""
+        box = self._out_rect()
+        if box is None or x is None or y is None:
+            return False
+        sx, sy = carry.screen_of(self.c, x, y)
+        if not (box[0] <= sx <= box[2] and box[1] <= sy <= box[3]):
+            return False
+        self._seize(sx, sy)
+        return True
+
+    def _seize(self, sx: float, sy: float) -> None:
+        """떠 있는 캐릭터를 화면 (sx, sy) 에서 잡았다. 끌거나 뗄 때까지 그 자리에 멈춘다.
+        넉넉한 판정이라 몸 밖을 눌렀을 수 있다: 끌면 손이 몸 위에 오게 잡은 자리를 몸 안으로 당긴다."""
+        ox, oy = carry.screen_of(self.c, 0, 0)
+        x, bottom = self._carry.at
+        w, h = self._out_size()
+        self._grab_off = (max(-w / 2, min(w / 2, x - sx)), max(0.0, min(h, bottom - sy)))
+        self._held_at = (x - ox, bottom - oy)
+        self._grabbed = self._out_press = True
+
+    def _out_size(self) -> tuple[float, float]:
+        """떠 있는 창에 지금 그려진 그림의 폭·높이."""
+        img = self._out_image()
+        if img is None:
+            return self.w * self._k, self.height * self._k
+        return img.width(), img.height()
+
+    def _out_rect(self):
+        """다시 잡히는 화면 네모 (left, top, right, bottom). 지금 못 잡는 때면 None."""
+        pad = GRAB_OUT.get(self.mode)
+        if self.mode == "끌림" and self._pad_from is not None:
+            pad = 0  # 잡기 창이 누름을 쥐고 있다: 걷지 말고 몸만큼만 따라온다
+        if pad is None or self._carry is None:
+            return None
+        w, h = self._out_size()
+        x, y = self._carry.at
+        dx, dy = (max(-GRAB_TRAIL, min(GRAB_TRAIL, p - q)) if pad else 0
+                  for p, q in zip(self._out_prev, (x, y)))
+        return (x - w / 2 - pad + min(0, dx), y - h - pad + min(0, dy),
+                x + w / 2 + pad + max(0, dx),
+                y + (0 if self.mode == "앉음" else pad) + max(0, dy))  # 앉은 창의 제목 줄은 안 가린다
+
+    # 떠 있는 창·잡기 창에서 온 누름 (화면 좌표). 바 창에서 온 것은 앱이 catch·drag·put_down 으로 부른다
+    def _pad_down(self, sx: float, sy: float) -> None:
+        if self.mode in GRAB_OUT and self._carry is not None:
+            self._pad_from = (sx, sy)
+            self._seize(sx, sy)
+
+    def _pad_move(self, sx: float, sy: float) -> None:
+        if self._pad_from is None:
+            return
+        if self.mode != "끌림" and max(abs(sx - self._pad_from[0]), abs(sy - self._pad_from[1])) <= GRAB_SLOP:
+            return
+        ox, oy = carry.screen_of(self.c, 0, 0)
+        self.drag(sx - ox, sy - oy)
+
+    def _pad_up(self, _sx: float, _sy: float) -> None:
+        if self._pad_from is None:
+            return
+        if self.mode == "끌림":
+            self.put_down()
+        else:
+            self.tap_up()
+
     def drag(self, x: float | None, y: float | None) -> None:
         """끄는 중 (캔버스 좌표, 바 밖일 수 있다). 캐릭터는 떠 있는 창에 타서 화면 어디로든 따라온다."""
-        if x is None or y is None or self.mode in ("기절", "날기"):
+        if x is None or y is None or not self._grabbed or self.mode == "기절":
             return
         if self.mode != "끌림":
             # 끌기로 판정된 순간 곧바로 끌림 하나 (누를 때 받아 둔 누르기·꾹 누름은 버린다, 11-21 1모션)
             self._clear_yum()
-            self._peek = None
             self._end_look()
+            self._out_press = False
+            self._squash_at = None
+            self._toss = self._flight = self._perch = self._kapow = None  # 날거나 쉬던 것을 다시 잡았다
             self._pending = self._hold_show = self._hop_at = None
             self._taps = 0
             self._tap_motion = ""
@@ -462,7 +559,6 @@ class Buddy:
             self._shake.reset()
             self._stage = 0
             self._trail = []
-            self._big = True
             self._play("끌림", 3600, busy=True, restart=True)
         now = self.now()
         nx, bottom = x + self._grab_off[0], y + self._grab_off[1]
@@ -492,10 +588,12 @@ class Buddy:
     def _lift_out(self) -> None:
         """떠 있는 창을 만든다 (그림은 `_draw` 가 그 창에 그린다)."""
         try:
-            k = max(CARRY_K, TOSS_K)  # 던지면 같은 창에서 더 크게 난다
+            k = CARRY_K
             w = int(self.max_w * WIDE_K * k) + 8
             h = int(self.height * k) + 12
             self._carry = carry.Carry(self.c, w, h, (w / 2, h - 4))
+            self._carry.on_grip(self._pad_down, self._pad_move, self._pad_up)
+            self._k = 1.0
         except tk.TclError:
             self._carry = None
 
@@ -506,7 +604,10 @@ class Buddy:
         self._flight = None
         self._toss = None
         self._perch = None
-        self._big = False
+        self._out_press = False
+        self._pad_from = None
+        self._k = 1.0
+        self._squash_at = None
         self._dirty = True
 
     def _throw_velocity(self, now: float) -> tuple[float, float] | None:
@@ -522,15 +623,18 @@ class Buddy:
         return clamp(vx), clamp(vy)
 
     def put_down(self) -> None:
+        self._grabbed = False
+        self._pad_from = None
         if self.mode != "끌림":
             return
         now = self.now()
         nx, bottom = self._held_at
+        if self._carry is not None:
+            self._out_prev = self._carry.at
         stage = self._shake.level(now)
         dizzy = stage > 0
         self._shake.reset()
         self._stage = 0
-        self._big = False
         throw = self._throw_velocity(now)
         self._trail = []
         on_bar = self._carry is None or carry.inside(self.c, nx, bottom - self.height / 2)
@@ -556,12 +660,8 @@ class Buddy:
             else:
                 self._go_home()
             return
-        # 바 밖에 놓았다: 바 끝 바로 옆이면 빼꼼, 창 제목 줄 위면 걸터앉고, 화면 위쪽이면 허우적대며
-        # 떨어지고, 아니면 그 자리에서 제자리로 뛰어온다
-        side = self._peek_side(nx, bottom)
-        if side:
-            self._start_peek(side)
-            return
+        # 바 밖에 놓았다: 창 제목 줄 위면 걸터앉고, 화면 위쪽이면 허우적대며 떨어지고,
+        # 아니면 그 자리에서 제자리로 뛰어온다
         try:
             found = wins.title_bar_at(*carry.screen_of(self.c, nx, bottom))
         except Exception:  # noqa: BLE001
@@ -572,38 +672,6 @@ class Buddy:
         if self._flail_drop():
             return
         self._return_home()
-
-    def _peek_side(self, nx: float, bottom: float) -> int:
-        """놓은 자리(캔버스 좌표)가 바 왼쪽 끝 바로 밖이면 -1, 오른쪽 끝 바로 밖이면 1, 아니면 0."""
-        cw, ch = self._area()
-        if not (-self.height * 0.6 <= bottom <= ch + self.height):
-            return 0
-        if -PEEK_RANGE <= nx < 0:
-            return -1
-        if cw < nx <= cw + PEEK_RANGE:
-            return 1
-        return 0
-
-    def _start_peek(self, side: int) -> None:
-        """바 끝에 반쯤 숨는다 (그림 반이 바 밖으로 잘린다). 누르면 돌아온다."""
-        self._land()
-        self.mode = "빼꼼"
-        self.target = None
-        self._ret = None
-        self.y = self.vy = 0.0
-        self._peek = {"side": side, "deep": True}
-        self._face(-side)  # 바 안쪽을 본다
-        self._peek_step()
-
-    def _peek_step(self) -> None:
-        """깊이 숨었다가 빼꼼 내다봤다가를 번갈아 (처음은 내다본다)."""
-        p = self._peek
-        cw, _ = self._area()
-        edge = 0.0 if p["side"] < 0 else cw
-        p["deep"] = not p["deep"]
-        self._play("빼꼼", random.uniform(*PEEK_SEC), busy=True)
-        self.x = edge + p["side"] * (self.w * PEEK_DEEP if p["deep"] else 0.0)
-        self._dirty = True
 
     def _flail_drop(self) -> bool:
         """화면 위쪽 높은 곳에 놓였다: 허우적대며 바(제자리)로 떨어진다. 떨어지면 참."""
@@ -677,13 +745,15 @@ class Buddy:
         self.mode = "던짐"
         self.target = None
         now = self.now()
-        pause = 0.0 if flail else TOSS_PAUSE  # 던진 순간 그 자리에서 잠깐 멈칫 (허우적은 바로 떨어진다)
+        pause = 0.0 if flail or drop else TOSS_PAUSE  # 던진 순간 그 자리에서 잠깐 멈칫 (허우적·내려옴은 바로 떨어진다)
         self._toss = {"x": x, "y": y, "vx": vx, "vy": vy, "t": now + pause, "start": now,
                       "floor": floor, "box": box, "bounces": 0, "bar": bar, "flail": flail,
                       "drop": drop}
-        self._fly_k = 1.0 if flail else TOSS_K
         if vx:
             self._face(1 if vx > 0 else -1)
+        if drop:  # 앉은 그림 그대로 내려온다
+            self.until = now + 3600
+            return
         self._play("허우적" if flail else "날아감", 3600, busy=True, restart=True)
 
     def _tossing(self, now: float) -> bool:
@@ -691,6 +761,8 @@ class Buddy:
         if t is None or self._carry is None:
             self._return_home()
             return True
+        if t["drop"]:
+            return self._dropping(now)
         if now < t["t"]:  # 멈칫하는 중
             return True
         dt = min(0.06, max(0.0, now - t["t"])) * (1.0 if t["flail"] else TOSS_SLOW)
@@ -699,7 +771,7 @@ class Buddy:
         t["x"] += t["vx"] * dt
         t["y"] += t["vy"] * dt
         left, top, right, _ = t["box"]
-        k = 1.0 if t["flail"] else TOSS_K
+        k = self._k
         half = self.max_w * k / 2
         # 벽·천장·바 끝에 부딪히면 튕기기만 한다. 그림은 날아감 그대로 (11-22: 꽈당으로 안 바꾼다)
         if t["x"] < left + half:
@@ -726,16 +798,38 @@ class Buddy:
             pass
         if settled and t["flail"]:  # 화면 위쪽에서 허우적대며 떨어졌다: 땅에서 꽈당
             self._kapow_land(now)
-        elif settled and not self._perched_drop(t):  # 날아갔다 땅에 닿았다: 헉헉 숨 고르고 돌아간다
+        elif settled:  # 날아갔다 땅에 닿았다: 헉헉 숨 고르고 돌아간다
             self._pant(now)
-        elif settled or now - t["start"] > TOSS_MAX:
+        elif now - t["start"] > TOSS_MAX:
             self._return_home()
         return True
 
-    @staticmethod
-    def _perched_drop(t: dict) -> bool:
-        """앉은 창에서 내려오거나 떨어진 것이다 (던진 게 아니라 헉헉하지 않는다)."""
-        return bool(t.get("drop"))
+    def _dropping(self, now: float) -> bool:
+        """앉은 창에서 내려오는 중: 곧게 떨어져 튕기지 않고 살짝 눌렸다 펴지며 바로 뛰어 돌아간다 (헉헉 없음)."""
+        t = self._toss
+        dt = min(0.06, max(0.0, now - t["t"]))
+        t["t"] = now
+        t["vy"] = min(DROP_MAX, t["vy"] + DROP_GRAVITY * dt)
+        t["y"] = min(t["floor"], t["y"] + t["vy"] * dt)
+        try:
+            self._carry.move(t["x"], t["y"])
+        except tk.TclError:
+            pass
+        if t["y"] >= t["floor"] or now - t["start"] > TOSS_MAX:
+            if t["y"] >= t["floor"]:
+                self._squash_at = now
+            self._return_home()
+        return True
+
+    def _squashed(self) -> float:
+        """땅에 닿아 눌린 몫 (0 이면 안 눌림)."""
+        if self._squash_at is None:
+            return 0.0
+        p = (self.now() - self._squash_at) / SQUASH_SEC
+        if p >= 1.0:
+            self._squash_at = None
+            return 0.0
+        return SQUASH * math.sin(math.pi * max(0.0, p) ** 0.6)  # 빨리 눌리고 천천히 펴진다
 
     def _pant(self, now: float) -> None:
         """던져져 땅에 닿았다: 그 자리에서 헉헉 그림 하나로 `PANT_SEC` 숨을 고른 뒤 뛰어 돌아간다."""
@@ -815,7 +909,6 @@ class Buddy:
         try:
             sx = min(max(self._carry.at[0], l + wins.SIDE_IN), r - wins.SIDE_IN)
             self._carry.move(sx, t + 1)
-            self._carry.on_click(self._hop_off)
         except (tk.TclError, AttributeError):
             self._return_home()
             return
@@ -825,10 +918,9 @@ class Buddy:
         self._play("앉기", 3.0, busy=True, restart=True)  # 앉기 그림이 없으면 인사(손 흔들며 앉음)를 빌린다
 
     def _hop_off(self) -> None:
-        """앉은 창에서 폴짝 내려온다 (눌렀을 때 · 오래 앉아 있었을 때)."""
+        """앉은 창에서 내려온다: 엉덩이를 떼듯 살짝 들렸다 떨어진다 (눌렀을 때 · 오래 앉아 있었을 때)."""
         if self.mode == "앉음":
-            self._played = True
-            self._start_toss(0.0, -700.0, drop=True)
+            self._start_toss(0.0, -math.sqrt(2 * DROP_GRAVITY * DROP_LIFT), drop=True)
 
     def _perching(self, now: float) -> bool:
         p = self._perch
@@ -1001,6 +1093,7 @@ class Buddy:
     def _play_frames(self, motion: str, frames: list, seconds: float) -> None:
         """팩 후보가 아닌 장면(빙글·냠냠, 지금 그림을 돌리거나 굽은 것)을 튼다."""
         self.clip = None
+        self._once, self._rate = False, 1.0
         self.motion = motion
         self.frames = list(frames)
         self.loop_from = 0
@@ -1074,6 +1167,9 @@ class Buddy:
         self._walk_clip = None
         self._push_next = False
         self.until = max(self.until, now + 0.2)
+        if self._once and self.motion not in pack.INTERACT:  # 기다리는 동안 마지막 장면에 굳지 않게 이어 돌린다
+            self._once = False
+            self.loop_from = self._fade_n
 
     def _pick_look(self, motion: str) -> None:
         self._look["pick"] = motion
@@ -1141,7 +1237,6 @@ class Buddy:
                 return  # 지금 손에 잡혀 있거나 뻗어 있거나 바 밖이다. 다음에 앱이 다시 알려 준다
             self._ret = None
             self._clear_yum()
-            self._peek = None
             self._end_look()
             self.mode = "자리비움"
             self.held = False
@@ -1189,7 +1284,7 @@ class Buddy:
     # -------------------------------------------------- 그림
     def _raw_for(self, clip: pack.Clip, flip: bool, big: float = 1.0) -> tuple[list, int]:
         """후보 → ([(PIL RGBA, ms)], 되감을 자리), 바 높이에 맞춘 것 (굽기는 한 번만).
-        `big` 은 떠 있는 창에 크게 태울 배수 (끄는 동안 `CARRY_K`, 나는 동안 `TOSS_K`)."""
+        `big` 은 떠 있는 창에 크게 태울 배수 (`_want_k`)."""
         key = ("raw", clip.key, flip, big)
         if key not in self._cache:
             from PIL import Image
@@ -1292,6 +1387,7 @@ class Buddy:
         """`once` 면 한 번만 틀고 마지막 장면에 멈춘다 (되감지 않는다)."""
         if clip != self.clip or motion != self.motion or restart:
             self._once, self._rising = once, False
+            self._rate = 1.0
             old_clip = self.clip
             old_fi = self.fi - self._fade_n
             self.clip, self.motion = clip, motion
@@ -1315,23 +1411,44 @@ class Buddy:
         real = self.frames[self._fade_n:len(self.frames) - self._cut]
         return sum(ms for _, ms in real) / 1000 if len(real) > 1 else 0.0
 
-    def _show(self, motion: str, want: float, clip: pack.Clip | None = None,
-              fade: bool = True) -> None:
-        """평소 그림 하나를 둔다: `want` 초쯤, 움직이는 그림은 바퀴가 끝나는 데까지."""
+    def _show(self, motion: str, clip: pack.Clip | None = None, fade: bool = True) -> None:
+        """평소 그림 하나를 한 바퀴만 튼다. 효과를 구운 고정 그림은 바퀴를 채워 `STILL_MIN`~`STILL_MAX` 초."""
         if clip is None:
             clip = pack.pick_clip(self.name, motion, self.root, avoid=self._avoid(motion))
         if clip is None:
             return
-        self._play_clip(motion, clip, 1.0, busy=True, fade=fade)
+        self._play_clip(motion, clip, 1.0, busy=True, restart=True, fade=fade)
         cyc = self._cycle()
-        if cyc > 0:
-            n = max(1, math.ceil(want / cyc - 1e-6))
-            while n > 1 and n * cyc > SHOW_MAX:
-                n -= 1
-            want = n * cyc
-        self.until = self.now() + want + self._fade_n * FADE_MS / 1000
+        laps, sec = 1, cyc
+        if cyc <= 0:  # 안 움직이는 그림
+            sec = (STILL_MIN + STILL_MAX) / 2
+        elif self._baked(clip) and cyc < STILL_MAX:
+            laps = math.ceil(STILL_MIN / cyc - 1e-6)
+            if laps * cyc > STILL_MAX:
+                laps = 1
+            sec = max(STILL_MIN, laps * cyc)
+            self._rate = laps * cyc / sec  # 한 바퀴가 조금 모자라면 (숨쉬기 1.8초) 그만큼 느리게
+        if laps == 1 and self.frames:  # 넘어가는 틱에 첫 장면이 비치지 않게 마지막 장면에서 끝낸다
+            self._once = True
+            self.loop_from = len(self.frames) - 1
+        self.until = self.now() + sec + self._fade_n * FADE_MS / 1000 / self._rate - 0.001
 
-    def _stand(self, want: float | None = None, fade: bool = True) -> None:
+    def _baked(self, clip: pack.Clip) -> bool:
+        """효과를 구워 움직이는 고정 그림(또는 이어 붙이기)인가. 움직이는 그림 파일이면 거짓."""
+        key = ("baked", clip.key)
+        if key not in self._cache:
+            still = True
+            if len(clip.files) == 1:
+                try:
+                    from PIL import Image
+                    with Image.open(clip.files[0]) as im:
+                        still = getattr(im, "n_frames", 1) < 2
+                except Exception:  # noqa: BLE001 (깨진 그림은 고정 그림으로 친다)
+                    pass
+            self._cache[key] = still
+        return self._cache[key]
+
+    def _stand(self, fade: bool = True) -> None:
         """쉬는 자리의 서기 하나 (늘 같은 것). 오류일 때 · 상호작용 직후 · 거닐러 나가 잠깐 설 때."""
         self._settle = False
         rest = pack.rest_clip(self.name, self.root)
@@ -1339,7 +1456,7 @@ class Buddy:
             return
         if self._idled[-1:] != [rest.key]:  # 바로 다음에 같은 그림이 또 나오지 않게
             self._idled.append(rest.key)
-        self._show("서기", want or random.uniform(SHOW_MIN, SHOW_MAX), rest, fade)
+        self._show("서기", rest, fade)
 
     def _idle(self) -> None:
         """평소 그림 하나: 서기·딴짓 후보를 한데 섞어 최근에 나온 절반은 피해 고른다."""
@@ -1351,7 +1468,7 @@ class Buddy:
         self._idled = self._idled[-keep:] if keep else []
         motion, clip = random.choice([(m, c) for m, c in pool if c.key not in self._idled])
         self._idled.append(clip.key)
-        self._show(motion, random.uniform(SHOW_MIN, SHOW_MAX), clip)
+        self._show(motion, clip)
 
     def _style(self) -> tuple:
         return STYLE.get(self._mood, STYLE["여유"])
@@ -1365,7 +1482,9 @@ class Buddy:
         if x is None or y is None or self._carry is not None:
             return False
         bottom = self.y1 + self.y
-        return abs(x - self.x) <= self.w / 2 + 2 and bottom - self.height - 2 <= y <= bottom + 2
+        pad = GRAB_BAR if self.mode == "복귀" else 2  # 뛰어 돌아가는 동안은 넉넉하게
+        return (abs(x - self.x) <= self.w / 2 + pad
+                and bottom - self.height - pad <= y <= bottom + pad)
 
     def _area(self) -> tuple[float, float]:
         """끌어서 갈 수 있는 곳 = 바 캔버스 전체 (캐릭터가 통째로 안에 남게 가둔다)."""
@@ -1393,9 +1512,6 @@ class Buddy:
                 self._go_home()
             else:
                 self.mode = ""
-            return
-        if self.mode == "빼꼼" and self._peek is not None:  # 숨었다 내다봤다 (누를 때까지)
-            self._peek_step()
             return
         if self.mode == "자리비움" or self._mood in ("잠", "오류"):
             if abs(self.x - self.home_x) > 2:
@@ -1432,7 +1548,7 @@ class Buddy:
             return
         pick = random.choices(list(odds), list(odds.values()))[0]
         if pick != "거닐기":
-            self._show(pick, 0.5 if pick == "점프" else random.uniform(SHOW_MIN, SHOW_MAX))
+            self._show(pick)
             return
         self._walk_clip = pack.pick_clip(self.name, "걷기", self.root, avoid=self._avoid("걷기"))
         self._push_next = random.random() < PUSH_P  # 왼쪽 끝 사용량 막대까지 가서 밀어 본다
@@ -1491,13 +1607,51 @@ class Buddy:
     def step(self, now: float | None = None) -> bool:
         """한 틱. 그릴 게 바뀌었으면 참. 앱은 `_tick` 으로 40ms 마다, 시험은 직접 부른다."""
         now = self.now() if now is None else now
+        if self._carry is None:
+            return self._step(now)
+        self._out_prev = self._carry.at
+        self._ease_size(now - self._last)
+        dirty = self._step(now)
+        if self._carry is not None:
+            self._carry.cover(self._out_rect())  # 잡기 창을 새 자리로 (잡을 수 없는 때면 걷는다)
+        return dirty
+
+    def _want_k(self) -> float:
+        """떠 있는 창에서 지금 있어야 할 크기 배수: 끌 때만 크고 나머지는 바 안에 선 크기 (12-16 사용자)."""
+        return CARRY_K if self.mode == "끌림" else 1.0
+
+    def _ease_size(self, dt: float) -> None:
+        want = self._want_k()
+        if self._k != want:
+            move = SIZE_RATE * max(0.0, dt)
+            self._k = min(want, self._k + move) if self._k < want else max(want, self._k - move)
+            self._dirty = True
+
+    def _wait_held(self, dt: float) -> bool:
+        """바 밖에서 눌린 채 아직 안 끌었다: 그 자리에 멈춰 기다린다 (하던 일의 때를 그만큼 미룬다)."""
+        if not carry.button_down():
+            self.tap_up()  # 뗀 것을 못 받았다
+            return False
+        self.until += dt
+        if self._toss is not None:
+            self._toss["t"] += dt
+            self._toss["start"] += dt
+        if self._flight is not None:
+            self._flight.t0 += dt
+        if self._kapow is not None and self._kapow["rise_at"] is not None:
+            self._kapow["rise_at"] += dt
+        return True
+
+    def _step(self, now: float) -> bool:
         dt = (now - self._last) * 1000
         self._last = now
         self._ticks += 1
         if self.mode or self._interacting():  # 상호작용이 끝나면 첫 서기로 쉬고 볼거리는 새로 센다
             self._next_at = None
             self._settle = True
-        dirty = self._advance(dt * self._pace)
+        dirty = self._advance(dt * self._pace * self._rate)
+        if self._out_press and self._wait_held(dt / 1000):
+            return dirty
         if self.mode == "끌림" and self._carry is not None and not carry.button_down():
             self.put_down()  # 놓은 것을 앱이 못 받았다 (창 전환 등). 떠 있는 채로 남지 않게
         if self.mode == "끌림":  # 흔들기를 멈추면 단계가 천천히 내려온다 (헤롱 → 어질 → 끌림)
@@ -1557,6 +1711,9 @@ class Buddy:
         elif self.mode == "복귀" and self._ret is not None and not self.busy:
             # 제자리로 뛰어간다: 처음엔 천천히 나중엔 빠르게 (바 밖에서 놓았을 때와 같은 셈)
             x0, t0, dur = self._ret
+            if self._pending is not None:  # 눌려 있다: 잡히거나 뗄 때까지 멈춘다
+                t0 += dt / 1000
+                self._ret = (x0, t0, dur)
             p = min(1.0, max(0.0, (now - t0) / dur))
             self._pace = 0.6 + 1.0 * p
             d = self.home_x - self.x
@@ -1585,7 +1742,7 @@ class Buddy:
                 elif abs(self.x - self.home_x) <= 2:
                     self._walk_clip = None
                 elif not self.mode and self._mood in STYLE:  # 나간 자리에서 잠깐 섰다가 돌아온다
-                    self._stand(random.uniform(REST_MIN, REST_MAX))
+                    self._stand()
                 self._push_next = False
             else:
                 self._face(1 if d > 0 else -1)
@@ -1662,6 +1819,27 @@ class Buddy:
             except tk.TclError:
                 pass
 
+    def _out_image(self):
+        """떠 있는 창에 그릴 그림 한 장. 크기가 바뀌는 사이는 그 장면만 그때그때 줄이거나 키운다."""
+        if not self.clip:
+            return None
+        want, flip = self._want_k(), self._flip()
+        frames, _ = self._frames_for(self.clip, flip, solid=True, big=want)
+        if not frames:
+            return None
+        i = self.fi % len(frames)
+        low = self._squashed()
+        if abs(self._k - want) < 0.01 and low < 0.01:
+            return frames[i][0]
+        key = (self.clip.key, flip, want, i, round(self._k, 2), round(low, 2))
+        if self._mid[0] != key:
+            from PIL import Image, ImageTk
+            im = self._raw_for(self.clip, flip, want)[0][i][0]
+            k = self._k / want
+            size = max(1, round(im.width * k * (1 + low * 0.6))), max(1, round(im.height * k * (1 - low)))
+            self._mid = (key, ImageTk.PhotoImage(carry.solid(im.resize(size, Image.LANCZOS)), master=self.c))
+        return self._mid[1]
+
     def _draw_carried(self) -> None:
         """떠 있는 창에 그린다. 바 안 제자리(본체·알림 칸)는 비운다."""
         for canvas, item in list(self._items.items()):
@@ -1670,17 +1848,9 @@ class Buddy:
             except tk.TclError:
                 pass
         cv = self._carry.canvas
-        if self._big and self.mode == "끌림":
-            big = CARRY_K
-        elif self.mode in ("던짐", "꽈당", "헉헉"):
-            big = self._fly_k
-        else:
-            big = 1.0
-        frames, _ = (self._frames_for(self.clip, self._flip(), solid=True, big=big)
-                     if self.clip else ([], 0))
-        if not frames:
+        img = self._out_image()
+        if img is None:
             return
-        img = frames[self.fi % len(frames)][0]
         try:
             if not cv.find_withtag(TAG):
                 cv.create_image(self._carry.ax, self._carry.ay, image=img, anchor="s", tags=TAG)

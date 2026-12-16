@@ -54,7 +54,7 @@ def walking(b):
 
 def doing_idle(b):
     """딴짓 그림 하나를 트는 중 (평소 동작, busy)."""
-    b._show("딴짓", 3.0)
+    b._show("딴짓")
     assert b.motion == "딴짓" and b.busy
 
 

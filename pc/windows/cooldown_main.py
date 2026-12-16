@@ -563,6 +563,7 @@ class MainScreen:
             a._latest, a._latest_at, a._latest_fail, a._newver_ask,
             a._selfupd_state, a._selfupd_why, a.state.get("self_update", True),
             a.state.get("main_click_away"), a.state.get("widget_click"),
+            a.state.get("scoped_every"),
         )
 
     def _typing(self) -> bool:
@@ -726,6 +727,7 @@ class MainScreen:
     LOOK_THEMES = (("auto", "윈도우 설정 따름"), ("light", "밝게"), ("dark", "어둡게"))
     LOOK_ALPHAS = ((1.0, "100%"), (0.96, "96%"), (0.88, "88%"), (0.75, "75%"))
     LOOK_ZOOMS = ((0.9, "90%"), (1.0, "100%"), (1.25, "125%"), (1.5, "150%"))
+    LOOK_SCOPED = ((0, "늘"), (30, "30초마다"), (60, "1분마다"), (300, "5분마다"), (-1, "안 띄움"))
     LOOK_COLS = 5  # 카드 한 줄에 몇 개 (넘으면 다음 줄)
     THUMB_H = 46  # 카드 그림 높이
 
@@ -744,7 +746,7 @@ class MainScreen:
                       pady=(0 if i < cols else gap, 0))
 
         rows = tk.Frame(wrap, bg=P.bg)
-        rows.pack(fill="x", pady=(12, 4))
+        rows.pack(fill="x", pady=(8, 0))
         rows.columnconfigure(1, weight=1)
         theme = a.state["theme"]
         self._look_row(rows, 0, "밝기", lambda box: self._segments(box, [
@@ -758,7 +760,7 @@ class MainScreen:
         self._look_row(rows, 2, "불투명도", lambda box: self._segments(box, [
             (text, abs(alpha - v) < 0.005, lambda v=v: a.set_alpha(v)) for v, text in self.LOOK_ALPHAS]))
 
-        tk.Frame(wrap, bg=P.line, height=1).pack(fill="x", pady=(6, 4))
+        tk.Frame(wrap, bg=P.line, height=1).pack(fill="x", pady=(4, 2))
         self._switch(wrap, Label.TOPMOST, bool(a.state["topmost"]), a.toggle_topmost)
         if a.skin.dockable:
             self._switch(wrap, Label.DOCK, bool(a.state["dock"]), a._tray_toggle_dock)
@@ -766,11 +768,16 @@ class MainScreen:
             chars = cooldown_pack.characters()
             now = cooldown_pack.active()
             rows2 = tk.Frame(wrap, bg=P.bg)
-            rows2.pack(fill="x", pady=(6, 0))
+            rows2.pack(fill="x", pady=(2, 0))
             rows2.columnconfigure(1, weight=1)
             self._look_row(rows2, 0, "바 캐릭터", lambda box: self._segments(box, [
                 (name, (now or cooldown_pack.CLAUDI) == name, lambda n=name: self._set_buddy(n))
                 for name in [cooldown_pack.CLAUDI, *chars]]))
+            # 캐릭터를 가리는 모델별 글자(`Fable 10%`)를 얼마나 자주 띄울지. 넓은 바에 캐릭터가 섰을 때만 쓰인다
+            if getattr(a.skin, "scoped_tunable", lambda: False)():
+                every = a._scoped_every()
+                self._look_row(rows2, 1, Label.SCOPED_EVERY, lambda box: self._segments(box, [
+                    (text, every == v, lambda v=v: a.set_scoped_every(v)) for v, text in self.LOOK_SCOPED]))
             # 넣기·내보내기 (11-20). 넣어도 바 캐릭터는 안 바뀐다. 위 고르기 칸에서 고른다.
             # 만들기 창은 11-21 에 뺐다(사용자: 팩은 고르기 화면에서 만들어 적용한 것만 넣는다)
             add_row = tk.Frame(wrap, bg=P.bg)

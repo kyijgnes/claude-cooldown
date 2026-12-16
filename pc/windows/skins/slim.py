@@ -15,7 +15,7 @@
 - **번갈아 칸** — 한 줄뿐인데 보여 줄 것이 여럿이라 하나씩 바꿔 띄운다(모델별 한도 ·
   알림 · 오류). 칸보다 긴 글자는 **좌우로 훑어(pan)** 끝까지 보여 준다. 그래서 칸 자체는
   좁아도 된다 — 창 폭을 460 까지 줄인 근거다. **글자는 게이지 아래끝에 맞춰 아래 정렬.**
-  바 캐릭터가 서 있으면 모델별 한도는 1분에 한 번 잠깐만 뜬다(`_quiet`, 12-16 사용자: 글자가 캐릭터를 가린다).
+  바 캐릭터가 서 있으면 모델별 한도는 고른 주기(기본 1분)에 한 번 잠깐만 뜬다(`_quiet`, 12-16 사용자: 글자가 캐릭터를 가린다).
   ★ 훑는 글자가 옆 칸을 침범하지 않게, 이 칸만 **따로 캔버스**(`self.slot`)로 만들어
     거기 담는다. tk 캔버스는 제 테두리에서 잘라 주므로 이게 유일하게 깔끔한 길이다
     (한 캔버스에 그리면 도형 단위 클리핑이 없어 마스코트·게이지 위로 글자가 흘러넘친다).
@@ -69,6 +69,10 @@ PAD_R = 10
 MGAP = 42
 # 상태 점(과 그 둘레를 도는 새로고침 링)이 앉는 오른쪽 위 구석. 앱이 그리므로 자리만 잡는다.
 DOT_INSET = 12
+# 넓은 바에 바 캐릭터가 서면 집 자리를 이만큼(바 높이의 몫) 오른쪽으로 (12-16 사용자: 왼쪽에 붙어 보인다).
+# 글자 칸도 똑같이 밀어 둘이 더 겹치지 않게 한다. 그래서 글자가 바 끝에서 EDGE_R 남기는 데까지만 민다.
+CHAR_SHIFT = 1 / 6
+EDGE_R = 2
 MIN_SLOT = 52  # 번갈아 칸이 아무리 좁아도 이만큼은 준다 (그 아래는 훑어도 못 읽는다)
 GAP = 16  # 칸 사이
 SEG_GAP = 2  # 눈금 사이
@@ -125,9 +129,11 @@ OUTLINE = ((-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1))
 # 덮었던 문구가 물러나 **숫자를 다시 보여 주는 시간**(ms). 문구 차례(SLOT_HOLD)보다 훨씬 길다 —
 # 좁은 바에서 정작 보고 싶은 건 숫자고, 알림은 몇 시간씩 남아 있을 수 있다.
 BLANK_HOLD = 15000
-# 넓은 바에 바 캐릭터가 서 있을 때 모델별 글자를 **비워 두는 시간**(ms). 글자 차례(SLOT_HOLD, 나오고
-# 들어가는 것까지 5초쯤)와 합쳐 1분에 한 번 뜬다. SCOPED_HOT 이상이면 비우지 않고 늘 보인다.
-QUIET_HOLD = 55000
+# 넓은 바에 바 캐릭터가 서 있을 때 모델별 글자를 띄우는 주기(초). 0 은 늘, -1 은 안 띄움.
+# 메인 화면 > 위젯 모양에서 고른다(`set_scoped_every`). SCOPED_HOT 이상이면 무엇을 골랐든 늘 보인다.
+SCOPED_EVERY = (0, 30, 60, 300, -1)
+SCOPED_DEFAULT = 60
+SCOPED_SHOWN = 5000  # 글자 차례 하나(ms, SLOT_HOLD 에 나오고 들어가는 것까지). 주기에서 이만큼 빼고 비운다
 SCOPED_HOT = 80.0
 
 
@@ -263,6 +269,7 @@ class SlimSkin(Skin):
     dockable = True
     # 좁은 바(`MiniSkin`)는 참이다. 아래 build·show·번갈아 칸이 이 값으로 갈린다.
     compact = False
+    scoped_every = SCOPED_DEFAULT  # 모델별 글자를 띄우는 주기 (앱 설정, 다시 지어도 남는다)
 
     def build(self, parent: tk.Misc) -> None:
         # ★ 같은 스킨을 다시 지을 때(캐릭터·밝기 바꾸기) 지난번에 정한 폭이 남아 있다.
@@ -338,6 +345,10 @@ class SlimSkin(Skin):
             self.dot_spot = (self.width - DOT_INSET, DOT_INSET)
             mascot_cx = (week_end + 7 + week_end + MGAP) // 2
 
+        shift = (min(round(self.h * CHAR_SHIFT), PAD_R - EDGE_R)
+                 if self.buddy_name and not self.compact else 0)
+        mascot_cx += shift
+
         self.content_w = self.width
 
         self.c = tk.Canvas(
@@ -378,7 +389,7 @@ class SlimSkin(Skin):
             )
         else:
             self._slot_win = self.c.create_window(
-                self.content_w - PAD_R, self.div_bot + SLOT_RISE,
+                self.content_w - PAD_R + shift, self.div_bot + SLOT_RISE,
                 window=self.slot, anchor="se",
             )
         # ★ 바 캐릭터가 이 칸에 걸쳐 서므로(넓은 바) 글자에 **바탕색 테두리**를 두른다 —
@@ -462,8 +473,31 @@ class SlimSkin(Skin):
 
     def _quiet(self) -> bool:
         """모델별 글자를 가끔만 띄울 때인가: 넓은 바에 바 캐릭터가 섰고, 급한 한도도 알림도 없다."""
-        return bool(self.buddy_name and not self.compact and self._slot_base
+        return bool(self.scoped_tunable() and self.scoped_every != 0 and self._slot_base
                     and not self._slot_hot and self._slot_notice is None)
+
+    def scoped_tunable(self) -> bool:
+        """모델별 글자 주기가 쓰이는 모양인가 (넓은 바에 바 캐릭터가 섰을 때만). 메인 화면이 본다."""
+        return bool(self.buddy_name and not self.compact)
+
+    def set_scoped_every(self, sec: int) -> None:
+        """모델별 글자 주기를 바꾼다. 칸을 비워 두므로 앱이 이어서 `show()` 로 다시 채운다."""
+        if sec == self.scoped_every:
+            return
+        self.scoped_every = sec
+        self._slot_seen = []
+        self._slot_clear()
+
+    def _slot_clear(self) -> None:
+        """번갈아 칸을 비우고 돌던 흐름을 은퇴시킨다."""
+        self._slot = []
+        self._slot_gen += 1
+        try:
+            self.slot.itemconfigure(self.model, text="")
+            self._outline_sync()
+        except tk.TclError:  # 캔버스가 사라졌다 (스킨·테마 전환)
+            pass
+        self._slot_face(False)
 
     def _slot_face(self, on: bool) -> None:
         """좁은 바에서만 — 문구 칸을 숫자 위에 올리거나(참) 물린다(거짓)."""
@@ -476,11 +510,12 @@ class SlimSkin(Skin):
 
     def _slot_commit(self) -> None:
         self._slot_pending = None
-        items = list(self._slot_base)[:MAX_SLOTS]
+        quiet = self._quiet()
+        never = self.scoped_tunable() and self.scoped_every < 0 and not self._slot_hot
+        items = [] if never else list(self._slot_base)[:MAX_SLOTS]
         if self._slot_notice is not None:
             items.append(self._slot_notice)
-        quiet = self._quiet()
-        items = items + [("", P.faint, False)] if quiet else self._with_blank(items)
+        items = items + [("", P.faint, False)] if quiet and items else self._with_blank(items)
         new = [s for s in self._slot_base if s not in self._slot_seen]  # 값이 달라진 것
         self._slot_seen = list(self._slot_base)
         if items == self._slot:
@@ -490,12 +525,7 @@ class SlimSkin(Skin):
         now = self._slot[self._slot_i] if self._slot_i < len(self._slot) else None
         self._slot = items
         if not items:
-            try:
-                self.slot.itemconfigure(self.model, text="")
-                self._outline_sync()
-            except tk.TclError:
-                pass
-            self._slot_face(False)
+            self._slot_clear()
             return
         # ★ 좁은 바는 뒤에 빈 칸이 붙으므로 '맨 뒤'가 알림이 아니다 — 자리를 찾아 앉힌다.
         if fresh:
@@ -577,7 +607,7 @@ class SlimSkin(Skin):
             # 빈 칸(좁은 바는 숫자를, 넓은 바는 캐릭터를 온전히 보이는 차례)은 더 오래 머문다
             hold = SLOT_HOLD
             if self._slot_blank():
-                hold = BLANK_HOLD if self.compact else QUIET_HOLD
+                hold = BLANK_HOLD if self.compact else self.scoped_every * 1000 - SCOPED_SHOWN
             self._slot_after(gen, PAN_WAIT if self._slot_pan else hold,
                              lambda g: self._slot_pan_step(g, 0))
 

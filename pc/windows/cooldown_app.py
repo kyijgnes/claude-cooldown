@@ -88,6 +88,7 @@ from skins.base import (  # noqa: E402
     set_zoom,
     tone,
 )
+from skins.slim import SCOPED_DEFAULT, SCOPED_EVERY  # noqa: E402
 
 HOME = os.path.expanduser("~")
 STATE_PATH = os.path.join(HOME, ".claude_cooldown_widget.json")
@@ -252,6 +253,7 @@ class Label:
     AUTOSTART = "윈도우 켤 때 자동 실행"
     DOCK = "작업표시줄에 고정"
     MAIN_CLICK_AWAY = "메인 화면 밖을 누르면 닫기"
+    SCOPED_EVERY = "모델별 글자"
     WIDGET_CLICK = "위젯을 누르면"
     WIDGET_CLICK_MAIN = "메인 화면 열기"
     WIDGET_CLICK_REFRESH = "새로고침만"
@@ -396,6 +398,8 @@ def load_state() -> dict:
         # 위젯 꾸미기(메인 화면 > 위젯 모양): 창 불투명도 · 크기 배율(skins.base.ZOOMS)
         "alpha": ALPHA,
         "zoom": 1.0,
+        # 넓은 바에 캐릭터가 서 있을 때 모델별 글자(`Fable 10%`)를 띄우는 주기(초, 0 늘 · -1 안 띄움)
+        "scoped_every": SCOPED_DEFAULT,
     }
     try:
         # ★ `utf-8-sig` 로 읽는다 — 손으로 고치다(메모장·파워셸 `Set-Content -Encoding utf8`)
@@ -1030,6 +1034,8 @@ class App:
         # 크기 배율 — 작업표시줄 바는 띠 높이를 따르므로 늘 100%
         set_zoom(1.0 if self.skin.dockable else self._zoom())
         self.skin.build(self.body)
+        if hasattr(self.skin, "set_scoped_every"):
+            self.skin.set_scoped_every(self._scoped_every())
         # 클로디를 아주 오래 꾹 누르면 공룡으로 변신한다 — 그때 공룡 점프 판을 띄운다
         claudi = getattr(self.skin, "claudi", None)
         if claudi is not None:
@@ -1211,6 +1217,19 @@ class App:
         self.height = 0  # 크기가 바뀌었으니 다시 잰다
         self._replay()
         self.show_window()
+
+    def _scoped_every(self) -> int:
+        """모델별 글자를 띄우는 주기(초). 목록에 없는 값이면 기본(1분)."""
+        v = self.state.get("scoped_every")
+        return v if v in SCOPED_EVERY and not isinstance(v, bool) else SCOPED_DEFAULT
+
+    def set_scoped_every(self, sec: int) -> None:
+        """모델별 글자 주기 (메인 화면 > 위젯 모양). 고르면 바에 바로 반영한다."""
+        self.state["scoped_every"] = sec
+        save_state(self.state)
+        if hasattr(self.skin, "set_scoped_every"):
+            self.skin.set_scoped_every(self._scoped_every())
+            self._replay()
 
     def _theme_watch(self) -> None:
         """윈도우의 밝기 설정을 따라간다 ('윈도우 설정 따름' 일 때만)."""
