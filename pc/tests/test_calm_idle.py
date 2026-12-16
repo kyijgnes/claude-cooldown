@@ -1,9 +1,11 @@
-"""평소 움직임(12-16 사용자: 상호작용 없을 때는 간소하게 / 서기·딴짓은 예전처럼 다양하게, 한 그림 10~20초는 길다) 시험.
+"""평소 움직임(12-16 사용자: 상호작용 없을 때는 간소하게 / 서기·딴짓은 예전처럼 다양하게,
+한 그림은 딱 한 바퀴만) 시험.
 
 가짜 시계로 10분을 돌려 그림이 바뀐 횟수와 집에서 벗어난 시간의 몫을 잰다(여유·보통).
-바꾸기 전(0.65) 값(같은 시험 팩): 여유 131번 · 벗어남 38%, 보통 156번 · 벗어남 52%.
+바꾸기 전(0.65) 벗어난 몫(같은 시험 팩): 여유 38%, 보통 52%. 시험 팩은 한 그림이 1.2초라 많이 바뀐다.
 그림은 임시 폴더에 코드로 그린다(사용자 팩은 안 읽는다). tk 창은 띄우지 않는다(withdraw).
 """
+import itertools
 import os
 import random
 
@@ -14,7 +16,7 @@ from test_motions import (CHAR, FADE, FADE_MS, TICK_MS, _meta, _png, carry, make
 
 MINUTES = 10
 # 10분에 (그림 바뀜 적어도 · 많아야, 집에서 벗어난 몫, 거닐러 나간 횟수) 이 안에
-LIMIT = {"여유": (85, 130, 0.08, 6), "보통": (85, 130, 0.15, 11)}
+LIMIT = {"여유": (390, 470, 0.08, 6), "보통": (370, 470, 0.15, 11)}
 
 
 @pytest.fixture
@@ -67,16 +69,18 @@ def test_ten_minutes_varied_at_home(tkroot, busy_pack, mood, seed):
     every = {c.key for m in ("서기", "딴짓") for c in pack.candidates(CHAR, m, busy_pack)}
     times = {k: sum(s[1] == k for s in home) for k in every}
     assert {s[1] for s in home} == every and len(every) == 24      # 후보가 모두 나온다
-    assert min(times.values()) >= 2 and max(times.values()) <= 8   # 골고루
+    mean = len(home) / len(every)
+    assert min(times.values()) >= mean * 0.6 and max(times.values()) <= mean * 1.5   # 골고루
     for x, y in zip(seq, seq[1:]):
+        assert x[1] != y[1]                                        # 같은 그림이 이어 나오지 않는다
         if x[0] in ("인사", "점프"):
             assert y[0] in ("서기", "딴짓")                         # 볼거리끼리 잇지 않는다
     for i, s in enumerate(home):                                   # 얼마 안 지나 또 나오지 않는다
         assert s[1] not in [t[1] for t in home[max(0, i - 5):i]] or s[1] == pack.rest_clip(CHAR, busy_pack).key
 
 
-def test_picture_length_whole_laps_without_stopping(tkroot, tmp_path):
-    """한 그림 4~7초, 바퀴가 끝나는 데까지, 짧은 그림은 멈추지 않고 되풀이한다."""
+def test_each_picture_plays_exactly_one_lap(tkroot, tmp_path):
+    """움직이는 그림은 짧든 길든 파일 길이대로 딱 한 바퀴. 되풀이하지도, 끝에 멈춰 두지도 않는다."""
     root = str(tmp_path)
     laps = {"a.png": 3, "b.png": 8, "c.png": 15, "d.png": 22, "e.png": 45}      # 0.6 · 1.6 · 3 · 4.4 · 9초
     for n, f in laps.items():
@@ -88,6 +92,7 @@ def test_picture_length_whole_laps_without_stopping(tkroot, tmp_path):
     b.pointer = lambda: (9999, 9999)
     b._next_at = clock.t + 9999
     got = []
+    back = 0                                                       # 첫 장면으로 되감은 횟수
     last = [None, 0.0]                                             # (장면 번호, 그 장면에 머문 초)
     stuck = 0.0
     for _ in range(int(300000 / TICK_MS)):
@@ -97,15 +102,14 @@ def test_picture_length_whole_laps_without_stopping(tkroot, tmp_path):
         if not got or got[-1][0] != name:
             got.append([name, 0.0])
         got[-1][1] += TICK_MS / 1000
+        back += bool(last[0] is not None and b.fi < last[0] and len(got) > 1 and got[-1][1] > 0.05)
         last = [b.fi, last[1] + TICK_MS / 1000] if last[0] == b.fi else [b.fi, 0.0]
         stuck = max(stuck, last[1])
     assert {n for n, _ in got} == set(laps)
     assert stuck <= 0.3                                            # 한 장면은 0.2초: 멈춰 선 적이 없다
+    assert back == 0
     for name, sec in got[1:-1]:
-        one = laps[name] * 0.2
-        n = (sec - len(FADE) * FADE_MS / 1000) / one
-        assert abs(n - round(n)) * one <= 0.1 and round(n) >= 1    # 바퀴를 중간에 자르지 않는다
-        assert 3.0 <= sec <= 7.4 or name == "e.png" and round(n) == 1
+        assert sec - len(FADE) * FADE_MS / 1000 == pytest.approx(laps[name] * 0.2, abs=TICK_MS / 1000 + 0.01)
 
 
 def test_moods_differ_a_little(tkroot, busy_pack):
@@ -205,3 +209,62 @@ def test_only_stand_picture_still_works(tkroot, tmp_path):
     b, clock = make_buddy(tkroot, root)
     _, seq = ten_minutes(b, clock)
     assert {s[0] for s in seq} <= {"서기", "걷기", "밀기"}
+
+
+@pytest.mark.parametrize("effect", ["숨쉬기", "좌우", "통통", "떨기", "흔들", "쭈그러짐", "헤롱", "없음"])
+def test_baked_still_lasts_two_to_three_seconds(tkroot, tmp_path, effect):
+    """효과를 구운 고정 그림은 효과 바퀴를 채워 2~3초."""
+    root = str(tmp_path)
+    for n in ("1.png", "2.png"):
+        _png(os.path.join(root, CHAR, "서기", n), (90, 120, 200, 255))
+    _meta(root, "서기", {"그림": {n: {"효과": effect, "세기": 2} for n in ("1.png", "2.png")}})
+    b, clock = make_buddy(tkroot, root)
+    b.pointer = lambda: (9999, 9999)
+    b.until = 0
+    b._next_at = clock.t + 9999
+    seq = []
+    for _ in range(int(40000 / TICK_MS)):
+        clock.t += TICK_MS / 1000
+        b.step()
+        if not seq or seq[-1][0] != b.clip.key:
+            laps = b._cycle()
+            seq.append([b.clip.key, 0.0, laps / b._rate if laps else 0])
+        seq[-1][1] += TICK_MS / 1000
+    fade = len(FADE) * FADE_MS / 1000
+    for _, sec, lap in seq[1:-1]:
+        assert 2.0 - 0.01 <= sec - fade <= 3.0 + TICK_MS / 1000 + 0.01
+        if lap:
+            n = (sec - fade) / lap
+            assert abs(n - round(n)) * lap <= TICK_MS / 1000 + 0.02   # 바퀴를 중간에 자르지 않는다
+
+
+def test_show_off_plays_one_lap(tkroot, busy_pack):
+    for m in ("인사", "점프"):
+        b, clock = make_buddy(tkroot, busy_pack)
+        b.pointer = lambda: (9999, 9999)
+        b._show(m)
+        assert b.until - clock.t == pytest.approx(1.2 + b._fade_n * FADE_MS / 1000, abs=0.01)
+        run(b, clock, 1.45)
+        assert b.motion in ("서기", "딴짓")
+
+
+def test_near_cursor_does_not_freeze_on_last_frame(tkroot, busy_pack):
+    """커서가 가까이 와 다음 그림을 미루는 동안 마지막 장면에 굳어 있지 않는다."""
+    b, clock = make_buddy(tkroot, busy_pack)
+    b._show("딴짓")
+    cx, cy = b.c.winfo_rootx() + b.x, b.c.winfo_rooty() + b.y1 - b.height / 2
+    b.pointer = lambda: (cx - 50, cy)
+    seen = []
+    run(b, clock, 1.8, lambda: seen.append(b.fi))
+    assert b.motion == "딴짓" and max(sum(1 for _ in g) for _, g in itertools.groupby(seen)) <= 6
+
+
+def test_many_changes_do_not_bake_again(tkroot, busy_pack, monkeypatch):
+    """한 번 구운 그림은 다시 굽지 않는다 (자주 바뀌어도 CPU 가 늘지 않게)."""
+    calls = []
+    real = pack.load_clip
+    monkeypatch.setattr(pack, "load_clip", lambda clip, *a: calls.append(clip.key) or real(clip, *a))
+    random.seed(1)
+    b, clock = make_buddy(tkroot, busy_pack)
+    ten_minutes(b, clock)
+    assert max(calls.count(k) for k in set(calls)) <= 2           # 보는 쪽마다 한 번
