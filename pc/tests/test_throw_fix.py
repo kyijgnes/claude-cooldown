@@ -103,7 +103,7 @@ def make(tkroot, root):
     clock = Clock()
     b = Buddy(c, BOX, CHAR, root=root)
     b.now = clock
-    b._last = b._touched = clock.t
+    b._last = clock.t
     b._play("서기", 3.0)
     return b, clock
 

@@ -414,7 +414,7 @@ def pick_clip(char: str, motion: str, root: str = PACK_DIR, avoid=(), stable: bo
 
 
 def rest_clip(char: str, root: str = PACK_DIR) -> Clip | None:
-    """평소 그림 사이에 잠깐 쉬는 서기 한 장 (늘 같은 것: 서기 첫 후보. 없으면 빌린 것)."""
+    """쉬는 자리(오류일 때 · 상호작용 직후)의 서기 하나 (늘 같은 것: 서기 첫 후보. 없으면 빌린 것)."""
     found = candidates(char, "서기", root)
     return found[0] if found else pick_clip(char, "서기", root)
 

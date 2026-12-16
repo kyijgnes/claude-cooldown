@@ -15,6 +15,7 @@
 - **번갈아 칸** — 한 줄뿐인데 보여 줄 것이 여럿이라 하나씩 바꿔 띄운다(모델별 한도 ·
   알림 · 오류). 칸보다 긴 글자는 **좌우로 훑어(pan)** 끝까지 보여 준다. 그래서 칸 자체는
   좁아도 된다 — 창 폭을 460 까지 줄인 근거다. **글자는 게이지 아래끝에 맞춰 아래 정렬.**
+  바 캐릭터가 서 있으면 모델별 한도는 1분에 한 번 잠깐만 뜬다(`_quiet`, 12-16 사용자: 글자가 캐릭터를 가린다).
   ★ 훑는 글자가 옆 칸을 침범하지 않게, 이 칸만 **따로 캔버스**(`self.slot`)로 만들어
     거기 담는다. tk 캔버스는 제 테두리에서 잘라 주므로 이게 유일하게 깔끔한 길이다
     (한 캔버스에 그리면 도형 단위 클리핑이 없어 마스코트·게이지 위로 글자가 흘러넘친다).
@@ -124,6 +125,10 @@ OUTLINE = ((-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1))
 # 덮었던 문구가 물러나 **숫자를 다시 보여 주는 시간**(ms). 문구 차례(SLOT_HOLD)보다 훨씬 길다 —
 # 좁은 바에서 정작 보고 싶은 건 숫자고, 알림은 몇 시간씩 남아 있을 수 있다.
 BLANK_HOLD = 15000
+# 넓은 바에 바 캐릭터가 서 있을 때 모델별 글자를 **비워 두는 시간**(ms). 글자 차례(SLOT_HOLD, 나오고
+# 들어가는 것까지 5초쯤)와 합쳐 1분에 한 번 뜬다. SCOPED_HOT 이상이면 비우지 않고 늘 보인다.
+QUIET_HOLD = 55000
+SCOPED_HOT = 80.0
 
 
 
@@ -421,6 +426,8 @@ class SlimSkin(Skin):
         self._slot: list[tuple[str, str, bool]] = []  # (글자, 색, 굵게?)
         self._slot_base: list[tuple[str, str, bool]] = []
         self._slot_notice: tuple[str, str, bool] | None = None
+        self._slot_seen: list[tuple[str, str, bool]] = []  # 지난번에 반영한 모델별 글자 (값이 달라졌나)
+        self._slot_hot = False  # 모델별 한도 가운데 SCOPED_HOT 이상이 있다
         self._slot_i = 0
         self._slot_on = True
         self._slot_pan = 0.0  # 지금 것이 칸보다 넘치는 폭 (0 이면 훑지 않는다)
@@ -453,6 +460,11 @@ class SlimSkin(Skin):
             return items
         return items + [("", P.faint, False)]
 
+    def _quiet(self) -> bool:
+        """모델별 글자를 가끔만 띄울 때인가: 넓은 바에 바 캐릭터가 섰고, 급한 한도도 알림도 없다."""
+        return bool(self.buddy_name and not self.compact and self._slot_base
+                    and not self._slot_hot and self._slot_notice is None)
+
     def _slot_face(self, on: bool) -> None:
         """좁은 바에서만 — 문구 칸을 숫자 위에 올리거나(참) 물린다(거짓)."""
         if not self.compact:
@@ -467,11 +479,15 @@ class SlimSkin(Skin):
         items = list(self._slot_base)[:MAX_SLOTS]
         if self._slot_notice is not None:
             items.append(self._slot_notice)
-        items = self._with_blank(items)
+        quiet = self._quiet()
+        items = items + [("", P.faint, False)] if quiet else self._with_blank(items)
+        new = [s for s in self._slot_base if s not in self._slot_seen]  # 값이 달라진 것
+        self._slot_seen = list(self._slot_base)
         if items == self._slot:
             return  # 내용이 그대로면 돌던 자리를 지킨다
         # 알림이 새로 떴으면 순서를 기다리지 않고 그것부터 보여 준다
         fresh = self._slot_notice is not None and self._slot_notice not in self._slot
+        now = self._slot[self._slot_i] if self._slot_i < len(self._slot) else None
         self._slot = items
         if not items:
             try:
@@ -482,11 +498,14 @@ class SlimSkin(Skin):
             self._slot_face(False)
             return
         # ★ 좁은 바는 뒤에 빈 칸이 붙으므로 '맨 뒤'가 알림이 아니다 — 자리를 찾아 앉힌다.
-        self._slot_i = (
-            items.index(self._slot_notice)
-            if fresh
-            else min(self._slot_i, len(items) - 1)
-        )
+        if fresh:
+            self._slot_i = items.index(self._slot_notice)
+        elif quiet:
+            # 달라진 값은 한 번 보이고, 아니면 보던 것 그대로. 알림·오류가 막 걷혔으면 비운 채로 둔다
+            shown = [s for s in (*new, now) if s in items]
+            self._slot_i = items.index(shown[0]) if shown else len(items) - 1
+        else:
+            self._slot_i = min(self._slot_i, len(items) - 1)
         self._slot_gen += 1  # 돌던 흐름을 은퇴시키고
         self._slot_enter(self._slot_gen, SLOT_FRAMES)  # 지금 것을 곧바로 앉힌다
 
@@ -555,13 +574,15 @@ class SlimSkin(Skin):
         if n < SLOT_FRAMES:
             self._slot_after(gen, SLOT_STEP, lambda g: self._slot_enter(g, n + 1))
         elif self._slot_moves():
-            # 좁은 바의 빈 칸(숫자를 내준 차례)은 더 오래 머문다
-            hold = BLANK_HOLD if self._slot_blank() else SLOT_HOLD
+            # 빈 칸(좁은 바는 숫자를, 넓은 바는 캐릭터를 온전히 보이는 차례)은 더 오래 머문다
+            hold = SLOT_HOLD
+            if self._slot_blank():
+                hold = BLANK_HOLD if self.compact else QUIET_HOLD
             self._slot_after(gen, PAN_WAIT if self._slot_pan else hold,
                              lambda g: self._slot_pan_step(g, 0))
 
     def _slot_blank(self) -> bool:
-        """지금 차례가 빈 칸인가 (좁은 바에서 숫자를 내준 동안)."""
+        """지금 차례가 빈 칸인가 (좁은 바에서 숫자를 내준 동안, 넓은 바에서 캐릭터만 보이는 동안)."""
         return not self._slot[min(self._slot_i, len(self._slot) - 1)][0]
 
     def _slot_pan_step(self, gen: int, n: int) -> None:
@@ -633,6 +654,7 @@ class SlimSkin(Skin):
             for s in usage.scoped
             if s.pct is not None
         ]
+        self._slot_hot = any(s.pct is not None and s.pct >= SCOPED_HOT for s in usage.scoped)
         self._slot_notice = None  # 알림은 곧바로 이어 불리는 notice() 가 다시 얹는다
         self._slot_on = True
         self._slot_queue()
