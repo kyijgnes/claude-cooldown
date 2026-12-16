@@ -83,7 +83,7 @@ def make(tkroot, root):
     clock = Clock()
     b = Buddy(c, BOX, CHAR, root=root)
     b.now = clock
-    b._last = b._touched = clock.t
+    b._last = clock.t
     b._play("서기", 3.0)
     return b, clock
 
@@ -471,17 +471,17 @@ def test_dizzy_release_faints_instead_of_bonk(tkroot, base):
 
 # ------------------------------------------------------------------ 밀기 · 빙글
 def test_push_at_gauge_end(tkroot, base, monkeypatch):
-    monkeypatch.setattr(buddy_mod.random, "random", lambda: 0.5)   # 거닐기를 고른다
+    monkeypatch.setattr(buddy_mod.random, "choices", lambda *a: ["거닐기"])  # 거닐기를 고른다
     monkeypatch.setattr(buddy_mod, "PUSH_P", 1.0)                   # 그리고 밀러 간다
     b, clock = make(tkroot, base)
     b.until = 0
-    b._shown = False
+    b._next_at = 0                                                  # 볼거리 차례
     clock.t += 0.04
     b.step()
     lo, _ = b._bounds()
     assert b.target == pytest.approx(lo) and b._push_next
     got = seen(b, clock, 6.0)
-    assert "밀기" in got and b.x == pytest.approx(lo)
+    assert "밀기" in got
     assert not b._push_next
 
 
