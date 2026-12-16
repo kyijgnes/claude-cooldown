@@ -168,3 +168,128 @@ def test_picture_stays_during_interaction(tkroot, root):  # noqa: F811
     got = set()
     run(b, clock, 0.9, lambda: got.add((b.motion, b._rest_now.key)))
     assert got == {("놀람", now.key)}
+
+
+# ------------------------------------------------------------------ 딴짓도 평소 목록에
+@pytest.fixture
+def mixed(root):
+    """서기 넷 + 딴짓 다섯."""
+    for i in range(5):
+        _png(os.path.join(root, CHAR, "딴짓", f"p{i}.png"), (200, 40 * i, 60, 255))
+    return root
+
+
+def where(clip):
+    return "/".join(os.path.normpath(clip.files[0]).split(os.sep)[-2:])
+
+
+def wheres(root, **kw):
+    return [where(c) for c in pack.rest_clips(CHAR, root, **kw)]
+
+
+def test_mixed_choice_is_read(mixed):
+    choose(mixed, ["딴짓/p1.png", "b.png", "딴짓/p3.png"])
+    assert wheres(mixed) == ["딴짓/p1.png", "서기/b.png", "딴짓/p3.png"]
+    assert wheres(mixed, stands=True) == ["서기/b.png"] and where(pack.rest_clip(CHAR, mixed)) == "서기/b.png"
+
+
+def test_only_play_choice_keeps_first_stand_for_rest(mixed):
+    choose(mixed, ["딴짓/p1.png", "딴짓/p3.png"])
+    assert wheres(mixed) == ["딴짓/p1.png", "딴짓/p3.png"]
+    assert wheres(mixed, stands=True) == ["서기/a.png"]
+
+
+def test_wrong_names_are_skipped(mixed):
+    _png(os.path.join(mixed, CHAR, "인사", "h.png"), (1, 2, 3, 255))
+    bad = ["인사/h.png", "서기/b.png", "딴짓/없는.png", "딴짓/", "/p1.png", "p1.png", "딴짓/../서기/b.png",
+           "../딴짓/p1.png", "딴짓\\p1.png"]
+    choose(mixed, [*bad, "딴짓/p2.png"])
+    assert wheres(mixed) == ["딴짓/p2.png"]
+    choose(mixed, bad)
+    assert wheres(mixed) == ["서기/a.png"]
+
+
+def test_play_picture_follows_its_folder_meta(mixed):
+    _meta(mixed, "딴짓", {"그림": {"p0.png": {"효과": "통통", "세기": 3}},
+                        "이어 붙이기": [{"이름": "둘", "그림": ["p1.png", "p2.png"], "간격": 0.3}]})
+    choose(mixed, ["딴짓/p0.png", "딴짓/p2.png"])
+    one, two = pack.rest_clips(CHAR, mixed)
+    assert (one.effect, one.power) == ("통통", 3)
+    assert [os.path.basename(p) for p in two.files] == ["p1.png", "p2.png"]
+
+
+def test_mixed_kept_after_save_and_packs(mixed, tmp_path):
+    picks = ["딴짓/p1.png", "b.png"]
+    choose(mixed, picks)
+    pack.set_active(CHAR, mixed)
+    assert pack.char_settings(CHAR, mixed)["대표 서기"] == picks
+    f = pack.export_pack(CHAR, str(tmp_path / f"x{pack.PACK_SUFFIX}"), mixed)
+    other = str(tmp_path / "다른 PC")
+    name = pack.import_pack(f, other)
+    assert pack.char_settings(name, other)["대표 서기"] == picks
+    assert [where(c) for c in pack.rest_clips(name, other)] == ["딴짓/p1.png", "서기/b.png"]
+
+
+def far_buddy(tkroot, root):
+    b, clock = make_buddy(tkroot, root)
+    b.pointer = lambda: (9999, 9999)
+    b.until = 0
+    return b, clock
+
+
+def shown(b, clock, seconds):
+    """튼 그림들 차례 [폴더/파일]."""
+    seq = []
+
+    def each():
+        w = where(b.clip)
+        if not seq or seq[-1] != w:
+            seq.append(w)
+    run(b, clock, seconds, each)
+    return seq
+
+
+def test_buddy_turns_through_mixed(tkroot, mixed):  # noqa: F811
+    choose(mixed, ["a.png", "딴짓/p1.png", "딴짓/p3.png"])
+    random.seed(3)
+    b, clock = far_buddy(tkroot, mixed)
+    b._next_at = clock.t + 9999
+    seq = shown(b, clock, 400)
+    assert set(seq) == {"서기/a.png", "딴짓/p1.png", "딴짓/p3.png"} and len(seq) >= 14
+
+
+def test_first_stand_after_interaction_is_calm(tkroot, mixed):  # noqa: F811
+    """누른 뒤 바로 서는 첫 그림은 서기, 그다음 차례부터 딴짓도 나온다."""
+    choose(mixed, ["딴짓/p1.png", "딴짓/p3.png"])
+    for seed in range(5):
+        random.seed(seed)
+        b, clock = far_buddy(tkroot, mixed)
+        run(b, clock, 1.0)
+        b.react(b.x, b.y1 - 5)
+        b.tap_up()
+        while b.motion != "서기":
+            run(b, clock, 0.04)
+        seq = shown(b, clock, 45)
+        assert seq[0] == "서기/a.png" and seq[1].startswith("딴짓/")
+
+
+def test_error_uses_stand_only(tkroot, mixed):  # noqa: F811
+    choose(mixed, ["딴짓/p1.png", "b.png", "딴짓/p3.png"])
+    b, clock = far_buddy(tkroot, mixed)
+    b.set_mood("오류")
+    run(b, clock, 0.1)
+    assert set(shown(b, clock, 120)) == {"서기/b.png"}
+
+
+def test_show_prefers_unlisted_play(tkroot, mixed):  # noqa: F811
+    choose(mixed, ["딴짓/p0.png", "딴짓/p1.png", "딴짓/p2.png"])
+    b, clock = far_buddy(tkroot, mixed)
+    got = []
+    for _ in range(12):
+        b._show("딴짓", 3.0)
+        got.append(where(b.clip))
+    assert set(got) == {"딴짓/p3.png", "딴짓/p4.png"}
+    assert all(x != y for x, y in zip(got, got[1:]))       # 잇달아 같은 것은 안 나온다
+    choose(mixed, [f"딴짓/p{i}.png" for i in range(5)])      # 다 골랐으면 그 가운데서
+    b._show("딴짓", 3.0)
+    assert where(b.clip).startswith("딴짓/")

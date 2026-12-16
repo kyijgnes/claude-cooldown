@@ -59,10 +59,11 @@
   딴짓·인사 같은 볼거리는 후보가 많으면 최근에 튼 절반은 피해 고른다(`_avoid`). 어두운 바에서는 둘레에
   1px 밝은 테두리를 깐다(`pack.halo`, 어두운 선이 묻히지 않게). 여백은 `pack.content_box` 가 걷는다.
 - 평소에는 집에서 가만히 선다(12-16 사용자: 상호작용 없을 때는 더 간소하게, 상호작용 위주로).
-  서기 그림은 사용자가 고른 「대표 서기」들(`pack.rest_clips`, 안 골랐으면 서기 첫 후보)이고, 여럿이면 한 차례가
+  선 그림은 사용자가 고른 「대표 서기」들(`pack.rest_clips`, 안 골랐으면 서기 첫 후보. 딴짓 그림도 고를 수 있다)이고,
+  오류일 때와 상호작용·볼거리 뒤 바로 서는 첫 그림은 그 가운데 서기만 쓴다(`calm`). 여럿이면 한 차례가
   끝날 때마다 방금 것과 다른 것으로 바꿔 선다(`_rest`). 움직이는 그림이어도 한 바퀴 틀고 마지막 장면에 멈춰
   있는다(`_stand`, `STYLE`). 하나뿐이면 한참 뒤 같은 것을 또 한 바퀴.
-- 볼거리(딴짓·인사·거닐기·점프)는 1~2분에 하나만 나오고 곧 집의 서기로 돌아온다(`_show_off`). 볼거리끼리
+- 볼거리(딴짓·인사·거닐기·점프. 딴짓은 평소 목록에 안 든 것 먼저)는 1~2분에 하나만 나오고 곧 집의 서기로 돌아온다(`_show_off`). 볼거리끼리
   잇지 않는다: 팩의 「다음」은 바에서 안 쓴다. 상호작용·자리비움·기분 바뀜이 끝나면 처음부터 다시 센다(`_next_at`).
 - 평소 그림이 바뀔 때는 옛 그림이 옅어진 뒤 새 그림이 짙어진다(`_fade`). ★ 두 그림을 겹쳐 섞지 않는다
   (11-21 사용자: 바뀔 때 잔상이 남는다).
@@ -266,7 +267,7 @@ class Buddy:
                 y - (self.c.winfo_rooty() - top.winfo_rooty()))
 
     def start(self) -> None:
-        self._stand()
+        self._stand(calm=True)
         self._gen += 1
         self._last = self.now()
         self._tick(self._gen)
@@ -865,7 +866,7 @@ class Buddy:
 
     def _chew_frames(self) -> list:
         """서기 한 장을 쭈그렸다 폈다 굽는다 (씹는 시늉)."""
-        rest = self._rest()
+        rest = self._rest(calm=True)
         if rest is None:
             return []
         key = ("chew", rest.key, self._flip())
@@ -973,7 +974,7 @@ class Buddy:
         self._play_frames("빙글", frames, SPIN_SEC)
 
     def _spin_frames(self, ccw: bool) -> list:
-        clip = self.clip or self._rest()
+        clip = self.clip or self._rest(calm=True)
         if clip is None:
             return []
         key = ("spin", clip.key, self._flip(), ccw)
@@ -1314,7 +1315,18 @@ class Buddy:
 
     def _show(self, motion: str, want: float) -> None:
         """평소 그림 하나를 넉넉히 둔다: `want` 초쯤, 움직이는 그림은 바퀴가 끝나는 데까지."""
-        clip = pack.pick_clip(self.name, motion, self.root, avoid=self._avoid(motion))
+        clip = None
+        if motion == "딴짓":  # 평소에 돌려 서는 딴짓은 늘 보이니, 안 고른 딴짓을 먼저 보인다
+            listed = {c.key for c in pack.rest_clips(self.name, self.root)}
+            fresh = [c for c in pack.candidates(self.name, motion, self.root) if c.key not in listed]
+            if fresh:
+                keys = {c.key for c in fresh}
+                seen = [k for k in self._recent.get(motion, []) if k in keys]
+                keep = min(len(fresh) - 1, len(fresh) // 2)
+                last = seen[-keep:] if keep else []
+                clip = random.choice([c for c in fresh if c.key not in last])
+        if clip is None:
+            clip = pack.pick_clip(self.name, motion, self.root, avoid=self._avoid(motion))
         if clip is None:
             return
         self._play_clip(motion, clip, 1.0, busy=True, fade=True)
@@ -1326,17 +1338,19 @@ class Buddy:
             want = n * cyc
         self.until = self.now() + want + self._fade_n * FADE_MS / 1000
 
-    def _rest(self, turn: bool = False) -> pack.Clip | None:
-        """지금 차례인 대표 서기. `turn` 이면 다음 차례로 넘긴다 (여럿이면 방금 것과 다른 것)."""
-        found = pack.rest_clips(self.name, self.root)
+    def _rest(self, turn: bool = False, calm: bool = False) -> pack.Clip | None:
+        """지금 차례인 대표 서기. `turn` 이면 다음 차례로 넘긴다 (여럿이면 방금 것과 다른 것).
+        `calm` 이면 고른 것 가운데 서기 그림만 (딴짓은 뺀다)."""
+        found = pack.rest_clips(self.name, self.root, stands=calm)
         if turn or self._rest_now not in found:
             others = [c for c in found if c != self._rest_now] or found
             self._rest_now = random.choice(others) if others else None
         return self._rest_now
 
-    def _stand(self, still: float | None = None, fade: bool = True, turn: bool = True) -> None:
+    def _stand(self, still: float | None = None, fade: bool = True, turn: bool = True,
+               calm: bool = False) -> None:
         """대표 서기 그림 하나로 가만히 선다: 한 바퀴 틀고 마지막 장면에 `still` 초 멈춰 있는다."""
-        rest = self._rest(turn)
+        rest = self._rest(turn, calm)
         if rest is None:
             return
         if still is None:
@@ -1396,7 +1410,7 @@ class Buddy:
             elif self._mood == "잠":
                 self._play("잠", 3.0)
             else:
-                self._stand()
+                self._stand(calm=True)
             return
         if self._mood == "허둥" and hi > lo:  # 허둥댈 땐 쉬지 않고 오간다
             self.target = random.uniform(lo, hi)
@@ -1404,13 +1418,14 @@ class Buddy:
         if abs(self.x - self.home_x) > 2:
             self.target = self.home_x  # 거닐러 나갔거나 멈춰 섰던 자리에서 집으로 돌아온다
             return
-        if self._next_at is None:
+        first = self._next_at is None  # 상호작용·볼거리가 막 끝났다: 서기 그림으로 쉰다
+        if first:
             self._next_at = now + random.uniform(*self._style()[1])
         if now >= self._next_at:
             self._next_at = None  # 이 볼거리가 끝나고 서기로 돌아오면 새로 센다
             self._show_off(lo, hi)
             return
-        self._stand()
+        self._stand(calm=first)
         self.until = max(min(self.until, self._next_at), now + self._cycle())
 
     def _show_off(self, lo: float, hi: float) -> None:
@@ -1574,7 +1589,7 @@ class Buddy:
                 elif abs(self.x - self.home_x) <= 2:
                     self._walk_clip = None
                 elif not self.mode and self._mood in STYLE:  # 나간 자리에서 잠깐 섰다가 돌아온다
-                    self._stand(random.uniform(REST_MIN, REST_MAX), turn=False)
+                    self._stand(random.uniform(REST_MIN, REST_MAX), turn=False, calm=True)
                 self._push_next = False
             else:
                 self._face(1 if d > 0 else -1)
@@ -1606,7 +1621,8 @@ class Buddy:
             self._land()
             self.mode = ""
             self.x, self.y, self.vy = self.home_x, 0.0, 0.0
-            self._stand(fade=False)
+            self._next_at = now + random.uniform(*self._style()[1])
+            self._stand(fade=False, calm=True)
         return True
 
     def _tick(self, gen: int) -> None:
