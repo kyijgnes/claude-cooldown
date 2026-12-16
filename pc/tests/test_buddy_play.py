@@ -392,6 +392,7 @@ def test_carry_is_bigger_while_held(tkroot, basic):
     small = b.frames[0][0].height()
     assert b.catch(x, y)
     b.drag(x, y - 400)
+    run(b, clock, 0.3)                                              # 잡은 뒤 부드럽게 커진다
     b._draw()
     img = b._carry.canvas.itemcget(b._carry.canvas.find_withtag("buddy")[0], "image")
     assert tkroot.tk.call("image", "height", img) > small

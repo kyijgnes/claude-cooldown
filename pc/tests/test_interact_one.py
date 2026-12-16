@@ -1,6 +1,6 @@
 """
-상호작용 하나에 그림 하나 (11-21): 새 한도 · 새 상호작용 열셋의 빌리기 · 겹칠 때 하나만 · 새 트리거
-(하트·갸웃·쳐다보기·빼꼼·밀기·깸·허우적·꽈당·날아감·앉기·빙글·깡충).
+상호작용 하나에 그림 하나 (11-21): 새 한도 · 새 상호작용 열둘의 빌리기 · 겹칠 때 하나만 · 새 트리거
+(하트·갸웃·쳐다보기·밀기·깸·허우적·꽈당·날아감·앉기·빙글·깡충).
 
 그림은 코드로 만든다(공개 저장소). 창 찾기·화면 크기는 가짜로 바꿔 끼운다.
 """
@@ -30,7 +30,7 @@ CHAR = "시험떡"
 W, H = 460, 48
 BOX = (300, 0, 450, H)
 NEW = ("깡충", "빙글", "날아감", "꽈당", "앉기", "쳐다보기", "간지럼",
-       "갸웃", "하트", "빼꼼", "밀기", "깸", "허우적")
+       "갸웃", "하트", "밀기", "깸", "허우적")
 BASE = ("서기", "걷기", "뛰기", "놀람", "끌림", "점프", "인사", "축하", "잠", "딴짓", "자리비움")
 
 
@@ -190,10 +190,10 @@ def test_empty_new_motion_borrows_with_its_fx(tmp_path, motion, have, want):
 def test_old_pack_round_trip_and_new_folder(tmp_path):
     """옛 팩(새 동작 폴더 없음)은 그대로, 새 폴더가 든 팩은 내보내고 받아도 그대로."""
     a, b = str(tmp_path / "a"), str(tmp_path / "b")
-    make_pack(a, BASE + ("하트", "빼꼼"))
+    make_pack(a, BASE + ("하트", "밀기"))
     f = pack.export_pack(CHAR, str(tmp_path / ("x" + pack.PACK_SUFFIX)), a)
     pack.import_pack(f, b)
-    assert pack.own(CHAR, "하트", b) and pack.own(CHAR, "빼꼼", b) and not pack.own(CHAR, "갸웃", b)
+    assert pack.own(CHAR, "하트", b) and pack.own(CHAR, "밀기", b) and not pack.own(CHAR, "갸웃", b)
 
 
 # ------------------------------------------------------------------ 누르기 · 가운데 단추
@@ -326,36 +326,32 @@ def test_moving_cursor_on_body_does_not_tilt(tkroot, base):
     assert "갸웃" not in got
 
 
-# ------------------------------------------------------------------ 놓기: 빼꼼 · 허우적
-@pytest.mark.parametrize("side", [-1, 1])
-def test_peek_at_bar_end_then_click_returns(tkroot, base, side):
-    b, clock = make(tkroot, base)
+# ------------------------------------------------------------------ 놓기: 바 끝 바로 밖 · 허우적
+@pytest.mark.parametrize("dx", [-30, W + 30, -400])
+def test_beside_bar_runs_home(tkroot, tmp_path, dx):
+    """바 끝 바로 밖에 놓아도 숨지 않고 다른 바 밖 자리처럼 뛰어 돌아온다. 남은 빼꼼 폴더는 안 쓰고 안 지운다."""
+    root = make_pack(str(tmp_path), BASE + ("빼꼼",))
+    assert "빼꼼" not in pack.MOTIONS
+    b, clock = make(tkroot, root)
     x, y = spot(b)
     assert b.catch(x, y)
-    b.drag(-30 if side < 0 else W + 30, y)               # 바 끝 바로 밖, 바 높이
+    b.drag(dx, y)
     b.put_down()
-    edge = 0.0 if side < 0 else float(W)
-    assert b.mode == "빼꼼" and b.motion == "빼꼼" and b._carry is None
-    assert b.x == pytest.approx(edge)                    # 반쯤 숨었다 (몸 반이 바 밖)
-    assert b.dir == -side                                # 바 안쪽을 본다
-    xs = set()
-    run(b, clock, 8.0, lambda: xs.add(round(b.x, 1)))
-    assert b.mode == "빼꼼" and len(xs) == 2             # 깊이 숨었다 내다봤다 번갈아
-    assert any(abs(v - edge) > 1 for v in xs) and all((v - edge) * side >= -0.1 for v in xs)
-    b.react(b.x - side * b.w / 4, y)                     # 보이는 쪽을 누르면 돌아온다
-    b.tap_up()
-    assert b.mode == "복귀"
-    until_home(b, clock)
-    assert b.mode == "" and b.x == pytest.approx(b.home_x)
+    assert b.mode == "날기" and b.motion == "뛰기"
+    got = seen(b, clock, 6.0)
+    assert "빼꼼" not in got and b.mode == "" and b.x == pytest.approx(b.home_x)
+    assert os.path.isfile(os.path.join(root, CHAR, "빼꼼", "1.png"))
 
 
-def test_far_off_bar_is_not_peek(tkroot, base):
-    b, clock = make(tkroot, base)
-    x, y = spot(b)
-    assert b.catch(x, y)
-    b.drag(-400, y)                                      # 바 끝에서 멀다
-    b.put_down()
-    assert b.mode == "날기"
+def test_old_pack_file_with_peek_folder_still_imports(tmp_path):
+    import zipfile
+    a, b = str(tmp_path / "a"), str(tmp_path / "b")
+    make_pack(a, BASE + ("빼꼼",))
+    f = pack.export_pack(CHAR, str(tmp_path / ("x" + pack.PACK_SUFFIX)), a)
+    with zipfile.ZipFile(f, "a") as z:                    # 옛 버전이 만든 팩처럼 빼꼼 폴더를 넣는다
+        z.write(os.path.join(a, CHAR, "빼꼼", "1.png"), f"{CHAR}/빼꼼/1.png")
+        z.writestr(f"{CHAR}/빼꼼/{pack.META}", '{"그림": {"1.png": {"효과": "좌우", "세기": 1}}}')
+    assert pack.import_pack(f, b) == CHAR and pack.own(CHAR, "서기", b)
 
 
 def test_flail_when_dropped_high(tkroot, base):

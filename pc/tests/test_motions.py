@@ -112,9 +112,9 @@ def basic(tmp_path):
 
 # ------------------------------------------------------------------ 약속
 def test_seventeen_motions():
-    """열일곱 + 상호작용 열다섯(어질·헤롱 포함) = 서른둘 (11-21, 감정 여섯은 뺐다), 헉헉·먹기 더해 서른넷 (11-22)."""
-    assert len(pack.MOTIONS) == 34 and len(set(pack.MOTIONS)) == 34
-    assert sum(len(ms) for _, ms in pack.GROUPS) == 34
+    """열일곱 + 상호작용 열다섯(어질·헤롱 포함) = 서른둘 (11-21, 감정 여섯은 뺐다), 헉헉·먹기 더해 서른넷 (11-22), 빼꼼 빼서 서른셋 (12-16)."""
+    assert len(pack.MOTIONS) == 33 and len(set(pack.MOTIONS)) == 33
+    assert sum(len(ms) for _, ms in pack.GROUPS) == 33
     assert [g for g, _ in pack.GROUPS] == ["평소", "이동", "상호작용", "상태"]
     for m in pack.MOTIONS:
         assert pack.MOTION_LABELS[m] and m in pack.FALLBACK and m in pack.DEFAULT_FX

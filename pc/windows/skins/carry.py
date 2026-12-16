@@ -9,6 +9,7 @@
 - 창은 테두리 없음(`overrideredirect`) · 맨 위 · 작업표시줄에 안 뜸 · 눌러도 포커스를 안 뺏음.
   바탕은 `KEY` 색을 투명색으로 지정한다(`-transparentcolor`). 반투명 가장자리는 그 색과 섞여
   분홍 테두리가 생기므로 태우는 그림은 알파를 반으로 잘라(`solid`) 쓴다.
+- 날거나 쉬는 캐릭터를 다시 잡게 둘레를 조금 덮는 잡기 창(`cover`)이 그동안만 따라다닌다(12-16).
 - 창은 캐릭터가 그려지던 **캔버스의 자식**으로 만든다. 디자인을 바꾸거나 테마가 바뀌어 캔버스가
   없어지면 같이 없어지고, 앱이 꺼지면 당연히 없어진다. 그래도 남는 일이 없게 `close_all` 도 둔다.
 - 좌표는 전부 화면 좌표(이 앱은 배율 인식을 안 켜서 Tk 의 논리 픽셀).
@@ -21,6 +22,7 @@ import sys
 import tkinter as tk
 
 KEY = "#ff00fe"  # 투명으로 뚫을 바탕색 (그림에 거의 없는 색)
+PAD_ALPHA = 0.01  # 잡기 창 짙기 (눈에 안 보이지만 누름은 받는다)
 _open: list["Carry"] = []
 
 
@@ -53,6 +55,12 @@ def button_down() -> bool:
         return True
 
 
+def _grip_bind(canvas: tk.Canvas, grip) -> None:
+    """누름·끌기·뗌을 화면 좌표로 넘긴다. `grip` = (down, move, up)."""
+    for event, fn in zip(("<Button-1>", "<B1-Motion>", "<ButtonRelease-1>"), grip):
+        canvas.bind(event, lambda e, fn=fn: fn(e.x_root, e.y_root))
+
+
 class Carry:
     """캐릭터를 태운 투명 창 하나. `canvas` 에 그리고 `move` 로 옮긴다.
 
@@ -76,6 +84,9 @@ class Carry:
                                 highlightthickness=0, bd=0)
         self.canvas.pack()
         self.shown = False
+        self._grip = None
+        self.pad: tk.Toplevel | None = None  # 잡기 창 (`cover`)
+        self.pad_box = None
         self.at = (0.0, 0.0)
         _open.append(self)
 
@@ -101,10 +112,44 @@ class Carry:
         except tk.TclError:
             pass
 
-    def on_click(self, cb) -> None:
-        """떠 있는 창을 누르면 `cb()` (창 제목 줄에 앉아 있는 캐릭터를 누를 때)."""
+    def on_grip(self, down, move, up) -> None:
+        """떠 있는 캐릭터를 눌렀을 때 · 누른 채 움직일 때 · 뗐을 때 부를 것 (화면 좌표를 받는다)."""
+        self._grip = (down, move, up)
         try:
-            self.canvas.bind("<Button-1>", lambda _e: cb())
+            _grip_bind(self.canvas, self._grip)
+        except tk.TclError:
+            pass
+
+    def cover(self, box) -> None:
+        """잡기 창을 화면 네모 `box`(left, top, right, bottom) 에 덮는다. None 이면 걷는다.
+        ★ 투명색으로 뚫린 곳은 누름이 뒤 창으로 빠진다. 그래서 캐릭터 둘레만 덮는 거의 안 보이는 창
+        (알파 `PAD_ALPHA`, 0 이 아니라 누름을 받는다)을 따로 얹어 넉넉하게 잡히게 한다."""
+        box = None if box is None else tuple(round(v) for v in box)
+        if box == self.pad_box:
+            return
+        self.pad_box = box
+        try:
+            if box is None:
+                if self.pad is not None:
+                    self.pad.withdraw()
+                return
+            fresh = self.pad is None
+            if fresh:
+                self.pad = tk.Toplevel(self.top)
+                self.pad.withdraw()
+                self.pad.overrideredirect(True)
+                self.pad.attributes("-topmost", True)
+                self.pad.attributes("-alpha", PAD_ALPHA)
+                cv = tk.Canvas(self.pad, width=1, height=1, bg="#808080", highlightthickness=0, bd=0)
+                cv.pack(fill="both", expand=True)
+                if self._grip is not None:
+                    _grip_bind(cv, self._grip)
+            left, top, right, bottom = box
+            self.pad.geometry(f"{right - left}x{bottom - top}+{left}+{top}")
+            if fresh or not self.pad.winfo_viewable():
+                self.pad.deiconify()
+                _no_activate(self.pad)
+                self.pad.lift()
         except tk.TclError:
             pass
 
