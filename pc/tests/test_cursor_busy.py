@@ -54,14 +54,13 @@ def walking(b):
 
 def doing_idle(b):
     """딴짓 그림 하나를 트는 중 (평소 동작, busy)."""
-    b._show("딴짓")
+    b._show("딴짓", 3.0)
     assert b.motion == "딴짓" and b.busy
 
 
 def just_chose(b, monkeypatch):
     """평소 그림이 막 끝나 이번 틱에 `_choose` 가 거닐기를 고른다."""
-    monkeypatch.setattr(buddy_mod.random, "choices", lambda *a: ["거닐기"])
-    b._next_at = 0
+    monkeypatch.setattr(buddy_mod.random, "random", lambda: 0.55)
     lo, _ = b._bounds()
     b.x = b.home_x = lo + 4
     b.until = 0
@@ -143,6 +142,7 @@ def test_back_to_normal_after_cursor_leaves(tkroot, base, monkeypatch, how):
     pos["far"] = True
     run(b, clock, 0.2)
     assert b.mode == "" and b.motion != "쳐다보기"
+    monkeypatch.setattr(buddy_mod.random, "random", random.Random(3).random)
+    x0 = b.x
     got = seen(b, clock, 30.0)
-    assert got[-1] in ("서기", "딴짓") and {"서기", "딴짓"} <= set(got)
-    assert abs(b.x - b.home_x) <= 2                        # 집으로 돌아와 평소 그림을 돈다
+    assert len(got) > 1 or abs(b.x - x0) > 5               # 다시 평소처럼 거닐거나 다른 그림을 튼다

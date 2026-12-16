@@ -69,6 +69,7 @@ def make_buddy(tkroot, packdir):
     b = Buddy(c, BOX, CHAR, root=packdir)
     b.now = clock
     b._last = clock.t
+    b._touched = clock.t
     b._play("서기", 3.0)
     return b, clock
 
