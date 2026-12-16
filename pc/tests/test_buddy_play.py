@@ -366,6 +366,34 @@ def test_content_box_ignores_far_specks_and_faint():
     assert fitted[0][0].size == (round(40 * 40 / 70), 40)            # 캐릭터가 높이를 꽉 채운다
 
 
+def _box(im, x0, y0, x1, y1):
+    im.paste((200, 100, 50, 255), (x0, y0, x1, y1))
+
+
+def test_content_box_keeps_ear_tips():
+    """가늘게 이어진 귀 끝은 남기고, 떨어진 작은 꾸밈만 걷는다."""
+    im = Image.new("RGBA", (200, 200), (0, 0, 0, 0))
+    _box(im, 60, 60, 140, 180)
+    _box(im, 70, 40, 72, 60)                                        # 귀: 넓이가 몸의 0.4% 남짓
+    for i in range(6):
+        im.putpixel((141 + i, 100 + i), (0, 0, 0, 255))             # 비스듬히만 닿은 선
+    im.putpixel((140, 99), (0, 0, 0, 255))
+    _box(im, 190, 10, 193, 13)                                      # 떨어진 땀방울
+    assert pack.content_box([im]) == (60, 40, 147, 180)
+
+
+def test_content_box_keeps_body_in_every_frame():
+    """한 장면에서만 높이 뛰어도 그 장면의 몸이 안 잘린다."""
+    ims = []
+    for i in range(40):
+        im = Image.new("RGBA", (120, 120), (0, 0, 0, 0))
+        dy = 12 if i == 20 else 0
+        _box(im, 40, 60 - dy, 80, 110 - dy)
+        _box(im, 59, 50 - dy, 61, 60 - dy)
+        ims.append(im)
+    assert pack.content_box(ims) == (40, 38, 80, 110)
+
+
 def test_content_box_spans_all_frames():
     a = Image.new("RGBA", (100, 100), (0, 0, 0, 0))
     b = a.copy()

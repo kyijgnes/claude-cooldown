@@ -263,7 +263,9 @@ def test_bonk_bakes_fall_lie_and_rise(tmp_path):
     assert 0 < loop_from < len(frames) - n               # 누운 장면에서 돈다, 일어나는 장면은 끝에
     first, last = frames[0][0], frames[-1][0]
     assert last.width == first.width                      # 다 일어나면 처음처럼 선다 (돌린 자국 1~2px 은 봐준다)
-    assert all(abs(p - q) <= 2 for p, q in zip(last.getbbox(), first.getbbox()))
+    def shown(im):                                       # 줄일 때 번진 거의 안 보이는 점은 빼고 잰다
+        return im.getchannel("A").point(lambda v: 255 if v >= 40 else 0).getbbox()
+    assert all(abs(p - q) <= 2 for p, q in zip(shown(last), shown(first)))
     lying = frames[loop_from][0].getbbox()
     assert (lying[2] - lying[0]) > (lying[3] - lying[1])  # 누워 있다 (가로가 길다)
 

@@ -563,16 +563,16 @@ def test_everyday_mixes_stand_and_play(tkroot, calm):
     assert len({s[1] for s in home}) == 4             # 서기 셋·딴짓 하나가 다 나온다
     for a, nxt in zip(seq, seq[1:]):
         assert a[1] != nxt[1]
-    for s in seq:                                     # 움직이는 그림은 딱 한 바퀴
+    for s in seq:                                     # 움직이는 그림은 두 바퀴
         if s[0] == "딴짓":
-            assert s[3] - s[2] - len(FADE) * FADE_MS / 1000 == pytest.approx(1.4, abs=0.05)
+            assert s[3] - s[2] - len(FADE) * FADE_MS / 1000 == pytest.approx(2.8, abs=0.07)
 
 
 def test_fade_frames_on_change(tkroot, calm):
     b, clock = make_buddy(tkroot, calm)
     b._show("딴짓")
     assert b._fade_n == len(FADE) and len(b.frames) == len(FADE) + 7
-    assert b.loop_from == len(b.frames) - 1            # 한 바퀴만: 되감지 않는다
+    assert b.loop_from == len(FADE) and b._laps == 2       # 두 바퀴 돈다
     run(b, clock, 0.4)
     b._face(-b.dir)                                    # 돌아서도 엉키지 않는다
     assert b._fade_n == 0 and len(b.frames) == 7
