@@ -12,7 +12,7 @@ from test_interact_one import (  # noqa: F401
 
 from skins import buddy as bm  # noqa: E402
 from skins import carry, wins  # noqa: E402
-from skins.buddy import CARRY_K, GRAB_OUT, TICK_MS, TOSS_K  # noqa: E402
+from skins.buddy import CARRY_K, GRAB_OUT, TICK_MS  # noqa: E402
 
 
 def shown_h(b):
@@ -205,12 +205,12 @@ def test_rest_and_return_are_bar_size_without_jumps(tkroot, tmp_path):  # noqa: 
         if b.mode == "헉헉":
             rest.append((b._k, shown_h(b)))
     run(b, clock, 8.0, look)
-    assert max(ks) == pytest.approx(TOSS_K)                  # 나는 동안은 크게
+    assert max(ks) <= CARRY_K                             # 나는 동안 커지지 않는다
     step = bm.SIZE_RATE * TICK_MS / 1000 + 1e-6
     assert all(abs(p - q) <= step for p, q in zip(ks, ks[1:]))  # 툭 튀지 않는다
     assert rest[-1][0] == 1.0 and rest[-1][1] <= b.height  # 쉬는 동안은 바 안에 선 크기
     assert ks[-1] == 1.0                                  # 돌아오는 동안도
-    assert sum(k == 1.0 for k, _ in rest) >= len(rest) * 0.7
+    assert all(k == 1.0 for k, _ in rest) and ks[8:] == [1.0] * len(ks[8:])  # 던진 뒤 0.3초 안에 1배
 
 
 def test_flail_and_bonk_are_bar_size(tkroot, base, monkeypatch):  # noqa: F811
@@ -225,3 +225,64 @@ def test_held_is_bigger(tkroot, base):  # noqa: F811
     b.drag(x, y - 300)
     run(b, clock, 0.4)
     assert b._k == pytest.approx(CARRY_K) and shown_h(b) > b.height
+
+
+# ------------------------------------------------------------------ 앉은 창에서 내려오기 (12-16: 과하게 튄다)
+@pytest.mark.parametrize("how", ["누름", "오래 앉음", "창 닫힘", "창 움직임"])
+@pytest.mark.parametrize("up", [200, 1500])
+def test_soft_drop_from_window(tkroot, base, monkeypatch, how, up):  # noqa: F811
+    rect = [400, -up, 1200, 100]
+    live = {"rect": tuple(rect)}
+    monkeypatch.setattr(wins, "title_bar_at", lambda sx, sy: (9, tuple(rect)))
+    monkeypatch.setattr(wins, "rect_of", lambda h: live["rect"])
+    b, clock = make(tkroot, base)
+    x, y = spot(b)
+    b.catch(x, y)
+    b.drag(x, y - up)
+    b.put_down()
+    run(b, clock, 0.4)
+    seat, floor = b._carry.at[1], carry.screen_of(b.c, 0, b.y1)[1]
+    if how == "누름":
+        b._pad_down(*center(b))
+        b._pad_up(*center(b))
+    elif how == "오래 앉음":
+        b._perch["since"] -= bm.PERCH_SEC
+    else:
+        live["rect"] = None if how == "창 닫힘" else (450, -up, 1250, 100)
+    ys, got, low = [], [], []
+
+    def look():
+        if b._carry is None:
+            return
+        if not got or got[-1] != b.motion:
+            got.append(b.motion)
+        ys.append(b._carry.at[1])
+        low.append(b._squashed())
+    run(b, clock, 8.0, look)
+    lift = seat - min(ys)
+    assert lift <= 12 and (lift >= 5 if how in ("누름", "오래 앉음") else lift <= 0.01)
+    land = next(i for i, v in enumerate(ys) if v >= floor - 0.01)
+    assert floor - min(ys[land:land + 8]) <= 6              # 되튀지 않는다
+    assert max(q - p for p, q in zip(ys, ys[1:])) <= bm.DROP_MAX * TICK_MS / 1000 + 0.1
+    assert max(low[:land] or [0]) == 0 and 0.05 < max(low) <= bm.SQUASH and low[-1] == 0  # 닿을 때만 살짝 눌린다
+    assert got == ["앉기", "뛰기"]                          # 다른 그림을 안 끼우고 바로 걸음을 옮긴다
+    assert b.mode == "" and b.x == pytest.approx(b.home_x)
+
+
+def test_regrab_while_dropping(tkroot, base, monkeypatch):  # noqa: F811
+    b, clock = to_mode(tkroot, base, "앉음", monkeypatch)
+    b._hop_off()
+    run(b, clock, 0.2)
+    assert b.mode == "던짐" and b._carry.pad_box is not None
+    sx, sy = center(b)
+    b._pad_down(sx, sy)
+    b._pad_move(sx + 20, sy - 20)
+    assert b.mode == "끌림"
+
+
+def test_hard_throw_still_bounces(tkroot, base):  # noqa: F811
+    b, clock = make(tkroot, base)
+    throw_right(b, clock, 26, up=500)
+    n = []
+    run(b, clock, 4.0, lambda: b._toss and n.append(b._toss["bounces"]))
+    assert max(n) >= 1
