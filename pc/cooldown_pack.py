@@ -38,6 +38,7 @@ import glob
 import json
 import os
 import random
+import re
 import shutil
 import time
 
@@ -482,8 +483,57 @@ def read_frames(path: str):
     return out
 
 
+_RUN = re.compile(rb"\xff+")  # 한 줄에서 이어진 진한 점들
 CROP_ALPHA = 40      # 이보다 옅은 점은 테두리를 잴 때 없는 것으로 본다 (그림자·번진 가장자리)
 CROP_TAIL = 0.004    # 가장자리 쪽에 이만큼(몫)도 안 되는 점들은 잘라 낸다 (멀리 떨어진 작은 꾸밈)
+CROP_PART = 0.1      # 한 장면에서 가장 큰 덩어리(몸)의 이만큼이 넘는 덩어리도 몸으로 보고 안 자른다
+
+
+def _body_box(mask):
+    """한 장면의 **이어진 몸** 네모. `mask` 는 0/255 그림. 떨어진 작은 덩어리는 뺀다. 없으면 None.
+    줄마다 이어진 토막을 찾아 윗줄 토막과 닿으면(비스듬히도) 한 덩어리로 묶는다."""
+    w, h = mask.size
+    data = mask.tobytes()
+    parts = []   # 덩어리: [넓이, 왼쪽, 위, 오른쪽, 아래]
+    up = []      # 덩어리 번호 → 합쳐진 번호
+
+    def root(i):
+        while up[i] != i:
+            up[i] = up[up[i]]
+            i = up[i]
+        return i
+
+    prev = []
+    for y in range(h):
+        cur, k = [], 0
+        for m in _RUN.finditer(data, y * w, (y + 1) * w):
+            x0, x1 = m.start() - y * w, m.end() - y * w
+            me = len(parts)
+            parts.append([x1 - x0, x0, y, x1, y + 1])
+            up.append(me)
+            while k < len(prev) and prev[k][1] < x0:
+                k += 1
+            j = k
+            while j < len(prev) and prev[j][0] <= x1:
+                a, b = root(prev[j][2]), root(me)
+                if a != b:
+                    p, q = parts[a], parts[b]
+                    parts[a] = [p[0] + q[0], min(p[1], q[1]), min(p[2], q[2]), max(p[3], q[3]), max(p[4], q[4])]
+                    up[b] = a
+                j += 1
+            cur.append((x0, x1, me))
+        prev = cur
+    whole = [parts[i] for i in range(len(parts)) if up[i] == i]
+    if not whole:
+        return None
+    least = max(p[0] for p in whole) * CROP_PART
+    return _join([p[1:] for p in whole if p[0] >= least])
+
+
+def _join(boxes):
+    """네모들을 다 담는 네모."""
+    return (min(b[0] for b in boxes), min(b[1] for b in boxes),
+            max(b[2] for b in boxes), max(b[3] for b in boxes))
 
 
 def content_box(images):
@@ -492,20 +542,21 @@ def content_box(images):
     11-20 넷째(그림이 잘 안 보인다): 카카오 이모티콘은 캐릭터에서 멀리 떨어진 옅은 점·작은 꾸밈이
     한두 장면에 있어서, 그것까지 넣어 자르면 캐릭터가 칸 한쪽에 작게 그려졌다. 그래서 옅은 점은 빼고
     (`CROP_ALPHA`), 모든 장면을 합친 진하기를 가로·세로로 더해 양 끝의 아주 적은 몫(`CROP_TAIL`)은 걷는다.
+    그러고 나서 장면마다 이어진 몸(`_body_box`)은 도로 다 담는다: 몫만 보고 걷으면 귀 끝·발끝이 잘린다(12-16).
     ★ 장면마다 따로 자르지 않는다 (움직일 때 들썩인다)."""
     from PIL import ImageChops
 
-    total = None
+    total, bodies = None, []
     for im in images:
         a = im.getchannel("A").point(lambda v: 255 if v >= CROP_ALPHA else 0)
+        bodies.append(_body_box(a))
         total = a if total is None or total.size != a.size else ImageChops.lighter(total, a)
     if total is None:
         return None
     box = total.getbbox()
     if box is None:  # 다 옅다: 그래도 무언가 있으면 그 테두리
         boxes = [b for b in (im.getbbox() for im in images) if b]
-        return (min(b[0] for b in boxes), min(b[1] for b in boxes),
-                max(b[2] for b in boxes), max(b[3] for b in boxes)) if boxes else None
+        return _join(boxes) if boxes else None
     from PIL import Image
 
     core = total.crop(box)
@@ -534,7 +585,7 @@ def content_box(images):
 
     l, r = trim(cols)
     t, b = trim(rows)
-    return box[0] + l, box[1] + t, box[0] + r, box[1] + b
+    return _join([(box[0] + l, box[1] + t, box[0] + r, box[1] + b), *(b for b in bodies if b)])
 
 
 def halo(img, alpha: int = 110):
