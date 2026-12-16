@@ -1,11 +1,10 @@
 """평소 움직임(12-16 사용자: 상호작용 없을 때는 간소하게 / 서기·딴짓은 예전처럼 다양하게,
-한 그림은 두 바퀴쯤) 시험.
+한 그림은 두 바퀴쯤 돌고 멈춰 쉼) 시험.
 
 가짜 시계로 10분을 돌려 그림이 바뀐 횟수와 집에서 벗어난 시간의 몫을 잰다(여유·보통).
-바꾸기 전(0.65) 벗어난 몫(같은 시험 팩): 여유 38%, 보통 52%. 시험 팩은 한 그림이 2.4초다(한 바퀴 1.2초).
+바꾸기 전(0.65) 벗어난 몫(같은 시험 팩): 여유 38%, 보통 52%. 시험 팩은 한 그림이 2.4초(두 바퀴) + 쉼이다.
 그림은 임시 폴더에 코드로 그린다(사용자 팩은 안 읽는다). tk 창은 띄우지 않는다(withdraw).
 """
-import itertools
 import os
 import random
 
@@ -13,11 +12,12 @@ import pytest
 
 from test_motions import (CHAR, FADE, FADE_MS, TICK_MS, _meta, _png, carry, make_buddy, no_perch, pack,  # noqa: F401
                           pressed, run, spot, tkroot)
-from skins.buddy import laps_of  # noqa: E402
+from PIL import Image  # noqa: E402
+from skins.buddy import HOLD_MAX, HOLD_MIN, STILL_SEC, laps_of  # noqa: E402
 
 MINUTES = 10
 # 10분에 (그림 바뀜 적어도 · 많아야, 집에서 벗어난 몫, 거닐러 나간 횟수) 이 안에
-LIMIT = {"여유": (205, 270, 0.08, 6), "보통": (205, 270, 0.15, 11)}
+LIMIT = {"여유": (125, 180, 0.08, 6), "보통": (125, 180, 0.15, 11)}
 
 
 @pytest.fixture
@@ -71,7 +71,9 @@ def test_ten_minutes_varied_at_home(tkroot, busy_pack, mood, seed):
     times = {k: sum(s[1] == k for s in home) for k in every}
     assert {s[1] for s in home} == every and len(every) == 24      # 후보가 모두 나온다
     mean = len(home) / len(every)
-    assert min(times.values()) >= mean * 0.5 and max(times.values()) <= mean * 1.7   # 골고루
+    first = pack.rest_clip(CHAR, busy_pack).key                    # 거닐고 돌아오면 늘 이 그림이라 더 나온다
+    often = [v for k, v in times.items() if k != first]
+    assert min(times.values()) >= mean * 0.5 and max(often) <= mean * 1.7   # 골고루
     for x, y in zip(seq, seq[1:]):
         assert x[1] != y[1]                                        # 같은 그림이 이어 나오지 않는다
         if x[0] in ("인사", "점프"):
@@ -80,37 +82,55 @@ def test_ten_minutes_varied_at_home(tkroot, busy_pack, mood, seed):
         assert s[1] not in [t[1] for t in home[max(0, i - 5):i]] or s[1] == pack.rest_clip(CHAR, busy_pack).key
 
 
-def test_each_picture_plays_whole_laps(tkroot, tmp_path):
-    """움직이는 그림은 두 바퀴, 2.5초 이상이면 한 바퀴, 1초보다 짧으면 세 바퀴. 끊지도 멈춰 두지도 않는다."""
-    root = str(tmp_path)
-    laps = {"a.png": 3, "b.png": 8, "c.png": 15, "d.png": 22, "e.png": 45}      # 0.6 · 1.6 · 3 · 4.4 · 9초
-    for n, f in laps.items():
-        _png(os.path.join(root, CHAR, "서기" if n < "c" else "딴짓", n), (90, 120, 200, 255), size=(20, 60), frames=f)
-    random.seed(1)
+def _watch_pictures(b, clock, sec):
+    """평소 그림마다 {이름, 튼 시간, 끝에 멈춰 있던 시간, 되감은 횟수, 앞 겹침 장면 수} (처음·끝 그림은 뺀다)."""
+    got, last = [], None
+    for _ in range(int(sec * 1000 / TICK_MS)):
+        clock.t += TICK_MS / 1000
+        b.step()
+        dt = TICK_MS / 1000
+        if not got or got[-1]["key"] != b.clip.key:
+            got.append({"key": b.clip.key, "name": os.path.basename(b.clip.files[0]), "sec": 0.0, "still": 0.0,
+                        "back": 0, "fade": b._fade_n, "cyc": b._cycle(), "fi": b.fi})
+            last = b.fi
+        g = got[-1]
+        g["sec"] += dt
+        g["back"] += b.fi < last
+        g["still"] = g["still"] + dt if b.fi == last else 0.0
+        g["fi"] = b.fi - b._fade_n
+        last = b.fi
+    return got[1:-1]
+
+
+def _idle_only(tkroot, root):
     b, clock = make_buddy(tkroot, root)
     b.until = 0
     b._mood = "여유"
     b.pointer = lambda: (9999, 9999)
     b._next_at = clock.t + 9999
-    got = []
-    last = [None, 0.0]                                             # (장면 번호, 그 장면에 머문 초)
-    stuck = 0.0
-    for _ in range(int(300000 / TICK_MS)):
-        clock.t += TICK_MS / 1000
-        b.step()
-        name = os.path.basename(b.clip.files[0])
-        if not got or got[-1][0] != name:
-            got.append([name, 0.0, 0])                             # 이름 · 튼 시간 · 첫 장면으로 되감은 횟수
-        got[-1][1] += TICK_MS / 1000
-        got[-1][2] += bool(got[-1][1] > 0.05 and b.fi < last[0])
-        last = [b.fi, last[1] + TICK_MS / 1000] if last[0] == b.fi else [b.fi, 0.0]
-        stuck = max(stuck, last[1])
-    assert {g[0] for g in got} == set(laps)
-    assert stuck <= 0.3                                            # 한 장면은 0.2초: 멈춰 선 적이 없다
+    return b, clock
+
+
+def test_each_picture_plays_whole_laps_then_rests(tkroot, tmp_path):
+    """두 바퀴, 2.5초 이상이면 한 바퀴, 1초보다 짧으면 세 바퀴. 다 돌면 그 그림 그대로 1~2초 멈춘다."""
+    root = str(tmp_path)
+    laps = {"a.png": 3, "b.png": 8, "c.png": 15, "d.png": 22, "e.png": 45}      # 0.6 · 1.6 · 3 · 4.4 · 9초
+    for n, f in laps.items():
+        _png(os.path.join(root, CHAR, "서기" if n < "c" else "딴짓", n), (90, 120, 200, 255), size=(20, 60), frames=f)
+    random.seed(1)
+    b, clock = _idle_only(tkroot, root)
+    got = _watch_pictures(b, clock, 300)
+    assert {g["name"] for g in got} == set(laps)
     want = {"a.png": 3, "b.png": 2, "c.png": 1, "d.png": 1, "e.png": 1}
-    for name, sec, back in got[1:-1]:
-        assert sec - len(FADE) * FADE_MS / 1000 == pytest.approx(want[name] * laps[name] * 0.2, abs=TICK_MS / 1000 + 0.01)
-        assert back == want[name] - 1                              # 넘어가는 틱에 첫 장면이 비치지 않는다
+    holds = []
+    for g in got:
+        n = want[g["name"]]
+        extra = g["sec"] - g["fade"] * FADE_MS / 1000 - n * g["cyc"]
+        assert HOLD_MIN - 0.05 <= extra <= HOLD_MAX + 0.05
+        assert extra - 0.1 <= g["still"] <= extra + 0.35            # 멈춘 동안 장면이 안 바뀐다 (한 장면은 0.2초)
+        assert g["back"] <= n <= 3 and g["fi"] in (0, laps[g["name"]] - 1)
+        holds.append(extra)
+    assert max(holds) - min(holds) > 0.4                            # 쉬는 길이는 그때그때 다르다
     assert [laps_of(c) for c in (0.3, 0.99, 1.0, 2.49, 2.5, 9)] == [3, 3, 2, 2, 1, 1]
 
 
@@ -213,55 +233,95 @@ def test_only_stand_picture_still_works(tkroot, tmp_path):
     assert {s[0] for s in seq} <= {"서기", "걷기", "밀기"}
 
 
-@pytest.mark.parametrize("effect", ["숨쉬기", "좌우", "통통", "떨기", "흔들", "쭈그러짐", "헤롱", "없음"])
-def test_baked_still_lasts_three_to_four_seconds(tkroot, tmp_path, effect):
-    """효과를 구운 고정 그림은 효과 바퀴를 채워 3~4초."""
+@pytest.mark.parametrize("effect", ["숨쉬기", "좌우", "통통", "떨기", "흔들", "쭈그러짐", "헤롱", "빙글", "없음"])
+def test_baked_still_moves_few_laps_then_rests(tkroot, tmp_path, effect):
+    """효과를 구운 고정 그림도 세 바퀴 안에서 움직이고 효과가 잦아든 자세로 멈춘다."""
     root = str(tmp_path)
     for n in ("1.png", "2.png"):
         _png(os.path.join(root, CHAR, "서기", n), (90, 120, 200, 255))
     _meta(root, "서기", {"그림": {n: {"효과": effect, "세기": 2} for n in ("1.png", "2.png")}})
-    b, clock = make_buddy(tkroot, root)
+    random.seed(1)
+    b, clock = _idle_only(tkroot, root)
+    for g in _watch_pictures(b, clock, 60):
+        assert g["back"] <= 3 and g["still"] >= HOLD_MIN - 0.1
+        moved = laps_of(g["cyc"]) * g["cyc"] if g["cyc"] else STILL_SEC
+        extra = g["sec"] - g["fade"] * FADE_MS / 1000 - moved
+        assert HOLD_MIN - 0.05 <= extra <= HOLD_MAX + 0.25
+    raw = b._raw_for(b.clip, b._flip())[0]
+    rest = raw[b._rest_at(b.clip)][0]
+    plain = pack.load_clip(pack.Clip("x", b.clip.files, "없음", 2), b.height, b.max_w)[0][0][0]
+    if effect not in ("헤롱", "빙글"):                               # 선 자세와 거의 같다 (기울거나 눌리지 않음)
+        box = rest.getchannel("A").point(lambda v: 255 if v >= 128 else 0).getbbox()
+        ratio = (box[2] - box[0]) / (box[3] - box[1]) / (plain.width / plain.height)
+        assert 0.9 <= ratio <= 1.12
+
+
+def _anim(*tones):
+    return [(Image.new("RGBA", (20, 40), (v, v, v, 255)), ms) for v, ms in tones]
+
+
+@pytest.mark.parametrize("tones, at", [
+    ([(0, 50), (90, 50), (160, 50), (162, 50)], 3),                  # 끝이 잦아들었고 처음과는 많이 다르다: 되감지 않는다
+    ([(50, 50), (52, 50), (120, 50), (90, 50)], 0),                  # 끝은 움직이는 중, 첫 장면이 잠잠하다
+    ([(50, 500), (90, 50), (120, 50), (70, 50)], 0),                 # 첫 장면이 오래 보인다
+])
+def test_rest_frame_is_the_calm_one(tkroot, busy_pack, monkeypatch, tones, at):
+    b, _ = make_buddy(tkroot, busy_pack)
+    clip = pack.Clip("calm", [os.path.join(busy_pack, CHAR, "딴짓", "x.webp")])
+    monkeypatch.setattr(b, "_raw_for", lambda *a, **k: (_anim(*tones), 0))
+    monkeypatch.setattr(b, "_baked", lambda c: False)
+    assert b._rest_at(clip) == at
+
+
+def _to_rest(b, clock, motion="딴짓"):
     b.pointer = lambda: (9999, 9999)
-    b.until = 0
     b._next_at = clock.t + 9999
-    seq = []
-    for _ in range(int(40000 / TICK_MS)):
-        clock.t += TICK_MS / 1000
-        b.step()
-        if not seq or seq[-1][0] != b.clip.key:
-            laps = b._cycle()
-            seq.append([b.clip.key, 0.0, laps / b._rate if laps else 0])
-        seq[-1][1] += TICK_MS / 1000
-    fade = len(FADE) * FADE_MS / 1000
-    for _, sec, lap in seq[1:-1]:
-        assert 3.0 - 0.01 <= sec - fade <= 4.0 + TICK_MS / 1000 + 0.01
-        if lap:
-            n = (sec - fade) / lap
-            assert abs(n - round(n)) * lap <= TICK_MS / 1000 + 0.02   # 바퀴를 중간에 자르지 않는다
+    b._show(motion)
+    while not b._resting():
+        run(b, clock, 0.04)
+    assert b.motion == motion
 
 
-def test_show_off_plays_two_laps(tkroot, busy_pack):
+def test_show_off_rests_too(tkroot, busy_pack):
     for m in ("인사", "점프"):
         b, clock = make_buddy(tkroot, busy_pack)
-        b.pointer = lambda: (9999, 9999)
-        b._show(m)
-        assert b.until - clock.t == pytest.approx(2.4 + b._fade_n * FADE_MS / 1000, abs=0.01)
-        run(b, clock, 2.4)
+        _to_rest(b, clock, m)
+        run(b, clock, HOLD_MIN - 0.3)
         assert b.motion == m
-        run(b, clock, 0.25)
+        run(b, clock, HOLD_MAX)
         assert b.motion in ("서기", "딴짓")
 
 
-def test_near_cursor_does_not_freeze_on_last_frame(tkroot, busy_pack):
-    """커서가 가까이 와 다음 그림을 미루는 동안 마지막 장면에 굳어 있지 않는다."""
+def test_no_rest_when_hurried_or_out_walking(tkroot, busy_pack):
     b, clock = make_buddy(tkroot, busy_pack)
-    b._show("딴짓")
+    for go in (lambda: b._stand(hold=False), lambda: (setattr(b, "_mood", "허둥"), b._show("딴짓"))):
+        go()
+        assert b.until - clock.t == pytest.approx(laps_of(b._cycle()) * b._cycle() + b._fade_n * FADE_MS / 1000, abs=0.01)
+
+
+def test_press_and_cursor_break_the_rest_at_once(tkroot, busy_pack):
+    """멈춰 쉬는 중에도 누르기·끌기·쳐다보기·기분 바뀜이 바로 된다."""
+    b, clock = make_buddy(tkroot, busy_pack)
+    _to_rest(b, clock)
+    b.react(*spot(b))
+    run(b, clock, 0.5)
+    assert b.motion in pack.INTERACT and b._stop is None
+    b, clock = make_buddy(tkroot, busy_pack)
+    _to_rest(b, clock)
+    b.catch(*spot(b))
+    b.drag(spot(b)[0] + 30, spot(b)[1] - 60)
+    assert b.mode == "끌림" and b._stop is None
+    b, clock = make_buddy(tkroot, busy_pack)
+    _to_rest(b, clock)
     cx, cy = b.c.winfo_rootx() + b.x, b.c.winfo_rooty() + b.y1 - b.height / 2
     b.pointer = lambda: (cx - 50, cy)
-    seen = []
-    b._laps, b._once, b.loop_from = 0, True, len(b.frames) - 1      # 마지막 바퀴
-    run(b, clock, 1.8, lambda: seen.append(b.fi))
-    assert b.motion == "딴짓" and max(sum(1 for _ in g) for _, g in itertools.groupby(seen)) <= 6
+    run(b, clock, 2.2)
+    assert b.motion == "쳐다보기"
+    b, clock = make_buddy(tkroot, busy_pack)
+    _to_rest(b, clock)
+    b.set_mood("잠")
+    run(b, clock, 0.1)
+    assert b.motion == "잠"
 
 
 def test_many_changes_do_not_bake_again(tkroot, busy_pack, monkeypatch):

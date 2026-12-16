@@ -22,7 +22,7 @@ from PIL import Image  # noqa: E402
 import cooldown_pack as pack  # noqa: E402
 from skins import carry, wins  # noqa: E402
 from skins.base import ANNOY_COOL, ANNOY_STEPS, Annoy, Shake, ShakeMeter, set_palette  # noqa: E402
-from skins.buddy import FADE, FADE_MS, GIVEUP_SEC, TICK_MS, Buddy  # noqa: E402
+from skins.buddy import FADE, FADE_MS, HOLD_MAX, HOLD_MIN, GIVEUP_SEC, TICK_MS, Buddy  # noqa: E402
 from skins.claudi import FAINT_FRAMES, Claudi  # noqa: E402
 
 CHAR = "시험떡"
@@ -563,9 +563,9 @@ def test_everyday_mixes_stand_and_play(tkroot, calm):
     assert len({s[1] for s in home}) == 4             # 서기 셋·딴짓 하나가 다 나온다
     for a, nxt in zip(seq, seq[1:]):
         assert a[1] != nxt[1]
-    for s in seq:                                     # 움직이는 그림은 두 바퀴
+    for s in seq:                                     # 움직이는 그림은 두 바퀴 돌고 멈춰 쉰다
         if s[0] == "딴짓":
-            assert s[3] - s[2] - len(FADE) * FADE_MS / 1000 == pytest.approx(2.8, abs=0.07)
+            assert 2.8 + HOLD_MIN - 0.07 <= s[3] - s[2] - len(FADE) * FADE_MS / 1000 <= 2.8 + HOLD_MAX + 0.07
 
 
 def test_fade_frames_on_change(tkroot, calm):
