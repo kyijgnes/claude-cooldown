@@ -79,5 +79,5 @@ def test_build_step_retries_only_downloads(tmp_path, outs, code, waits):
 def test_other_steps_untouched():
     text = open(YML, encoding="utf-8").read()
     names = re.findall(r"- name: (.+)", text[:text.index("  exe:")])
-    assert names == ["서명 키 확인", "빌드", "이름 붙이기", "서명 지문 남기기", "릴리스에 붙이기"]
+    assert names == ["서명 키 확인", "빌드", "이름 붙이기", "서명 지문 남기기"]
     assert "set -x" not in text and "secrets." not in _script()
