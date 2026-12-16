@@ -14,6 +14,7 @@ from test_motions import (CHAR, TICK_MS, _meta, _png, carry, make_buddy, no_perc
 
 MINUTES = 10
 MOST = {"여유": (25, 0.20), "보통": (40, 0.30)}   # 10분에 (그림 바뀜, 움직인 몫) 이보다 적게
+MOST_MANY = {"여유": (45, 0.20), "보통": (70, 0.30)}   # 대표 서기를 여럿 골랐을 때
 
 
 @pytest.fixture
@@ -68,6 +69,23 @@ def test_ten_minutes_mostly_stands_still(tkroot, busy_pack, mood, seed):
     for a, nxt in zip(seq[1:], seq[2:]):                     # 볼거리끼리 잇지 않고 서기로 돌아온다
         if a[0] in shows:
             assert nxt == rest
+
+
+@pytest.mark.parametrize("mood", ["여유", "보통"])
+@pytest.mark.parametrize("seed", [1, 2, 3])
+def test_ten_minutes_with_many_rest_pictures(tkroot, busy_pack, mood, seed):
+    """대표 서기를 다섯 골랐을 때: 차례마다 바뀌지만 움직인 몫은 하나일 때와 비슷하다."""
+    picks = [f"{i:02}.png" for i in range(5)]
+    pack._write_json(os.path.join(busy_pack, CHAR, "설정.json"), {"대표 서기": picks})
+    random.seed(seed)
+    b, clock = make_buddy(tkroot, busy_pack)
+    b.set_mood(mood)
+    b.until = 0
+    changes, share, seq = ten_minutes(b, clock)
+    print("여럿", mood, seed, changes, round(share, 3))
+    assert 10 <= changes <= MOST_MANY[mood][0]
+    assert share <= MOST_MANY[mood][1]
+    assert {os.path.basename(k) for m, k in seq[1:] if m == "서기"} == set(picks)
 
 
 def test_moods_differ_a_little(tkroot, busy_pack):

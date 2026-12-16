@@ -16,7 +16,7 @@
                                         11-21 에 뺀 감정 폴더(슬픔·당황 등)가 남아 있어도 안 읽는다.
                                         먹기는 11-22 에 상호작용으로 되살렸다)
             설정.json              {"보는 쪽": "오른쪽",          그림 속 캐릭터가 보는 쪽
-                                    "대표 서기": "<파일명>"}   평소에 서 있을 서기 그림 (`rest_clip`)
+                                    "대표 서기": ["<파일명>", ...]}  평소에 서 있을 서기 그림들 (`rest_clips`)
 
 - 동작 폴더마다 그림(png·gif·webp, 움직이는 것도 됨)을 넣는다. 그 동작을 할 때 후보 하나를 골라 튼다.
   후보 수 한도는 동작마다 다르다(`LIMITS`: 상호작용 1 · 평소·자리비움 16 · 잠 8 · 나머지 4).
@@ -417,18 +417,32 @@ def pick_clip(char: str, motion: str, root: str = PACK_DIR, avoid=(), stable: bo
     return None
 
 
-def rest_clip(char: str, root: str = PACK_DIR) -> Clip | None:
-    """평소에 서 있는 대표 서기 하나 (늘 같은 것). 캐릭터 설정의 「대표 서기」(사용자가 고른 파일명)가
-    먼저고, 그 파일이 이어 붙이기 묶음에 들었으면 그 묶음이다. 안 골랐거나 그 그림이 없으면 서기 첫 후보,
-    서기가 비었으면 빌린 것. 고른 그림은 서기 한도 밖에 있어도 쓴다."""
+def rest_clips(char: str, root: str = PACK_DIR) -> list[Clip]:
+    """평소에 서 있을 대표 서기들 (고른 차례대로, 겹치면 하나). 캐릭터 설정의 「대표 서기」(사용자가 고른
+    파일명 배열. 글자 하나면 한 개짜리)가 먼저고, 파일이 이어 붙이기 묶음에 들었으면 그 묶음이다.
+    없는 그림은 건너뛰고, 남는 게 없으면 서기 첫 후보 하나, 서기가 비었으면 빌린 것 하나.
+    고른 그림은 서기 한도 밖에 있어도 쓴다."""
     want = char_settings(char, root).get("대표 서기")
-    if isinstance(want, str) and want:
-        hits = [c for c in _all_clips(char, "서기", root)
-                if want in (os.path.basename(p) for p in c.files)]
-        if hits:
-            return max(hits, key=lambda c: len(c.files))  # 따로도 쓰이고 묶음에도 든 그림이면 묶음
-    found = candidates(char, "서기", root)
-    return found[0] if found else pick_clip(char, "서기", root)
+    if isinstance(want, str):
+        want = [want]
+    out: list[Clip] = []
+    if isinstance(want, list) and want:
+        have = _all_clips(char, "서기", root)
+        for name in want:
+            hits = [c for c in have if name in [os.path.basename(p) for p in c.files]]
+            if hits:
+                best = max(hits, key=lambda c: len(c.files))  # 따로도 쓰이고 묶음에도 든 그림이면 묶음
+                if best not in out:
+                    out.append(best)
+    if out:
+        return out
+    first = candidates(char, "서기", root)[:1] or [pick_clip(char, "서기", root)]
+    return [c for c in first if c is not None]
+
+
+def rest_clip(char: str, root: str = PACK_DIR) -> Clip | None:
+    """대표 서기 가운데 첫째 (`rest_clips`)."""
+    return next(iter(rest_clips(char, root)), None)
 
 
 def next_clips(char: str, clip: Clip, root: str = PACK_DIR) -> list[tuple[str, Clip]]:

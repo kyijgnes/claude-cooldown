@@ -1,10 +1,11 @@
-"""사용자가 고른 「대표 서기」(캐릭터 설정.json) 시험. 임시 폴더에서만 돈다(사용자 팩은 안 건드린다)."""
+"""사용자가 고른 「대표 서기」들(캐릭터 설정.json, 파일명 배열) 시험. 임시 폴더에서만 돈다(사용자 팩은 안 건드린다)."""
 import os
 import random
 
 import pytest
 
 from test_motions import CHAR, _meta, _png, make_buddy, pack, run, tkroot  # noqa: F401
+from skins import buddy as buddy_mod  # noqa: E402
 
 
 @pytest.fixture
@@ -29,13 +30,31 @@ def test_chosen_picture_is_used(root):
     assert not pack.faces_right(CHAR, root)
 
 
+def rests(root, char=CHAR):
+    return [[os.path.basename(p) for p in c.files] for c in pack.rest_clips(char, root)]
+
+
+def test_many_chosen_in_order_skipping_missing(root):
+    choose(root, ["d.png", "없는.png", "b.png", 7, "d.png"])
+    assert rests(root) == [["d.png"], ["b.png"]]
+    choose(root, ["c.png"])
+    assert rests(root) == [["c.png"]]
+
+
+def test_many_chosen_in_one_group_count_once(root):
+    _meta(root, "서기", {"이어 붙이기": [{"이름": "묶음", "그림": ["b.png", "c.png"], "간격": 0.3}]})
+    choose(root, ["b.png", "c.png", "a.png"])
+    assert rests(root) == [["b.png", "c.png"], ["a.png"]]
+
+
 def test_first_picture_when_not_chosen(root):
     assert rest(root) == ["a.png"]                       # 설정 파일이 없다
     pack._write_json(os.path.join(root, CHAR, "설정.json"), {"보는 쪽": "왼쪽"})
     assert rest(root) == ["a.png"]                       # 값이 없다
 
 
-@pytest.mark.parametrize("bad", ["없는.png", "", None, 3, ["c.png"], "../서기/c.png"])
+@pytest.mark.parametrize("bad", ["없는.png", "", None, 3, [], ["없는.png"], [3, None, ["c.png"]],
+                                 {"c.png": 1}, "../서기/c.png"])
 def test_first_picture_when_chosen_is_missing(root, bad):
     choose(root, bad)
     assert rest(root) == ["a.png"]
@@ -64,22 +83,22 @@ def test_chosen_beyond_limit_is_used(root):
 
 
 def test_kept_after_saving_other_settings(root):
-    choose(root, "c.png")
+    choose(root, ["c.png", "b.png"])
     pack.set_active(CHAR, root)                          # 앱이 쓰는 저장 길
     pack.set_setting("마당 폭", 120, root)
     assert pack.active(root) == CHAR
-    assert pack.char_settings(CHAR, root) == {"보는 쪽": "왼쪽", "대표 서기": "c.png"}
-    assert rest(root) == ["c.png"]
+    assert pack.char_settings(CHAR, root) == {"보는 쪽": "왼쪽", "대표 서기": ["c.png", "b.png"]}
+    assert rests(root) == [["c.png"], ["b.png"]]
 
 
 def test_kept_through_export_and_import(root, tmp_path):
-    choose(root, "c.png")
+    choose(root, ["c.png", "b.png"])
     f = pack.export_pack(CHAR, str(tmp_path / f"x{pack.PACK_SUFFIX}"), root)
     other = str(tmp_path / "다른 PC")
     name = pack.import_pack(f, other)
-    assert pack.char_settings(name, other)["대표 서기"] == "c.png" and rest(other, name) == ["c.png"]
+    assert pack.char_settings(name, other)["대표 서기"] == ["c.png", "b.png"] and rests(other, name) == [["c.png"], ["b.png"]]
     again = pack.import_pack(f, root)                    # 이름이 겹쳐 「(2)」로 들어와도
-    assert again != CHAR and rest(root, again) == ["c.png"]
+    assert again != CHAR and rests(root, again) == [["c.png"], ["b.png"]]
 
 
 def test_changing_choice_changes_signature(root):
@@ -99,3 +118,53 @@ def test_buddy_stands_with_chosen(tkroot, root):  # noqa: F811
     got = set()
     run(b, clock, 40.0, lambda: got.add(b.clip.key))
     assert got == {pack.rest_clip(CHAR, root).key} and b.clip.files[0].endswith("c.png")
+
+
+def stands(b, clock, seconds):
+    """[(서기 파일명, 선 시간)] 차례 (서기만)."""
+    seq = []
+
+    def each():
+        name = os.path.basename(b.clip.files[0]) if b.motion == "서기" else b.motion
+        if not seq or seq[-1][0] != name:
+            seq.append([name, clock.t])
+    run(b, clock, seconds, each)
+    ends = [t for _, t in seq[1:]] + [clock.t]
+    return [(n, e - t) for (n, t), e in zip(seq, ends)]
+
+
+@pytest.mark.parametrize("picks", [["a.png", "c.png"], ["a.png", "b.png", "d.png"]])
+def test_buddy_changes_picture_every_turn(tkroot, root, picks):  # noqa: F811
+    choose(root, picks)
+    random.seed(2)
+    b, clock = make_buddy(tkroot, root)
+    b.pointer = lambda: (9999, 9999)
+    b.until = 0
+    b._next_at = clock.t + 9999                          # 볼거리 없이 서 있기만
+    got = stands(b, clock, 300.0)
+    assert {n for n, _ in got} == set(picks)             # 고른 것만, 모두 나온다
+    assert len(got) >= 9                                 # 같은 그림이 잇달으면 하나로 세므로 덜 나온다
+    lo, hi = buddy_mod.STYLE["여유"][0]
+    for _, sec in got[:-1]:                              # 한 차례 길이는 그대로
+        assert lo <= sec <= hi + 3.0
+
+
+def test_picture_stays_during_interaction(tkroot, root):  # noqa: F811
+    """커서가 가까이 있는 동안·누르는 동안에는 다음 차례로 안 넘어간다."""
+    choose(root, ["a.png", "b.png", "c.png"])
+    b, clock = make_buddy(tkroot, root)
+    b.pointer = lambda: (9999, 9999)
+    b.until = 0
+    run(b, clock, 1.0)
+    now = b._rest_now
+    b.until = clock.t                                    # 차례가 막 끝났는데 커서가 와 있다
+    b._pending = None
+    cx = b.c.winfo_rootx() + b.x
+    cy = b.c.winfo_rooty() + b.y1 - b.height / 2
+    b.react(b.x, b.y1 - 5)
+    b.tap_up()
+    b.pointer = lambda: (cx + 40, cy)
+    assert b.motion == "놀람"
+    got = set()
+    run(b, clock, 0.9, lambda: got.add((b.motion, b._rest_now.key)))
+    assert got == {("놀람", now.key)}
