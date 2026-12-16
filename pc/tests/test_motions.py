@@ -1,7 +1,7 @@
 """동작 열일곱 가지(11-20 둘째) 시험. 가짜 시계·가짜 입력으로 돈다.
 
 빈 동작 빌리기 · 자꾸 누르기 → 짜증·화남·포기 → 회복 · 끌며 흔들기 → 헤롱 기절 · 곧은 줄 복귀 ·
-평소 그림 쉼·천천히(「다음」은 바에서 안 씀) · 「다음」 정리(지우기·팩 오가기).
+평소 그림 쉼·천천히·「다음」 따르기 · 「다음」 정리(지우기·팩 오가기).
 그림은 임시 폴더에 코드로 그린다(사용자 팩은 안 읽는다). tk 창은 띄우지 않는다(withdraw).
 """
 import json
@@ -22,7 +22,7 @@ from PIL import Image  # noqa: E402
 import cooldown_pack as pack  # noqa: E402
 from skins import carry, wins  # noqa: E402
 from skins.base import ANNOY_COOL, ANNOY_STEPS, Annoy, Shake, ShakeMeter, set_palette  # noqa: E402
-from skins.buddy import FADE, FADE_MS, HOLD_MAX, HOLD_MIN, GIVEUP_SEC, TICK_MS, Buddy  # noqa: E402
+from skins.buddy import FADE, FADE_MS, GIVEUP_SEC, REST_MAX, TICK_MS, Buddy  # noqa: E402
 from skins.claudi import FAINT_FRAMES, Claudi  # noqa: E402
 
 CHAR = "시험떡"
@@ -84,7 +84,7 @@ def make_buddy(tkroot, root):
     clock = Clock()
     b = Buddy(c, BOX, CHAR, root=root)
     b.now = clock
-    b._last = clock.t
+    b._last = b._touched = clock.t
     b._play("서기", 3.0)
     return b, clock
 
@@ -528,7 +528,7 @@ def test_buddy_flight_plays_run_if_own(tkroot, basic, pressed):
     assert b.mode == "날기" and b.motion == "뛰기"
 
 
-# ------------------------------------------------------------------ 평소 동작: 천천히·쉼
+# ------------------------------------------------------------------ 평소 동작: 천천히·쉼·다음
 @pytest.fixture
 def calm(tmp_path):
     """서기 셋(첫 장이 쉬는 그림)과 움직이는 딴짓 하나."""
@@ -554,50 +554,78 @@ def watch(b, clock, seconds):
     return seq
 
 
-def test_everyday_mixes_stand_and_play(tkroot, calm):
+def test_everyday_rests_between_pictures(tkroot, calm):
     random.seed(3)
     b, clock = make_buddy(tkroot, calm)
-    b.until = 0
-    seq = watch(b, clock, 300)[1:-1]
-    home = [s for s in seq if s[0] in ("서기", "딴짓")]
-    assert len({s[1] for s in home}) == 4             # 서기 셋·딴짓 하나가 다 나온다
-    for a, nxt in zip(seq, seq[1:]):
-        assert a[1] != nxt[1]
-    for s in seq:                                     # 움직이는 그림은 두 바퀴 돌고 멈춰 쉰다
+    b._touched = clock.t
+    b.target = None
+    rest = pack.rest_clip(CHAR, calm).key
+    seq = watch(b, clock, 240)[1:-1]
+    shows = [s for s in seq if s[0] in ("서기", "딴짓", "인사") and s[1] != rest]
+    assert shows
+    for s in seq:                                     # 한 그림을 너무 짧게 두지 않는다
+        if s[0] in ("서기", "딴짓") and s[1] != rest:
+            assert s[3] - s[2] >= 2.9
+        if s[1] == rest:
+            assert 0.9 <= s[3] - s[2] <= REST_MAX + 0.2
+    for a, nxt in zip(seq, seq[1:]):                   # 쉼 없이 다른 서기·딴짓으로 곧장 바뀌지 않는다
+        if a[1] != rest and a[0] in ("서기", "딴짓") and nxt[0] in ("서기", "딴짓"):
+            assert nxt[1] == rest
+    for s in seq:                                     # 움직이는 그림은 바퀴가 끝나는 데까지
         if s[0] == "딴짓":
-            assert 2.8 + HOLD_MIN - 0.07 <= s[3] - s[2] - len(FADE) * FADE_MS / 1000 <= 2.8 + HOLD_MAX + 0.07
+            laps = (s[3] - s[2] - len(FADE) * FADE_MS / 1000) / 1.4
+            assert abs(laps - round(laps)) < 0.1 and round(laps) >= 1
 
 
 def test_fade_frames_on_change(tkroot, calm):
     b, clock = make_buddy(tkroot, calm)
-    b._show("딴짓")
+    b._show("딴짓", 3.0)
     assert b._fade_n == len(FADE) and len(b.frames) == len(FADE) + 7
-    assert b.loop_from == len(FADE) and b._laps == 2       # 두 바퀴 돈다
+    assert b.loop_from == len(FADE)
     run(b, clock, 0.4)
     b._face(-b.dir)                                    # 돌아서도 엉키지 않는다
     assert b._fade_n == 0 and len(b.frames) == 7
 
 
-def test_next_is_read_but_not_chained(tkroot, calm):
-    """팩의 「다음」은 읽히지만(팩 형식 그대로) 바에서는 잇지 않는다 (12-16)."""
+def test_next_is_followed(tkroot, calm):
     _meta(calm, "서기", {"다음": {"1.png": ["딴짓/d.png"], "2.png": ["서기/없는.png", "엉뚱/d.png"]}})
     got = [(m, c.key) for m, c in pack.next_clips(CHAR, pack.candidates(CHAR, "서기", calm)[1], calm)]
     assert got == [("딴짓", pack.candidates(CHAR, "딴짓", calm)[0].key)]
     assert pack.next_clips(CHAR, pack.candidates(CHAR, "서기", calm)[2], calm) == []  # 잘못된 값은 무시
     random.seed(5)
     b, clock = make_buddy(tkroot, calm)
-    _meta(calm, "딴짓", {"다음": {"d.png": ["서기/1.png", "서기/2.png"]}})
-    b._next_at = clock.t + 9999
-    b._settle = False
-    nexts = set()
-    for _ in range(40):
-        b._idled = []
-        b._show("딴짓")
+    one = pack.candidates(CHAR, "서기", calm)[1]
+    followed = rested = 0
+    for _ in range(60):
+        b._show("서기", 3.0, one)
         b.until = clock.t
+        b.step(clock.t + 0.04)
         clock.t += 0.04
-        b.step()
-        nexts.add(b.clip.files[0][-5:])
-    assert "0.png" in nexts                            # 「다음」에 없는 그림도 나온다
+        if b.motion == "딴짓":
+            followed += 1
+        elif b.clip.key == pack.rest_clip(CHAR, calm).key:
+            rested += 1
+    assert followed + rested == 60
+    assert 0.5 <= followed / 60 <= 0.9                # 대개(70%) 「다음」을 따른다
+
+
+def test_next_to_walk_uses_that_clip(tkroot, calm):
+    _png(os.path.join(calm, CHAR, "걷기", "w1.png"), (0, 0, 255, 255))
+    _png(os.path.join(calm, CHAR, "걷기", "w2.png"), (0, 255, 0, 255))
+    _meta(calm, "서기", {"다음": {"1.png": ["걷기/w2.png"]}})
+    b, clock = make_buddy(tkroot, calm)
+    one = pack.candidates(CHAR, "서기", calm)[1]
+    random.seed(1)
+    for _ in range(40):
+        b._show("서기", 3.0, one)
+        b.until = clock.t
+        b.step(clock.t + 0.04)
+        clock.t += 0.04
+        if b.target is not None:
+            break
+    assert b.target is not None and b._walk_clip is not None
+    run(b, clock, 0.1)
+    assert b.motion == "걷기" and b.clip.files[0].endswith("w2.png")
 
 
 # ------------------------------------------------------------------ 「다음」 정리

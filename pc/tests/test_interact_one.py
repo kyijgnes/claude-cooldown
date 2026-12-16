@@ -83,7 +83,7 @@ def make(tkroot, root):
     clock = Clock()
     b = Buddy(c, BOX, CHAR, root=root)
     b.now = clock
-    b._last = clock.t
+    b._last = b._touched = clock.t
     b._play("서기", 3.0)
     return b, clock
 
@@ -338,8 +338,9 @@ def test_beside_bar_runs_home(tkroot, tmp_path, dx):
     b.drag(dx, y)
     b.put_down()
     assert b.mode == "날기" and b.motion == "뛰기"
-    got = seen(b, clock, 6.0)
-    assert "빼꼼" not in got and b.mode == "" and b.x == pytest.approx(b.home_x)
+    until_home(b, clock)
+    assert b.mode == "" and b.x == pytest.approx(b.home_x)
+    assert "빼꼼" not in seen(b, clock, 6.0)
     assert os.path.isfile(os.path.join(root, CHAR, "빼꼼", "1.png"))
 
 
@@ -467,17 +468,17 @@ def test_dizzy_release_faints_instead_of_bonk(tkroot, base):
 
 # ------------------------------------------------------------------ 밀기 · 빙글
 def test_push_at_gauge_end(tkroot, base, monkeypatch):
-    monkeypatch.setattr(buddy_mod.random, "choices", lambda *a: ["거닐기"])  # 거닐기를 고른다
+    monkeypatch.setattr(buddy_mod.random, "random", lambda: 0.5)   # 거닐기를 고른다
     monkeypatch.setattr(buddy_mod, "PUSH_P", 1.0)                   # 그리고 밀러 간다
     b, clock = make(tkroot, base)
     b.until = 0
-    b._next_at = 0                                                  # 볼거리 차례
+    b._shown = False
     clock.t += 0.04
     b.step()
     lo, _ = b._bounds()
     assert b.target == pytest.approx(lo) and b._push_next
     got = seen(b, clock, 6.0)
-    assert "밀기" in got
+    assert "밀기" in got and b.x == pytest.approx(lo)
     assert not b._push_next
 
 

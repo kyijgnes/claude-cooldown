@@ -92,10 +92,9 @@ class ApiReport:
 
 
 def _month_start(d: date, back: int = 0) -> date:
-    y, m = d.year, d.month - back
-    while m <= 0:
-        y, m = y - 1, m + 12
-    return date(y, m, 1)
+    """`d` 가 든 달에서 `back` 달 앞(음수면 뒤)의 1일."""
+    y, m = divmod(d.year * 12 + d.month - 1 - back, 12)
+    return date(y, m + 1, 1)
 
 
 def analyze(rows: list[dict], now: datetime | None = None) -> ApiReport:

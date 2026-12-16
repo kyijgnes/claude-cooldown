@@ -265,6 +265,8 @@ def test_comes_back_to_new_home(tkroot, packdir):  # noqa: F811
     for _ in range(100):
         t[0] += 0.04
         b.step()
+        if b.mode == "":                                     # 닿은 뒤로는 다시 거닐 수 있다
+            break
     assert b.mode == "" and b.x == pytest.approx(home)
 
 

@@ -856,8 +856,15 @@ class App:
         self._selfupd_now = False  # [지금 업데이트] 를 눌렀다. 조용함을 기다리지 않는다
         self._selfupd_failed: str | None = None  # 바꿔 켜다 실패한 버전. 다시 켤 때까지 알아서는 안 함
         self._selfupd_retry = 0.0  # 받기 실패 뒤 다시 받을 때
-        self._newver_ask = False
+        self._selfupd_now_at = 0.0  # 그걸 누른 때
+        self._newver_ask = False  # 단추를 눌러 바로 물어야 한다 (한도에 걸리면 `_newver_ok_at` 까지 미룬다)
+        self._newver_ok_at = 0.0
         self._newver_wake = threading.Event()
+        self._newver_rel: cooldown_newver.Release | None = None  # 마지막으로 읽은 릴리스
+        self._newver_next = 0.0  # 다음에 알아서 물을 때
+        self._newver_limit = cooldown_newver.AskLimit()
+        self._latest_pending = False  # 새 버전이 나왔는데 exe zip 이 아직 안 붙었다 (파일 준비 중)
+        self._pending_since = 0.0
         # ★ 결과도 큐로 돌려받는다. **작업 스레드에서 root.after 를 부르면 안 된다** —
         #   Tk 는 스레드 안전하지 않아 조용히 씹히거나 죽는다(실제로 씹혔다).
         self.update_done: queue.Queue = queue.Queue()
@@ -2106,39 +2113,61 @@ class App:
                            + (" · 못 지움 " + ", ".join(kept) if kept else ""))
             except Exception as e:  # noqa: BLE001
                 applog(f"옛 버전 폴더 정리 실패 — {type(e).__name__}: {e}")
-        rel: cooldown_newver.Release | None = None
-        next_ask = 0.0
         while self.alive:
-            now = time.time()
-            if now >= next_ask:
-                got, why = None, ""
-                try:
-                    got = cooldown_newver.release()
-                    why = cooldown_newver.last_error
-                except Exception as e:  # noqa: BLE001
-                    why = type(e).__name__
-                self._latest_at = now
-                self._latest_fail = got is None
-                if got is None:
-                    applog(f"쿨다운 새 버전 확인 실패 — {why or '모름'}")
-                if got is not None:
-                    rel = got
-                    self._latest = got.version
-                mine = cooldown_newver.current()
-                new = rel.version if rel and cooldown_newver.is_newer(rel.version, mine) else None
-                self.newver_out.put(new)
-                next_ask = now + cooldown_newver.CHECK_EVERY
-            try:
-                self._selfupd_step(rel, selfup)
-            except Exception as e:  # noqa: BLE001 — 한 번 어긋나도 감시는 이어 간다
-                applog(f"쿨다운 업데이트 오류 — {type(e).__name__}: {e}")
-            if self._newver_wake.wait(30):
+            wait = self._newver_turn(time.time(), selfup)
+            if self._newver_wake.wait(wait):
                 self._newver_wake.clear()
-                if self._newver_ask:
-                    self._newver_ask = False
-                    next_ask = 0.0
 
-    def _selfupd_step(self, rel, selfup: bool) -> None:
+    def _newver_turn(self, now: float, selfup: bool) -> float:
+        """감시 한 차례: 물을 때면 묻고, 받을 것이 있으면 받는다. 다음 차례까지 쉴 초를 준다."""
+        if self._newver_ask or now >= self._newver_next:
+            self._newver_ok_at = self._newver_limit.ok_at(now)
+            if now >= self._newver_ok_at:
+                self._ask_release(now)
+                self._newver_ask = False
+        if self._newver_ask:  # 방금 물어서 조금 뒤에 묻는다. 옛 주소로 받지 않는다
+            return max(1.0, min(30.0, self._newver_ok_at - now))
+        try:
+            self._selfupd_step(self._newver_rel, selfup, now)
+        except Exception as e:  # noqa: BLE001 — 한 번 어긋나도 감시는 이어 간다
+            applog(f"쿨다운 업데이트 오류 — {type(e).__name__}: {e}")
+        return 30.0
+
+    def _ask_release(self, now: float) -> None:
+        """릴리스를 묻고 새 버전·파일 준비 중·다음에 물을 때를 정한다(작업 스레드)."""
+        self._newver_limit.asked(now)
+        got, why = None, ""
+        try:
+            got = cooldown_newver.release()
+            why = cooldown_newver.last_error
+        except Exception as e:  # noqa: BLE001
+            why = type(e).__name__
+        self._latest_at = now
+        self._latest_fail = got is None
+        if got is None:
+            applog(f"쿨다운 새 버전 확인 실패 — {why or '모름'}")
+        else:
+            old = self._newver_rel
+            if old is not None and old.version != got.version and "실패" in self._selfupd_state:
+                self._selfupd_state = self._selfupd_why = ""  # 옛 버전을 못 받은 것이다
+            self._newver_rel = got
+            self._latest = got.version
+        rel = self._newver_rel
+        newer = rel is not None and cooldown_newver.is_newer(rel.version, cooldown_newver.current())
+        pending = newer and not rel.url
+        if pending and not self._latest_pending:
+            self._pending_since = now
+            applog(f"쿨다운 {rel.version} 파일 준비 중 — 릴리스에 zip 이 아직 없음")
+        self._latest_pending = pending
+        self.newver_out.put(rel.version if newer and not pending else None)
+        if pending:
+            waited = now - self._pending_since
+            self._newver_next = now + (cooldown_newver.PENDING_EVERY if waited < cooldown_newver.PENDING_LONG
+                                       else cooldown_newver.PENDING_SLOW)
+        else:
+            self._newver_next = now + cooldown_newver.CHECK_EVERY
+
+    def _selfupd_step(self, rel, selfup: bool, now: float) -> None:
         """받아 둘 것이 있으면 받고, 바꿔 켤 때면 화면 쪽에 넘긴다(작업 스레드)."""
         if not selfup or rel is None:
             return
@@ -2150,15 +2179,19 @@ class App:
         if self._selfupd_state == "바꿔 켜는 중":
             return
         exe = cooldown_selfupdate.ready(rel.version)
+        if exe is None and not rel.url:  # 파일 준비 중: 붙으면 이어서 받는다
+            if want_now and now - self._selfupd_now_at > cooldown_selfupdate.NOW_KEEP:
+                self._selfupd_now = False
+            return
         if exe is None:
-            if self._selfupd_state == "받기 실패" and not want_now and time.time() < self._selfupd_retry:
+            if self._selfupd_state == "받기 실패" and not want_now and now < self._selfupd_retry:
                 return
             self._selfupd_state, self._selfupd_why = "받는 중", ""
             exe, why = cooldown_selfupdate.fetch(rel)
             if exe is None:
                 self._selfupd_state, self._selfupd_why = "받기 실패", why
                 self._selfupd_now = False
-                self._selfupd_retry = time.time() + cooldown_newver.CHECK_EVERY
+                self._selfupd_retry = now + cooldown_newver.CHECK_EVERY
                 applog(f"쿨다운 {rel.version} 받기 실패 — {why}")
                 return
             applog(f"쿨다운 {rel.version} 받아 둠 — {os.path.dirname(exe)}")
@@ -2177,21 +2210,25 @@ class App:
             self.commands.put(lambda: self._swap_to(exe, rel.version, False))
 
     def check_now(self) -> None:
-        """[업데이트 확인] — 바로 묻는다. 단 `MANUAL_FLOOR` 초 안에 또 누르면 안 묻는다."""
-        if time.time() - self._latest_at < cooldown_selfupdate.MANUAL_FLOOR:
-            return
-        self._latest_at = time.time()  # 연타 막기 — 묻는 스레드가 곧 제 값으로 덮는다
+        """[업데이트 확인] — 바로 묻는다. 방금 물었거나 한도에 걸리면 물어도 되는 때에 한 번 묻는다."""
+        self._newver_ok_at = self._newver_limit.ok_at(time.time())
         self._newver_ask = True
         self._newver_wake.set()
 
     def update_now(self) -> None:
-        """[지금 업데이트] — 조용함을 기다리지 않고 받아서 바꿔 켠다. 소스로 돌면 릴리스 페이지."""
+        """[지금 업데이트] — 조용함을 기다리지 않고 받아서 바꿔 켠다. 소스로 돌면 릴리스 페이지.
+        zip 주소가 없거나 앞서 받기에 실패했으면 릴리스부터 다시 묻는다(그사이 붙었거나 주소가 바뀌었을 수 있다)."""
         if not cooldown_selfupdate.can_self_update():
             self.open_release()
             return
+        self._selfupd_now_at = time.time()
         self._selfupd_now = True
+        rel = self._newver_rel
+        if self._selfupd_state == "받기 실패" or rel is None or not rel.url:
+            self._newver_ok_at = self._newver_limit.ok_at(time.time())
+            self._newver_ask = True
         if self._selfupd_state in ("받기 실패", "바꿔 켜기 실패"):
-            self._selfupd_state = ""
+            self._selfupd_state = self._selfupd_why = ""
         self._newver_wake.set()
 
     def _swap_to(self, exe: str, ver: str, forced: bool) -> None:

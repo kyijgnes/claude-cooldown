@@ -78,7 +78,7 @@ def make(tkroot, root):
     clock = Clock()
     b = Buddy(c, BOX, CHAR, root=root)
     b.now = clock
-    b._last = clock.t
+    b._last = b._touched = clock.t
     b._play("서기", 3.0)
     return b, clock
 
@@ -173,8 +173,7 @@ def test_no_feeling_ever_plays(tkroot, with_feelings):
     run(b, clock, 10.0, watch)
     b.set_away(False)
     b.celebrate()
-    run(b, clock, 3.0, watch)
-    b._next_at = clock.t                                             # 볼거리 차례
+    b._touched = clock.t - 5000
     run(b, clock, 40.0, watch)
     cx, cy = mid(b)
     b.pointer = lambda: (cx - 40, cy)

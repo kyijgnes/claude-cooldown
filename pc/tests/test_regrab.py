@@ -250,10 +250,11 @@ def test_soft_drop_from_window(tkroot, base, monkeypatch, how, up):  # noqa: F81
         b._perch["since"] -= bm.PERCH_SEC
     else:
         live["rect"] = None if how == "창 닫힘" else (450, -up, 1250, 100)
-    ys, got, low, tall = [], [], [], [seated]
+    ys, got, low, tall, home = [], [], [], [seated], []
 
     def look():
         if b._carry is None:
+            home.append((b.mode, b.x))                      # 그 뒤로는 다시 거닐 수 있다
             return
         if not got or got[-1] != b.motion:
             got.append(b.motion)
@@ -270,7 +271,7 @@ def test_soft_drop_from_window(tkroot, base, monkeypatch, how, up):  # noqa: F81
     assert max(low[:land] or [0]) == 0 and 0.05 < max(low) <= bm.SQUASH and low[-1] == 0  # 닿을 때만 살짝 눌린다
     assert got in (["앉기", "날아감", "뛰기"], ["날아감", "뛰기"])  # 앉은 채 떨어지지 않고, 닿으면 바로 걸음을 옮긴다
     assert len(set(tall)) == 1                              # 그림이 바뀌어도 발 자리(바닥 맞춤)와 키가 안 튄다
-    assert b.mode == "" and b.x == pytest.approx(b.home_x)
+    assert home[0] == ("", pytest.approx(b.home_x))
 
 
 def test_regrab_while_dropping(tkroot, base, monkeypatch):  # noqa: F811
