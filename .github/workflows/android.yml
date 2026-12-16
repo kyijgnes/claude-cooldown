@@ -47,9 +47,31 @@ jobs:
         env:
           COOLDOWN_KEYSTORE_B64: ${{ secrets.COOLDOWN_KEYSTORE_B64 }}
           COOLDOWN_KEYSTORE_PASSWORD: ${{ secrets.COOLDOWN_KEYSTORE_PASSWORD }}
+        # 부품 저장소(Maven Central)가 429 로 막는 날이 있다(12-16 릴리스 두 번 모두). **내려받기 실패일 때만**
+        # 사이를 두고 다시 한다. 컴파일·lint 오류는 바로 실패. 받아 둔 부품은 남아 있어 다음 번은 이어서 받는다.
+        # (시험: pc/tests/test_release_retry.py 가 이 셸을 가짜 gradlew 로 돌린다)
+        # ★ 태그끼리는 캐시를 못 나눠 쓴다. 기본 가지(main)에서 만든 캐시만 태그에서 읽힌다.
         run: |
           chmod +x gradlew
-          ./gradlew assembleRelease lintRelease --console=plain
+          log="$RUNNER_TEMP/gradle-build.log"
+          net='status code (429|5[0-9][0-9])|response code: (429|5[0-9][0-9])|Could not (GET|HEAD) .*(timed out|reset|refused|handshake|UnknownHost)|(timed out|Connection reset|Connection refused|UnknownHostException|Remote host terminated the handshake)'
+          code_error='^e: |Compilation error|Lint found errors|compileReleaseKotlin.* FAILED|lint[A-Za-z]*Release.* FAILED'
+          for wait in 60 120 240 0; do
+            set +e
+            ./gradlew assembleRelease lintRelease --console=plain 2>&1 | tee "$log"
+            code=${PIPESTATUS[0]}
+            set -e
+            [ "$code" -eq 0 ] && exit 0
+            if ! grep -Eq "$net" "$log" || grep -Eq "$code_error" "$log"; then
+              exit "$code"
+            fi
+            if [ "$wait" -eq 0 ]; then
+              echo "::error::부품 내려받기가 네 번 모두 실패했다. 잠시 뒤 다시 돌린다."
+              exit "$code"
+            fi
+            echo "::warning::부품 내려받기 실패, ${wait}초 뒤 다시 한다."
+            sleep "$wait"
+          done
 
       - name: 이름 붙이기
         id: apk
