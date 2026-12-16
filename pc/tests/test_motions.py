@@ -554,22 +554,18 @@ def watch(b, clock, seconds):
     return seq
 
 
-def test_everyday_rests_between_pictures(tkroot, calm):
+def test_everyday_mixes_stand_and_play(tkroot, calm):
     random.seed(3)
     b, clock = make_buddy(tkroot, calm)
     b.until = 0
-    rest = pack.rest_clip(CHAR, calm).key
-    seq = watch(b, clock, 900)[1:-1]
-    assert [s for s in seq if s[0] == "딴짓"]
-    for s in seq:                                     # 서기는 늘 대표 하나
-        if s[0] == "서기":
-            assert s[1] == rest
-    for a, nxt in zip(seq, seq[1:]):                  # 볼거리 하나가 끝나면 대표 서기로 돌아온다
-        if a[0] == "딴짓":
-            assert nxt[1] == rest
+    seq = watch(b, clock, 300)[1:-1]
+    home = [s for s in seq if s[0] in ("서기", "딴짓")]
+    assert len({s[1] for s in home}) == 4             # 서기 셋·딴짓 하나가 다 나온다
+    for a, nxt in zip(seq, seq[1:]):
+        assert a[1] != nxt[1]
     for s in seq:                                     # 움직이는 그림은 바퀴가 끝나는 데까지
         if s[0] == "딴짓":
-            assert s[3] - s[2] >= 2.9
+            assert 3.9 <= s[3] - s[2] <= 7.4
             laps = (s[3] - s[2] - len(FADE) * FADE_MS / 1000) / 1.4
             assert abs(laps - round(laps)) < 0.1 and round(laps) >= 1
 
@@ -593,12 +589,17 @@ def test_next_is_read_but_not_chained(tkroot, calm):
     random.seed(5)
     b, clock = make_buddy(tkroot, calm)
     _meta(calm, "딴짓", {"다음": {"d.png": ["서기/1.png", "서기/2.png"]}})
-    for _ in range(30):
+    b._next_at = clock.t + 9999
+    b._settle = False
+    nexts = set()
+    for _ in range(40):
+        b._idled = []
         b._show("딴짓", 3.0)
         b.until = clock.t
         clock.t += 0.04
         b.step()
-        assert b.motion == "서기" and b.clip.key == pack.rest_clip(CHAR, calm).key
+        nexts.add(b.clip.files[0][-5:])
+    assert "0.png" in nexts                            # 「다음」에 없는 그림도 나온다
 
 
 # ------------------------------------------------------------------ 「다음」 정리

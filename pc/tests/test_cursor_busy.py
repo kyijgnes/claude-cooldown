@@ -144,5 +144,5 @@ def test_back_to_normal_after_cursor_leaves(tkroot, base, monkeypatch, how):
     run(b, clock, 0.2)
     assert b.mode == "" and b.motion != "쳐다보기"
     got = seen(b, clock, 30.0)
-    assert got[-1] == "서기" and b.clip.key == buddy_mod.pack.rest_clip(b.name, b.root).key
-    assert abs(b.x - b.home_x) <= 2                        # 집으로 돌아와 차분히 선다
+    assert got[-1] in ("서기", "딴짓") and {"서기", "딴짓"} <= set(got)
+    assert abs(b.x - b.home_x) <= 2                        # 집으로 돌아와 평소 그림을 돈다

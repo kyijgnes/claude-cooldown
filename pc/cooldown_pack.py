@@ -15,9 +15,7 @@
                                        (`MOTIONS` 서른넷, 묶음 넷은 `GROUPS`.
                                         11-21 에 뺀 감정 폴더(슬픔·당황 등)가 남아 있어도 안 읽는다.
                                         먹기는 11-22 에 상호작용으로 되살렸다)
-            설정.json              {"보는 쪽": "오른쪽",          그림 속 캐릭터가 보는 쪽
-                                    "대표 서기": ["<파일명>", ...]}  평소에 돌려 설 그림들 (`rest_clips`)
-                                    서기 폴더는 파일명만, 딴짓 폴더는 "딴짓/<파일명>"
+            설정.json              {"보는 쪽": "오른쪽"}  그림 속 캐릭터가 보는 쪽
 
 - 동작 폴더마다 그림(png·gif·webp, 움직이는 것도 됨)을 넣는다. 그 동작을 할 때 후보 하나를 골라 튼다.
   후보 수 한도는 동작마다 다르다(`LIMITS`: 상호작용 1 · 평소·자리비움 16 · 잠 8 · 나머지 4).
@@ -375,15 +373,12 @@ def plan_clips(names: list[str], meta: dict, motion: str, folder: str = "") -> l
 
 def candidates(char: str, motion: str, root: str = PACK_DIR) -> list[Clip]:
     """그 동작의 후보들 (그림 하나 또는 이어 붙이기 묶음 하나가 후보 하나). 한도까지만."""
-    return _all_clips(char, motion, root)[:limit(motion)]
-
-
-def _all_clips(char: str, motion: str, root: str) -> list[Clip]:
     files = clips(char, motion, root)
     if not files:
         return []
     folder = os.path.dirname(files[0])
-    return plan_clips([os.path.basename(p) for p in files], motion_meta(char, motion, root), motion, folder)
+    got = plan_clips([os.path.basename(p) for p in files], motion_meta(char, motion, root), motion, folder)
+    return got[:limit(motion)]
 
 
 def limit(motion: str) -> int:
@@ -418,45 +413,10 @@ def pick_clip(char: str, motion: str, root: str = PACK_DIR, avoid=(), stable: bo
     return None
 
 
-REST_FROM = ("딴짓",)  # 「대표 서기」에 `<동작>/<파일명>` 으로 적을 수 있는 동작 (파일명만이면 서기)
-
-
-def rest_clips(char: str, root: str = PACK_DIR, stands: bool = False) -> list[Clip]:
-    """평소에 돌려 설 그림들 (고른 차례대로, 겹치면 하나). 캐릭터 설정의 「대표 서기」(사용자가 고른 배열.
-    글자 하나면 한 개짜리)가 먼저다: `<파일명>` 은 서기, `딴짓/<파일명>` 은 딴짓 폴더 그림이고, 파일이 이어
-    붙이기 묶음에 들었으면 그 묶음이다. 다른 동작·없는 그림은 건너뛰고, 남는 게 없으면 서기 첫 후보 하나,
-    서기가 비었으면 빌린 것 하나. 고른 그림은 한도 밖에 있어도 쓴다. `stands` 면 고른 것 가운데 서기만."""
-    want = char_settings(char, root).get("대표 서기")
-    if isinstance(want, str):
-        want = [want]
-    out: list[Clip] = []
-    have: dict[str, list[Clip]] = {}
-    for item in want if isinstance(want, list) else []:
-        if not isinstance(item, str):
-            continue
-        motion, slash, name = item.rpartition("/")
-        if not slash:
-            motion = "서기"
-        elif motion not in REST_FROM:
-            continue
-        if stands and motion != "서기":
-            continue
-        if motion not in have:
-            have[motion] = _all_clips(char, motion, root)
-        hits = [c for c in have[motion] if name in [os.path.basename(p) for p in c.files]]
-        if hits:
-            best = max(hits, key=lambda c: len(c.files))  # 따로도 쓰이고 묶음에도 든 그림이면 묶음
-            if best not in out:
-                out.append(best)
-    if out:
-        return out
-    first = candidates(char, "서기", root)[:1] or [pick_clip(char, "서기", root)]
-    return [c for c in first if c is not None]
-
-
 def rest_clip(char: str, root: str = PACK_DIR) -> Clip | None:
-    """고른 대표 서기 가운데 첫 서기 그림 (`rest_clips`). 딴짓은 안 낸다."""
-    return next(iter(rest_clips(char, root, stands=True)), None)
+    """쉬는 자리(오류일 때 · 상호작용 직후)의 서기 하나 (늘 같은 것: 서기 첫 후보. 없으면 빌린 것)."""
+    found = candidates(char, "서기", root)
+    return found[0] if found else pick_clip(char, "서기", root)
 
 
 def next_clips(char: str, clip: Clip, root: str = PACK_DIR) -> list[tuple[str, Clip]]:
