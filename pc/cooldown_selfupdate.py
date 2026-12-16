@@ -54,7 +54,7 @@ _LEFT_RE = re.compile(r"^클로드 쿨다운 v\d+(?:\.\d+)*\.(?:part|del)$")  # 
 
 TEST = bool(os.environ.get(cooldown_newver.API_ENV))
 IDLE_MIN = 0.0 if TEST else 20.0  # 사람 입력이 이만큼 없어야 알아서 바꿔 켠다 (분)
-MANUAL_FLOOR = 60  # [업데이트 확인] 연타 하한 (초). GitHub 익명 한도가 시간당 60번
+NOW_KEEP = 15 * 60  # [지금 업데이트] 를 누르고 zip 을 기다리는 한도 (초). 넘으면 평소처럼 자리 비면 바꿔 켠다
 WAIT_UP = 60  # 새 것이 뮤텍스를 잡을 때까지 기다리는 한도 (초). 처음 켜는 exe 는 디펜더가 훑느라 느리다
 OLD_EXIT_WAIT = 20  # 새 것이 옛 것이 끝나길 기다리는 한도 (초)
 _DETACHED = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
@@ -123,14 +123,14 @@ def _download(rel: cooldown_newver.Release, path: str) -> str:
         with requests.get(rel.url, stream=True, timeout=(10, 60),
                           headers={"User-Agent": "claude-cooldown"}) as r:
             if r.status_code != 200:
-                return f"받기 실패 HTTP {r.status_code}"
+                return f"HTTP {r.status_code}"
             with open(path, "wb") as f:
                 for chunk in r.iter_content(1 << 16):
                     f.write(chunk)
                     h.update(chunk)
                     n += len(chunk)
     except (requests.RequestException, OSError) as e:
-        return f"받기 실패 {type(e).__name__}"
+        return f"연결 끊김 ({type(e).__name__})"
     if rel.size and n != rel.size:
         return f"크기 다름 ({n} / {rel.size})"
     if rel.sha256 and h.hexdigest() != rel.sha256:

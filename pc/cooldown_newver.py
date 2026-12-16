@@ -6,7 +6,9 @@
 - 여기는 **묻기까지만**이다. 받기·풀기·바꿔 켜기는 `cooldown_selfupdate`(2026-11-12 부터, exe 일 때만).
   돌고 있는 폴더는 붙잡혀 있으므로 덮어쓰지 않고 옆에 새 버전 폴더를 푼다.
 - 최신 버전은 GitHub 공개 API `releases/latest` 의 `tag_name`(v0.39) 한 칸만 읽는다.
-  보내는 것은 없다(로그인·키·PC 정보 없음). 익명 한도가 시간당 60번이라 6시간에 한 번이면 넉넉하다.
+  보내는 것은 없다(로그인·키·PC 정보 없음). 익명 한도가 시간당 60번이다(같은 인터넷을 쓰는 폰 앱과
+  함께 센다). 평소 6시간에 한 번, zip 이 아직 안 붙은 릴리스면 `PENDING_EVERY` 마다 다시 묻고,
+  단추 연타까지 합쳐 `AskLimit` 이 시간당 `HOUR_CAP` 번을 넘지 않게 막는다(12-16).
 - 내 버전: exe 는 빌드할 때 폴더에 넣은 `version.txt`(`build_exe.py`), 소스로 돌 때는
   `android/app/build.gradle.kts` 의 `versionName`(버전은 거기 한 곳이다).
 
@@ -30,6 +32,11 @@ ASSET = "claude-cooldown-v{ver}.zip"  # 워크플로가 릴리스에 붙이는 e
 RELEASE_PAGE = f"https://github.com/{REPO}/releases/latest"
 VERSION_FILE = "version.txt"   # exe 옆 — build_exe.py 가 넣는다
 CHECK_EVERY = 6 * 3600         # 이만큼마다 묻는다 (초)
+PENDING_EVERY = 4 * 60         # exe zip 이 아직 안 붙은 새 릴리스면 이만큼 뒤에 다시 묻는다
+PENDING_LONG = 3600            # 이만큼 지나도 안 붙으면(빌드 실패) 드문드문
+PENDING_SLOW = 30 * 60
+ASK_FLOOR = 20                 # 묻는 사이 하한 (초). 단추를 연타해도 이보다 잦지 않다
+HOUR_CAP = 30                  # 한 시간에 묻는 한도
 FIRST_WAIT = 5 if os.environ.get(API_ENV) else 90  # 켜고 이만큼 뒤에 처음 묻는다 — 켜는 순간을 붐비게 하지 않게
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -64,9 +71,29 @@ def is_newer(latest: str, mine: str) -> bool:
 @dataclass
 class Release:
     version: str  # "0.42"
-    url: str = ""  # exe zip 내려받는 주소. 아직 안 붙었으면 빈 값(워크플로가 APK 다음에 붙인다)
+    url: str = ""  # exe zip 내려받는 주소. 아직 안 붙었으면 빈 값(v0.69 까지 APK 다음에 붙었다)
     size: int = 0
     sha256: str = ""  # GitHub 이 자산마다 주는 `digest`("sha256:…"). 없으면 빈 값
+
+
+class AskLimit:
+    """릴리스를 물은 때를 세어 다음에 물어도 되는 때를 준다."""
+
+    def __init__(self) -> None:
+        self._asked: list[float] = []
+
+    def ok_at(self, now: float) -> float:
+        """이때부터 물어도 된다 (`now` 보다 이르면 지금 된다)."""
+        self._asked = [t for t in self._asked if 0 <= now - t < 3600]
+        if not self._asked:
+            return now
+        at = self._asked[-1] + ASK_FLOOR
+        if len(self._asked) >= HOUR_CAP:
+            at = max(at, self._asked[-HOUR_CAP] + 3600)
+        return at
+
+    def asked(self, now: float) -> None:
+        self._asked.append(now)
 
 
 last_error = ""  # 마지막 `release()` 가 None 을 준 까닭(앱 로그용, 짧은 명사형)
@@ -112,10 +139,9 @@ def latest() -> str | None:
 
 
 def check() -> str | None:
-    """받을 새 버전이 있으면 그 번호, 없거나 모르면 None."""
-    mine = current()
-    new = latest()
-    return new if new and is_newer(new, mine) else None
+    """받을 새 버전이 있으면 그 번호, 없거나 모르거나 아직 zip 이 안 붙었으면 None."""
+    rel = release()
+    return rel.version if rel and rel.url and is_newer(rel.version, current()) else None
 
 
 if __name__ == "__main__":

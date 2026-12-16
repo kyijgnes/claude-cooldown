@@ -560,7 +560,7 @@ class MainScreen:
             a.remote_cfg.get("enabled"), a.remote_cfg.get("folder"), a.remote_error,
             a._update_pending, a._update_busy, a._new_version, a._relogin_item,
             a._login_short(), a._login_state, a._revive_busy,
-            a._latest, a._latest_at, a._latest_fail, a._newver_ask,
+            a._latest, a._latest_at, a._latest_fail, a._newver_ask, a._newver_ok_at, a._latest_pending,
             a._selfupd_state, a._selfupd_why, a.state.get("self_update", True),
             a.state.get("main_click_away"), a.state.get("widget_click"),
             a.state.get("scoped_every"),
@@ -1295,18 +1295,23 @@ class MainScreen:
         selfup = cooldown_selfupdate.can_self_update()
         self._value(wrap, "지금 버전", ver if selfup else f"{ver} · 소스에서 실행", P.sub)
         if a._newver_ask:
-            latest, color = "확인 중", P.faint
+            # 한도에 걸려 한참 뒤에 물을 때만 그 시각을 보인다
+            late = a._newver_ok_at - time.time() > 60
+            latest = datetime.fromtimestamp(a._newver_ok_at).strftime("%H:%M 에 확인") if late else "확인 중"
+            color = P.faint
         elif a._latest_fail and a._latest_at:
             latest, color = "확인 못 함", P.amber
         elif a._latest:
             latest, color = a._latest, P.green if a._new_version else P.sub
+            if a._latest_pending:
+                latest, color = f"{a._latest} · 파일 준비 중", P.amber
         else:
             latest, color = "확인 전", P.faint
         if a._latest_at and not a._newver_ask:
             latest += datetime.fromtimestamp(a._latest_at).strftime(" · %H:%M 확인")
         self._value(wrap, "최신 버전", latest, color, button=("업데이트 확인", a.check_now))
         if a._new_version and selfup:
-            st = a._selfupd_state or "받을 차례"
+            st = a._selfupd_state or ("확인 중" if a._newver_ask else "받을 차례")
             if st == "받아 둠" and a.state.get("self_update", True):
                 st = "받아 둠 · 자리 비면 바꿔 켬"
             if a._selfupd_why:
