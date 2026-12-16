@@ -69,6 +69,10 @@ PAD_R = 10
 MGAP = 42
 # 상태 점(과 그 둘레를 도는 새로고침 링)이 앉는 오른쪽 위 구석. 앱이 그리므로 자리만 잡는다.
 DOT_INSET = 12
+# 넓은 바에 바 캐릭터가 서면 집 자리를 이만큼(바 높이의 몫) 오른쪽으로 (12-16 사용자: 왼쪽에 붙어 보인다).
+# 글자 칸도 똑같이 밀어 둘이 더 겹치지 않게 한다. 그래서 글자가 바 끝에서 EDGE_R 남기는 데까지만 민다.
+CHAR_SHIFT = 1 / 6
+EDGE_R = 2
 MIN_SLOT = 52  # 번갈아 칸이 아무리 좁아도 이만큼은 준다 (그 아래는 훑어도 못 읽는다)
 GAP = 16  # 칸 사이
 SEG_GAP = 2  # 눈금 사이
@@ -341,6 +345,10 @@ class SlimSkin(Skin):
             self.dot_spot = (self.width - DOT_INSET, DOT_INSET)
             mascot_cx = (week_end + 7 + week_end + MGAP) // 2
 
+        shift = (min(round(self.h * CHAR_SHIFT), PAD_R - EDGE_R)
+                 if self.buddy_name and not self.compact else 0)
+        mascot_cx += shift
+
         self.content_w = self.width
 
         self.c = tk.Canvas(
@@ -381,7 +389,7 @@ class SlimSkin(Skin):
             )
         else:
             self._slot_win = self.c.create_window(
-                self.content_w - PAD_R, self.div_bot + SLOT_RISE,
+                self.content_w - PAD_R + shift, self.div_bot + SLOT_RISE,
                 window=self.slot, anchor="se",
             )
         # ★ 바 캐릭터가 이 칸에 걸쳐 서므로(넓은 바) 글자에 **바탕색 테두리**를 두른다 —

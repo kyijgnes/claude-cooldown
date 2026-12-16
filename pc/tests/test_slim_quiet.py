@@ -160,7 +160,8 @@ def test_width_and_spot_unchanged(tkroot, packdir):  # noqa: F811
     for s in (with_char, claudi):
         s.c.update_idletasks()
     assert with_char.width == claudi.width == 460 and with_char.right_w == claudi.right_w
-    assert with_char.c.coords(with_char._slot_win) == claudi.c.coords(claudi._slot_win)
+    a, b = with_char.c.coords(with_char._slot_win), claudi.c.coords(claudi._slot_win)
+    assert a[1] == b[1] and a[0] - b[0] == 8              # 캐릭터가 서면 글자 칸도 같이 오른쪽으로
 
 
 # ---------------------------------------------------------------- 주기 고르기 (메인 화면 > 위젯 모양)
@@ -217,3 +218,63 @@ def test_period_ignored_elsewhere(tkroot, packdir, key, name):  # noqa: F811
     _pick(bar, -1, ("Fable", 10.0), notice="시작 실패")
     plain.feed(("Fable", 10.0), notice="시작 실패")
     assert bar.run(300) == plain.run(300)
+
+
+# ---------------------------------------------------------------- 집 자리 (12-16: 왼쪽에 붙어 보인다)
+def _spot(skin):
+    """(집 자리, 글자 칸 왼끝, 글자 칸 오른끝)."""
+    x = skin.c.coords(skin._slot_win)[0]
+    return skin.claudi.home_x, x - skin.right_w, x
+
+
+@pytest.mark.parametrize("h", [40, 48, 60, 72])
+def test_home_moves_right_without_more_overlap(tkroot, packdir, monkeypatch, h):  # noqa: F811
+    monkeypatch.setattr(slim, "taskbar_height", lambda: h)
+    new = Bar(tkroot, "slim").skin
+    monkeypatch.setattr(slim, "CHAR_SHIFT", 0)
+    old = Bar(tkroot, "slim").skin
+    (home, left, right), (home0, left0, right0) = _spot(new), _spot(old)
+    moved = home - home0
+    assert moved == min(round(h / 6), 8) and moved >= 7
+    assert left - home == left0 - home0                   # 캐릭터와 글자 사이가 그대로다 (칸보다 긴 글자는 칸 안에서 훑는다)
+    assert right <= new.width - slim.EDGE_R               # 글자가 바 끝에서 안 잘린다
+    b = new.claudi
+    assert home < (b.x0 + b.x1) / 2                       # 가운데까지는 안 간다
+    if h == 48:                                           # 가장 넓은 그림도 왼쪽 막대를 안 덮고 오른쪽에 남는다
+        assert home - b.max_w / 2 >= b.x0 - 7 and home + b.max_w / 2 <= b.x1
+
+
+@pytest.mark.parametrize("sec", [60, 0])
+def test_character_stays_put_when_text_shows(tkroot, packdir, sec):  # noqa: F811
+    bar = Bar(tkroot, "slim")
+    _pick(bar, sec, ("Claude Opus", 99.0), notice="23:59 시작 실패")
+    b = bar.skin.claudi
+    x, slot = b.x, bar.skin.c.coords(bar.skin._slot_win)
+    for _ in range(40):
+        bar.run(3)
+        assert b.x == x == b.home_x and bar.skin.c.coords(bar.skin._slot_win) == slot
+
+
+def test_comes_back_to_new_home(tkroot, packdir):  # noqa: F811
+    b = Bar(tkroot, "slim").skin.claudi
+    t = [1000.0]
+    b.now = lambda: t[0]
+    b._last, b.pointer = t[0], lambda: (9999, 9999)
+    home, b.x = b.home_x, b.x1 - 20
+    b._go_home()
+    for _ in range(100):
+        t[0] += 0.04
+        b.step()
+    assert b.mode == "" and b.x == pytest.approx(home)
+
+
+@pytest.mark.parametrize("key, name", [("slim", None), ("mini", CHAR), ("mini", None)])
+def test_others_not_moved(tkroot, packdir, monkeypatch, key, name):  # noqa: F811
+    packdir["name"] = name
+
+    def at(skin):
+        ch = skin.claudi
+        return getattr(ch, "home_x", getattr(ch, "cx", None)), skin.c.coords(skin._slot_win)
+    now = at(Bar(tkroot, key).skin)
+    monkeypatch.setattr(slim, "CHAR_SHIFT", 0)
+    assert now[0] is not None and now == at(Bar(tkroot, key).skin)
