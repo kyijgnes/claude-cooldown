@@ -67,8 +67,10 @@
 - 평소에는 집 자리에서 서기·딴짓 칸의 후보 전부를 섞어 한 그림씩 **두 바퀴쯤** 돌린다
   (`_idle`·`_show`, 12-16 사용자: 한 바퀴는 너무 빨리 넘어가고 네 번씩 되풀이하는 것은 어색하다).
   움직이는 그림은 파일에 든 길이 그대로 두 바퀴, 한 바퀴가 `LAP_LONG` 초 이상이면 한 바퀴, `LAP_SHORT` 초보다
-  짧으면 세 바퀴(`laps_of`). 늘 바퀴가 끝나는 자리에서 넘어가고 끝에 멈춰 두지도 않는다.
-  효과를 구운 고정 그림은 효과 바퀴를 채워 `STILL_MIN`~`STILL_MAX` 초. 최근에 나온 절반은 피한다.
+  짧으면 세 바퀴(`laps_of`). 효과를 구운 고정 그림도 효과 바퀴를 같은 규칙으로 센다. 최근에 나온 절반은 피한다.
+- 다 돌면 그 그림 그대로 멈춘 채 `HOLD_MIN`~`HOLD_MAX` 초 쉬고 다음으로 간다(12-16 사용자: 끝에 잠깐 멈췄었다).
+  멈추는 장면은 마지막과 첫 장면 가운데 동작이 잦아든 쪽(`_rest_at`). 인사·점프 뒤에도 쉰다. 허둥일 때와
+  거닐러 나가 잠깐 설 때는 안 쉰다. 쉬는 동안에도 누르기·커서 반응은 바로 된다.
 - 볼거리(거닐기·밀기·인사·점프)는 1~2분에 하나만 나오고 곧 집으로 돌아온다(`_show_off`, 12-16 사용자:
   상호작용 없을 때는 더 간소하게). 팩의 「다음」은 바에서 안 쓴다(줄줄이 잇지 않는다). 상호작용·자리비움·
   기분 바뀜이 끝나면 처음부터 다시 센다(`_next_at`).
@@ -105,12 +107,13 @@ SPRING_DAMP = 0.7
 EVENT_MIN, EVENT_MAX = 0.9, 4.0
 FAINT_SEC = 2.8     # 기절해 제자리에서 비틀대는 시간 (헤롱 효과 한 바퀴)
 GIVEUP_SEC = 6.0    # 포기하고 축 처져 있는 시간 (그동안 눌러도 반응 안 함)
-STILL_MIN, STILL_MAX = 3.0, 4.0  # 효과를 구운 고정 그림 하나를 두는 시간
-LAP_LONG, LAP_SHORT = 2.5, 1.0   # 움직이는 그림: 한 바퀴가 이보다 길면 한 번 · 짧으면 세 번, 그 사이는 두 번
+STILL_SEC = 2.0     # 전혀 안 움직이는 그림을 두는 시간 (여기에 쉬는 시간이 더해진다)
+HOLD_MIN, HOLD_MAX = 1.0, 2.0    # 평소 그림이 다 돌고 멈춰 쉬는 시간
+LAP_LONG, LAP_SHORT = 2.5, 1.0   # 한 바퀴가 이보다 길면 한 번 · 짧으면 세 번, 그 사이는 두 번
 IDLE = ("서기", "딴짓")         # 집 자리에서 늘 섞어 돌리는 동작
-# 평소 그림이 바뀔 때: 옛 그림 옅게 한 장 → 새 그림 옅게 한 장 (짙기). 몇 초마다 바뀌므로 짧게(12-16, 네 장이었다)
-FADE = (0.45, 0.55)
-FADE_OUT = 1                    # FADE 앞 몇 장이 옛 그림인가
+# 평소 그림이 바뀔 때: 옛 그림 옅게 두 장 → 새 그림 옅게 두 장 (짙기). 두 장으로 줄였더니 툭 바뀌어 보였다(12-16)
+FADE = (0.6, 0.25, 0.45, 0.8)
+FADE_OUT = 2                    # FADE 앞 몇 장이 옛 그림인가
 FADE_MS = 50
 WELCOME_SEC = 2.4   # 돌아온 사람을 반기는 시간
 WIDE_FX = ("쓰러짐", "빙글")  # 옆으로 눕거나 도는 효과는 폭을 더 준다 (안 주면 작아진다)
@@ -183,8 +186,19 @@ STYLE = {
 }
 
 
+# 구운 효과가 잦아든 장면 (나머지는 첫 장면이 바로 선 자세다). 통통 첫 장면은 눌려 있고 떨기는 옆으로 밀려 있다
+REST_FX = {"통통": 1, "떨기": 2}
+
+
+def _differ(a, b) -> float:
+    """두 장면이 다른 정도 (0 이면 같다)."""
+    from PIL import ImageChops, ImageStat
+
+    return sum(ImageStat.Stat(ImageChops.difference(a, b)).mean)
+
+
 def laps_of(cyc: float) -> int:
-    """움직이는 그림 한 바퀴가 `cyc` 초일 때 평소에 몇 바퀴 트나 (많아야 세 바퀴)."""
+    """한 바퀴가 `cyc` 초일 때 평소에 몇 바퀴 트나 (많아야 세 바퀴)."""
     return 1 if cyc >= LAP_LONG else 3 if cyc < LAP_SHORT else 2
 
 
@@ -210,7 +224,8 @@ class Buddy:
         self.frames: list = []
         self.loop_from = 0  # 다 돌면 여기로 되감는다 (쓰러짐은 누운 채로만 돈다)
         self._cut = 0  # 끝에서 이만큼은 돌 때 안 튼다 (꽈당의 일어나는 장면, 일어날 때만)
-        self._laps = 0  # 평소 그림이 앞으로 돌 바퀴 (`_show`). 마지막 바퀴가 되면 `_once` 로 바뀐다
+        self._laps = 0  # 평소 그림이 앞으로 돌 바퀴 (`_show`)
+        self._stop: int | None = None  # 바퀴를 다 돌고 멈출 장면 번호 (겹침 장면 빼고). 없으면 계속 돈다
         self._once = False  # 한 번만 틀고 마지막 장면에 멈춘다 (놀람·깡충)
         self._rising = False  # 꽈당에서 일어나는 중
         self._kapow: dict | None = None  # 꽈당하고 누워 있는 중: {"rise_at": 일어날 때·None}
@@ -241,7 +256,6 @@ class Buddy:
         self._fade_n = 0  # self.frames 앞에 붙인 겹침 장면 수
         self._grab_off = (0.0, 0.0)
         self._ret: tuple[float, float, float] | None = None  # 바 안 뛰어 돌아가기: (떠난 x, 떠난 때, 걸릴 시간)
-        self._rate = 1.0  # 지금 그림을 넘기는 빠르기 (`_show` 가 길이를 맞출 때만 1 이 아니다)
         self._pace = 1.0  # 그림 넘기는 빠르기 (뛰어 돌아갈 때 점점 빨라진다)
         self._trail: list[tuple[float, float, float]] = []  # 최근 끈 자리 (때, x, 발 y) — 던진 빠르기
         self._toss: dict | None = None  # 던져져 날아가는 중 (화면 좌표)
@@ -1098,7 +1112,7 @@ class Buddy:
     def _play_frames(self, motion: str, frames: list, seconds: float) -> None:
         """팩 후보가 아닌 장면(빙글·냠냠, 지금 그림을 돌리거나 굽은 것)을 튼다."""
         self.clip = None
-        self._once, self._rate, self._laps = False, 1.0, 0
+        self._once, self._laps, self._stop = False, 0, None
         self.motion = motion
         self.frames = list(frames)
         self.loop_from = 0
@@ -1172,9 +1186,6 @@ class Buddy:
         self._walk_clip = None
         self._push_next = False
         self.until = max(self.until, now + 0.2)
-        if (self._once or self._laps) and self.motion not in pack.INTERACT:  # 마지막 장면에 굳지 않게 이어 돌린다
-            self._once, self._laps = False, 0
-            self.loop_from = self._fade_n
 
     def _pick_look(self, motion: str) -> None:
         self._look["pick"] = motion
@@ -1392,7 +1403,7 @@ class Buddy:
         """`once` 면 한 번만 틀고 마지막 장면에 멈춘다 (되감지 않는다)."""
         if clip != self.clip or motion != self.motion or restart:
             self._once, self._rising = once, False
-            self._rate, self._laps = 1.0, 0
+            self._laps, self._stop = 0, None
             old_clip = self.clip
             old_fi = self.fi - self._fade_n
             self.clip, self.motion = clip, motion
@@ -1416,35 +1427,47 @@ class Buddy:
         real = self.frames[self._fade_n:len(self.frames) - self._cut]
         return sum(ms for _, ms in real) / 1000 if len(real) > 1 else 0.0
 
-    def _show(self, motion: str, clip: pack.Clip | None = None, fade: bool = True) -> None:
-        """평소 그림 하나를 두 바퀴쯤(`laps_of`) 튼다. 효과를 구운 고정 그림은 바퀴를 채워 `STILL_MIN`~`STILL_MAX` 초."""
+    def _show(self, motion: str, clip: pack.Clip | None = None, fade: bool = True, hold: bool = True) -> None:
+        """평소 그림 하나를 두 바퀴쯤(`laps_of`) 틀고, `hold` 면 잦아든 장면에 멈춰 잠깐 쉰다."""
         if clip is None:
             clip = pack.pick_clip(self.name, motion, self.root, avoid=self._avoid(motion))
         if clip is None:
             return
         self._play_clip(motion, clip, 1.0, busy=True, restart=True, fade=fade)
+        hold = hold and self._mood != "허둥"
         cyc = self._cycle()
-        laps, sec = 1, cyc
-        if cyc <= 0:  # 안 움직이는 그림
-            sec = (STILL_MIN + STILL_MAX) / 2
-        elif not self._baked(clip):
-            laps = laps_of(cyc)
-            sec = laps * cyc
-        elif cyc < STILL_MAX:
-            laps = math.ceil(STILL_MIN / cyc - 1e-6)
-            if laps * cyc > STILL_MAX:
-                laps = 1
-            sec = max(STILL_MIN, laps * cyc)
-            self._rate = laps * cyc / sec  # 한 바퀴가 조금 모자라면 (숨쉬기 1.8초) 그만큼 느리게
-        self._laps = laps
-        self._last_lap()
-        self.until = self.now() + sec + self._fade_n * FADE_MS / 1000 / self._rate - 0.001
+        sec = STILL_SEC
+        if cyc > 0:
+            self._laps = laps_of(cyc)
+            sec = self._laps * cyc
+            real = self.frames[self._fade_n:]
+            # 안 쉬면 마지막 장면에서 끝낸다 (넘어가는 틱에 첫 장면이 비치지 않게)
+            self._stop = self._rest_at(clip) if hold else len(real) - 1
+            if self._stop < len(real) - 1:
+                sec += sum(ms for _, ms in real[:self._stop]) / 1000
+        if hold:
+            sec += random.uniform(HOLD_MIN, HOLD_MAX)
+        self.until = self.now() + sec + self._fade_n * FADE_MS / 1000 - 0.001
 
-    def _last_lap(self) -> None:
-        """마지막 바퀴에 들어섰으면 되감지 않는다 (넘어가는 틱에 첫 장면이 비치지 않게 마지막 장면에서 끝낸다)."""
-        if self._laps == 1 and self.frames:
-            self._laps, self._once = 0, True
-            self.loop_from = len(self.frames) - 1
+    def _rest_at(self, clip: pack.Clip) -> int:
+        """다 돌고 멈출 장면 번호. 구운 효과는 바로 선 장면(`REST_FX`), 움직이는 그림은 마지막과 첫 장면 가운데
+        앞뒤와 차이가 작고 오래 보이는 쪽. 끝에서 처음으로 크게 튀는 그림은 되감지 않고 마지막 장면."""
+        key = ("rest", clip.key)
+        if key not in self._cache:
+            raw, loop_from = self._raw_for(clip, self._flip())
+            last = len(raw) - 1
+            at = last
+            if last > 0 and loop_from == 0 and clip.effect != "빙글":
+                if self._baked(clip):
+                    at = REST_FX.get(clip.effect, 0)
+                else:
+                    gap = [_differ(raw[i][0], raw[(i + 1) % len(raw)][0]) for i in range(len(raw))]
+                    calm_last = (gap[last - 1] + gap[last]) / raw[last][1]
+                    calm_first = (gap[last] + gap[0]) / raw[0][1]
+                    if calm_first < calm_last and gap[last] <= max(gap[:last]):
+                        at = 0
+            self._cache[key] = min(at, last)
+        return self._cache[key]
 
     def _baked(self, clip: pack.Clip) -> bool:
         """효과를 구워 움직이는 고정 그림(또는 이어 붙이기)인가. 움직이는 그림 파일이면 거짓."""
@@ -1461,7 +1484,7 @@ class Buddy:
             self._cache[key] = still
         return self._cache[key]
 
-    def _stand(self, fade: bool = True) -> None:
+    def _stand(self, fade: bool = True, hold: bool = True) -> None:
         """쉬는 자리의 서기 하나 (늘 같은 것). 오류일 때 · 상호작용 직후 · 거닐러 나가 잠깐 설 때."""
         self._settle = False
         rest = pack.rest_clip(self.name, self.root)
@@ -1469,7 +1492,7 @@ class Buddy:
             return
         if self._idled[-1:] != [rest.key]:  # 바로 다음에 같은 그림이 또 나오지 않게
             self._idled.append(rest.key)
-        self._show("서기", rest, fade)
+        self._show("서기", rest, fade, hold)
 
     def _idle(self) -> None:
         """평소 그림 하나: 서기·딴짓 후보를 한데 섞어 최근에 나온 절반은 피해 고른다."""
@@ -1582,6 +1605,12 @@ class Buddy:
             return HURRY
         return self._style()[1]
 
+    def _resting(self) -> bool:
+        """평소 그림이 정한 바퀴를 다 돌고 멈출 장면에 와 있나."""
+        if self._stop is None or self.fi - self._fade_n != self._stop:
+            return False
+        return self._laps <= (1 if self.fi == len(self.frames) - 1 else 0)
+
     def _advance(self, ms: float) -> bool:
         if len(self.frames) < 2:
             return False
@@ -1591,15 +1620,16 @@ class Buddy:
         if end <= self.loop_from:
             end = len(self.frames)
         while self.left_ms <= 0:
+            if self._resting():  # 평소 그림이 다 돌았다: 이 장면에 멈춰 쉰다
+                self.left_ms = 0.0
+                return moved
             if self.fi == len(self.frames) - 1 and self.loop_from == self.fi:  # 마지막 장면에 멈춘다
                 self.left_ms = 0.0
                 return moved
             self.fi += 1
             if self.fi >= end:
                 self.fi = self.loop_from if self.loop_from < len(self.frames) else 0
-                if self._laps > 1:
-                    self._laps -= 1
-                    self._last_lap()
+                self._laps = max(0, self._laps - 1)
             self.left_ms += self.frames[self.fi][1]
             moved = True
         return moved
@@ -1665,7 +1695,7 @@ class Buddy:
         if self.mode or self._interacting():  # 상호작용이 끝나면 첫 서기로 쉬고 볼거리는 새로 센다
             self._next_at = None
             self._settle = True
-        dirty = self._advance(dt * self._pace * self._rate)
+        dirty = self._advance(dt * self._pace)
         if self._out_press and self._wait_held(dt / 1000):
             return dirty
         if self.mode == "끌림" and self._carry is not None and not carry.button_down():
@@ -1758,7 +1788,7 @@ class Buddy:
                 elif abs(self.x - self.home_x) <= 2:
                     self._walk_clip = None
                 elif not self.mode and self._mood in STYLE:  # 나간 자리에서 잠깐 섰다가 돌아온다
-                    self._stand()
+                    self._stand(hold=False)
                 self._push_next = False
             else:
                 self._face(1 if d > 0 else -1)
