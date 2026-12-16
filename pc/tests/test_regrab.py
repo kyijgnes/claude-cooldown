@@ -241,6 +241,7 @@ def test_soft_drop_from_window(tkroot, base, monkeypatch, how, up):  # noqa: F81
     b.drag(x, y - up)
     b.put_down()
     run(b, clock, 0.4)
+    seated = shown_h(b)
     seat, floor = b._carry.at[1], carry.screen_of(b.c, 0, b.y1)[1]
     if how == "누름":
         b._pad_down(*center(b))
@@ -249,7 +250,7 @@ def test_soft_drop_from_window(tkroot, base, monkeypatch, how, up):  # noqa: F81
         b._perch["since"] -= bm.PERCH_SEC
     else:
         live["rect"] = None if how == "창 닫힘" else (450, -up, 1250, 100)
-    ys, got, low = [], [], []
+    ys, got, low, tall = [], [], [], [seated]
 
     def look():
         if b._carry is None:
@@ -258,6 +259,8 @@ def test_soft_drop_from_window(tkroot, base, monkeypatch, how, up):  # noqa: F81
             got.append(b.motion)
         ys.append(b._carry.at[1])
         low.append(b._squashed())
+        if b.motion in ("앉기", "날아감") and not low[-1]:
+            tall.append(shown_h(b))
     run(b, clock, 8.0, look)
     lift = seat - min(ys)
     assert lift <= 12 and (lift >= 5 if how in ("누름", "오래 앉음") else lift <= 0.01)
@@ -265,7 +268,8 @@ def test_soft_drop_from_window(tkroot, base, monkeypatch, how, up):  # noqa: F81
     assert floor - min(ys[land:land + 8]) <= 6              # 되튀지 않는다
     assert max(q - p for p, q in zip(ys, ys[1:])) <= bm.DROP_MAX * TICK_MS / 1000 + 0.1
     assert max(low[:land] or [0]) == 0 and 0.05 < max(low) <= bm.SQUASH and low[-1] == 0  # 닿을 때만 살짝 눌린다
-    assert got == ["앉기", "뛰기"]                          # 다른 그림을 안 끼우고 바로 걸음을 옮긴다
+    assert got in (["앉기", "날아감", "뛰기"], ["날아감", "뛰기"])  # 앉은 채 떨어지지 않고, 닿으면 바로 걸음을 옮긴다
+    assert len(set(tall)) == 1                              # 그림이 바뀌어도 발 자리(바닥 맞춤)와 키가 안 튄다
     assert b.mode == "" and b.x == pytest.approx(b.home_x)
 
 

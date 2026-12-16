@@ -42,7 +42,7 @@
   꽈당으로 안 바꾼다(11-22). 멈추면 그 자리에서 헉헉 `PANT_SEC` 숨을 고르고 뛰어 돌아온다.
 - 창 제목 줄에 앉기: 다른 창 제목 줄 위에 놓으면(`wins.title_bar_at`) 거기 앉아 있다가(앉기 하나), 그 창이
   움직이거나 닫히면 떨어져(중력) 돌아오고, 누르거나 `PERCH_SEC` 지나면 내려온다.
-  내려올 때는 던진 것과 달리 부드럽다(12-16 사용자: 너무 과하게 튄다): 앉은 그림 그대로, 눌렀을 때만 엉덩이를 떼듯
+  내려올 때는 던진 것과 달리 부드럽다(12-16 사용자: 너무 과하게 튄다): 날아감 그림으로(앉은 채 떨어지지 않게), 눌렀을 때만 엉덩이를 떼듯
   살짝 들렸다가(`DROP_LIFT`) `DROP_MAX` 안의 빠르기로 떨어지고, 튕기지 않고 살짝 눌렸다 펴지며 바로 뛰어 돌아간다.
 - 먹기: 바 안 사용량 막대 위(캐릭터 칸 왼쪽)에 놓으면 먹기 그림을 `EAT_SEC` 틀고 뛰어 돌아간다(11-22).
   먹기 칸이 비었을 때만 냠냠: 서기 그림을 쭈그렸다 폈다 굽어 씹고 「냠」 글자가 오른다.
@@ -64,9 +64,10 @@
 - 그림: 후보(`pack.pick_clip`) 하나 = 그림 한 장(고정 그림은 효과를 구워 움직인다) 또는 이어 붙이기 묶음.
   평소 동작은 후보가 많으면 최근에 튼 절반은 피해 고른다(`_avoid`). 어두운 바에서는 둘레에
   1px 밝은 테두리를 깐다(`pack.halo`, 어두운 선이 묻히지 않게). 여백은 `pack.content_box` 가 걷는다.
-- 평소에는 집 자리에서 서기·딴짓 칸의 후보 전부를 섞어 한 그림씩 **딱 한 바퀴만** 돌린다
-  (`_idle`·`_show`, 12-16 사용자: 원래 움직이는 이모티콘이라 한 바퀴가 알맞다, 같은 동작 되풀이가 더 어색하다).
-  움직이는 그림은 파일에 든 길이 그대로 한 바퀴. 짧아도 되풀이하지 않고 끝에 멈춰 두지도 않는다.
+- 평소에는 집 자리에서 서기·딴짓 칸의 후보 전부를 섞어 한 그림씩 **두 바퀴쯤** 돌린다
+  (`_idle`·`_show`, 12-16 사용자: 한 바퀴는 너무 빨리 넘어가고 네 번씩 되풀이하는 것은 어색하다).
+  움직이는 그림은 파일에 든 길이 그대로 두 바퀴, 한 바퀴가 `LAP_LONG` 초 이상이면 한 바퀴, `LAP_SHORT` 초보다
+  짧으면 세 바퀴(`laps_of`). 늘 바퀴가 끝나는 자리에서 넘어가고 끝에 멈춰 두지도 않는다.
   효과를 구운 고정 그림은 효과 바퀴를 채워 `STILL_MIN`~`STILL_MAX` 초. 최근에 나온 절반은 피한다.
 - 볼거리(거닐기·밀기·인사·점프)는 1~2분에 하나만 나오고 곧 집으로 돌아온다(`_show_off`, 12-16 사용자:
   상호작용 없을 때는 더 간소하게). 팩의 「다음」은 바에서 안 쓴다(줄줄이 잇지 않는다). 상호작용·자리비움·
@@ -104,7 +105,8 @@ SPRING_DAMP = 0.7
 EVENT_MIN, EVENT_MAX = 0.9, 4.0
 FAINT_SEC = 2.8     # 기절해 제자리에서 비틀대는 시간 (헤롱 효과 한 바퀴)
 GIVEUP_SEC = 6.0    # 포기하고 축 처져 있는 시간 (그동안 눌러도 반응 안 함)
-STILL_MIN, STILL_MAX = 2.0, 3.0  # 효과를 구운 고정 그림 하나를 두는 시간 (움직이는 그림은 파일 길이대로 한 바퀴)
+STILL_MIN, STILL_MAX = 3.0, 4.0  # 효과를 구운 고정 그림 하나를 두는 시간
+LAP_LONG, LAP_SHORT = 2.5, 1.0   # 움직이는 그림: 한 바퀴가 이보다 길면 한 번 · 짧으면 세 번, 그 사이는 두 번
 IDLE = ("서기", "딴짓")         # 집 자리에서 늘 섞어 돌리는 동작
 # 평소 그림이 바뀔 때: 옛 그림 옅게 한 장 → 새 그림 옅게 한 장 (짙기). 몇 초마다 바뀌므로 짧게(12-16, 네 장이었다)
 FADE = (0.45, 0.55)
@@ -181,6 +183,11 @@ STYLE = {
 }
 
 
+def laps_of(cyc: float) -> int:
+    """움직이는 그림 한 바퀴가 `cyc` 초일 때 평소에 몇 바퀴 트나 (많아야 세 바퀴)."""
+    return 1 if cyc >= LAP_LONG else 3 if cyc < LAP_SHORT else 2
+
+
 class Buddy:
     def __init__(self, canvas: tk.Canvas, box: tuple[float, float, float, float],
                  name: str, max_w: int | None = None, root: str = pack.PACK_DIR):
@@ -203,6 +210,7 @@ class Buddy:
         self.frames: list = []
         self.loop_from = 0  # 다 돌면 여기로 되감는다 (쓰러짐은 누운 채로만 돈다)
         self._cut = 0  # 끝에서 이만큼은 돌 때 안 튼다 (꽈당의 일어나는 장면, 일어날 때만)
+        self._laps = 0  # 평소 그림이 앞으로 돌 바퀴 (`_show`). 마지막 바퀴가 되면 `_once` 로 바뀐다
         self._once = False  # 한 번만 틀고 마지막 장면에 멈춘다 (놀람·깡충)
         self._rising = False  # 꽈당에서 일어나는 중
         self._kapow: dict | None = None  # 꽈당하고 누워 있는 중: {"rise_at": 일어날 때·None}
@@ -751,9 +759,6 @@ class Buddy:
                       "drop": drop}
         if vx:
             self._face(1 if vx > 0 else -1)
-        if drop:  # 앉은 그림 그대로 내려온다
-            self.until = now + 3600
-            return
         self._play("허우적" if flail else "날아감", 3600, busy=True, restart=True)
 
     def _tossing(self, now: float) -> bool:
@@ -1093,7 +1098,7 @@ class Buddy:
     def _play_frames(self, motion: str, frames: list, seconds: float) -> None:
         """팩 후보가 아닌 장면(빙글·냠냠, 지금 그림을 돌리거나 굽은 것)을 튼다."""
         self.clip = None
-        self._once, self._rate = False, 1.0
+        self._once, self._rate, self._laps = False, 1.0, 0
         self.motion = motion
         self.frames = list(frames)
         self.loop_from = 0
@@ -1167,8 +1172,8 @@ class Buddy:
         self._walk_clip = None
         self._push_next = False
         self.until = max(self.until, now + 0.2)
-        if self._once and self.motion not in pack.INTERACT:  # 기다리는 동안 마지막 장면에 굳지 않게 이어 돌린다
-            self._once = False
+        if (self._once or self._laps) and self.motion not in pack.INTERACT:  # 마지막 장면에 굳지 않게 이어 돌린다
+            self._once, self._laps = False, 0
             self.loop_from = self._fade_n
 
     def _pick_look(self, motion: str) -> None:
@@ -1387,7 +1392,7 @@ class Buddy:
         """`once` 면 한 번만 틀고 마지막 장면에 멈춘다 (되감지 않는다)."""
         if clip != self.clip or motion != self.motion or restart:
             self._once, self._rising = once, False
-            self._rate = 1.0
+            self._rate, self._laps = 1.0, 0
             old_clip = self.clip
             old_fi = self.fi - self._fade_n
             self.clip, self.motion = clip, motion
@@ -1412,7 +1417,7 @@ class Buddy:
         return sum(ms for _, ms in real) / 1000 if len(real) > 1 else 0.0
 
     def _show(self, motion: str, clip: pack.Clip | None = None, fade: bool = True) -> None:
-        """평소 그림 하나를 한 바퀴만 튼다. 효과를 구운 고정 그림은 바퀴를 채워 `STILL_MIN`~`STILL_MAX` 초."""
+        """평소 그림 하나를 두 바퀴쯤(`laps_of`) 튼다. 효과를 구운 고정 그림은 바퀴를 채워 `STILL_MIN`~`STILL_MAX` 초."""
         if clip is None:
             clip = pack.pick_clip(self.name, motion, self.root, avoid=self._avoid(motion))
         if clip is None:
@@ -1422,16 +1427,24 @@ class Buddy:
         laps, sec = 1, cyc
         if cyc <= 0:  # 안 움직이는 그림
             sec = (STILL_MIN + STILL_MAX) / 2
-        elif self._baked(clip) and cyc < STILL_MAX:
+        elif not self._baked(clip):
+            laps = laps_of(cyc)
+            sec = laps * cyc
+        elif cyc < STILL_MAX:
             laps = math.ceil(STILL_MIN / cyc - 1e-6)
             if laps * cyc > STILL_MAX:
                 laps = 1
             sec = max(STILL_MIN, laps * cyc)
             self._rate = laps * cyc / sec  # 한 바퀴가 조금 모자라면 (숨쉬기 1.8초) 그만큼 느리게
-        if laps == 1 and self.frames:  # 넘어가는 틱에 첫 장면이 비치지 않게 마지막 장면에서 끝낸다
-            self._once = True
-            self.loop_from = len(self.frames) - 1
+        self._laps = laps
+        self._last_lap()
         self.until = self.now() + sec + self._fade_n * FADE_MS / 1000 / self._rate - 0.001
+
+    def _last_lap(self) -> None:
+        """마지막 바퀴에 들어섰으면 되감지 않는다 (넘어가는 틱에 첫 장면이 비치지 않게 마지막 장면에서 끝낸다)."""
+        if self._laps == 1 and self.frames:
+            self._laps, self._once = 0, True
+            self.loop_from = len(self.frames) - 1
 
     def _baked(self, clip: pack.Clip) -> bool:
         """효과를 구워 움직이는 고정 그림(또는 이어 붙이기)인가. 움직이는 그림 파일이면 거짓."""
@@ -1584,6 +1597,9 @@ class Buddy:
             self.fi += 1
             if self.fi >= end:
                 self.fi = self.loop_from if self.loop_from < len(self.frames) else 0
+                if self._laps > 1:
+                    self._laps -= 1
+                    self._last_lap()
             self.left_ms += self.frames[self.fi][1]
             moved = True
         return moved
