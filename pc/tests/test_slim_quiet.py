@@ -161,3 +161,59 @@ def test_width_and_spot_unchanged(tkroot, packdir):  # noqa: F811
         s.c.update_idletasks()
     assert with_char.width == claudi.width == 460 and with_char.right_w == claudi.right_w
     assert with_char.c.coords(with_char._slot_win) == claudi.c.coords(claudi._slot_win)
+
+
+# ---------------------------------------------------------------- 주기 고르기 (메인 화면 > 위젯 모양)
+def _pick(bar, sec, *scoped, notice=""):
+    """앱의 set_scoped_every 가 하는 대로: 스킨에 넣고 마지막 값을 다시 먹인다."""
+    bar.skin.set_scoped_every(sec)
+    bar.feed(*scoped, notice=notice)
+
+
+@pytest.mark.parametrize("sec, times", [(30, 120), (60, 60), (300, 12)])
+def test_chosen_period(tkroot, packdir, sec, times):  # noqa: F811
+    bar = Bar(tkroot, "slim")
+    _pick(bar, sec, ("Fable", 10.0))
+    assert bar.text == "Fable 10%"                         # 고르면 바로 한 번 보인다
+    got = bar.run(3600)
+    assert times * 4 <= got["Fable 10%"] <= times * 6      # 한 시간에 times 번, 5초쯤씩
+
+
+def test_always(tkroot, packdir):  # noqa: F811
+    bar = Bar(tkroot, "slim")
+    bar.feed(("Fable", 10.0))
+    bar.run(20)
+    assert bar.text == ""
+    _pick(bar, 0, ("Fable", 10.0))
+    assert set(bar.run(300)) == {"Fable 10%"}
+    _pick(bar, 60, ("Fable", 10.0))
+    assert bar.run(60)[""] >= 53
+
+
+def test_never_but_urgent_still_shows(tkroot, packdir):  # noqa: F811
+    bar = Bar(tkroot, "slim")
+    bar.feed(("Fable", 10.0))
+    assert bar.text == "Fable 10%"
+    _pick(bar, -1, ("Fable", 10.0))                        # 떠 있던 글자도 바로 걷힌다
+    assert bar.text == ""
+    bar.feed(("Fable", 12.0))                              # 값이 달라져도 안 뜬다
+    assert set(bar.run(600)) == {""}
+    bar.feed(("Fable", 12.0), notice="새 버전 0.67")
+    assert set(bar.run(120)) == {"새 버전 0.67"}
+    bar.feed(("Fable", 85.0))
+    assert set(bar.run(120)) == {"Fable 85%"}
+    bar.feed(("Fable", 12.0))
+    assert set(bar.run(120)) == {""}
+    for text, keep in (("연결 실패", True), ("눌러서 로그인 잇기", False)):
+        bar.skin.show_error(text, keep, "03:07")
+        assert set(bar.run(120)) == {text}
+
+
+@pytest.mark.parametrize("key, name", [("slim", None), ("mini", CHAR), ("mini", None)])
+def test_period_ignored_elsewhere(tkroot, packdir, key, name):  # noqa: F811
+    packdir["name"] = name
+    bar, plain = Bar(tkroot, key), Bar(tkroot, key)
+    assert not bar.skin.scoped_tunable()
+    _pick(bar, -1, ("Fable", 10.0), notice="시작 실패")
+    plain.feed(("Fable", 10.0), notice="시작 실패")
+    assert bar.run(300) == plain.run(300)
