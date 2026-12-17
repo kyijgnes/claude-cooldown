@@ -17,6 +17,9 @@
   `timeBeginPeriod(1)` 로 눈금을 1ms 로 당긴다(닫으면 되돌린다).
 - **포커스를 잃으면 멈춘다.** 딴 창을 누른 사이 혼자 달리다 부딪혀 있으면 억울하다.
 - 색은 테마(`P`)를 따르고, 밤(700점마다 12초)에는 판만 반대 테마로 뒤집는다(크롬과 같다).
+- **단계(12-18)**: 점수에 따라 하늘·풍경·땅·장애물 그림이 바뀐다(`dino.STAGES`, 사막→숲→설원→수정 동굴→
+  바닷속→우주, 2600점마다 다시). 판정은 선인장·새 칸 그대로다. 풍경은 달린 거리와 프레임만으로 그리고
+  (`_scenery`·`_soil`, 폰 `DinoBoard` 와 같은 식), 넘어가는 1.5초와 낮↔밤 1.5초 동안만 장을 따로 그려 섞는다.
 - **이펙트는 전부 여기 것이다**(규칙은 모른다). 판이 `Game.events` 에 적은 일을 걸음마다 읽어 먼지·파편·
   반짝이를 터뜨린다. 알갱이는 `MAX_PARTICLES` 를 넘지 않고(넘으면 오래된 것부터 버린다),
   캔버스는 매 프레임 통째로 지우므로 남는 도형이 없다. 색은 팔레트 칸 이름으로 들고 있다가 그릴 때 읽어
@@ -59,7 +62,6 @@ SHAKE = (22, 6)       # 부딪힘: 흔들리는 프레임 · 처음 폭(px). 폭
 OVER_TEXT = "GAME OVER"
 # 색 — 팔레트 칸 이름 하나, 또는 (칸, 칸, 섞는 정도). 새 색은 두지 않고 있는 칸을 섞어 쓴다.
 C_DUST = ("label", "bg", 0.15)     # 먼지
-C_FLASH = ("bg", "title", 0.14)    # 부딪힌 순간 판 바탕
 
 
 def _px(v: float) -> int:
@@ -115,6 +117,7 @@ class DinoBoard:
         self._idle = 0.0          # 기다림·부딪힘·멈춤으로 흐른 초 — `IDLE_EXIT` 넘으면 닫는다
         self._fine_timer = False
         self._close_hot = False   # ✕ 위에 마우스가 있다 (밝게 그린다)
+        self._sky = P.bg          # 지금 하늘색 (눈 파내기)
         self._hi_w = tkfont.Font(font=(NUM, 11)).measure("HI 00000")  # 보호막 표시를 그 왼쪽에
         # 이펙트 — 알갱이: [종류, x, y, vx, vy, 남은, 처음, 크기, 색, 중력]
         self._rng = random.Random(seed)
@@ -126,9 +129,6 @@ class DinoBoard:
         self._shake = (0, 0, 0)   # 남은 · 전체 · 폭
         self._over_k = 0          # 부딪히고(멎은 뒤) 흐른 프레임 — 글자가 떨어지는 박자
         self._pop = 0             # 점수 이정표에서 숫자가 커져 있을 남은 프레임
-        stars = random.Random(width)
-        self._stars = [(stars.randrange(8, max(9, width - 8)), stars.randrange(30, 84), stars.randrange(40))
-                       for _ in range(max(6, width // 50))]
         self._bind()
         self._timer_fine(True)
         self.c.bind("<Destroy>", lambda e: self.close() if e.widget is self.c else None)
@@ -327,7 +327,7 @@ class DinoBoard:
             cells = cells[:n]
         elif len(cells) > n:
             cells = r.sample(cells, n)
-        color = "label" if ob.kind == "bird" else "green"
+        color = self._ink(ob.look()[1][0])
         for x, y, w, _h in cells:
             self._spawn("sq", x + w / 2, y, r.uniform(-1.0, 4.5), -r.uniform(1.0, 5.0),
                         r.randint(28, 46), r.choice((2, 4, 4)), color, 0.4)
@@ -411,6 +411,210 @@ class DinoBoard:
             return other
         return _Mixed(P, other, mix)
 
+    def _ns(self) -> tuple[int, int, float]:
+        """단계 색의 자리 — (지금 테마, 밤에 뒤집힌 테마, 밤이 든 정도). 0 어두운 테마 · 1 밝은 테마."""
+        n0 = 0 if P.bg == DARK.bg else 1
+        return n0, 1 - n0, self.game.night_mix
+
+    def _ink(self, pair) -> str:
+        """단계 색 한 쌍 (어두운, 밝은) → 지금 색 (밤으로 넘어가는 중이면 섞어서)."""
+        n0, n1, mix = self._ns()
+        if mix <= 0:
+            return pair[n0]
+        if mix >= 1:
+            return pair[n1]
+        return _blend(pair[n0], pair[n1], mix)
+
+    def _backdrop(self) -> None:
+        """하늘·풍경·땅 — 단계가 바뀌는 중이면 두 단계를, 밤으로 넘어가는 중이면 두 테마를 섞는다."""
+        g, w = self.game, self.w
+        n0, n1, mix = self._ns()
+        layers = [(n0, 1.0)] if mix <= 0 else [(n1, 1.0)] if mix >= 1 else [(n0, 1.0), (n1, mix)]
+        cm = g.stage_mix
+        stages = [(g.stage, 1.0)] if cm >= 1 else [(g.stage_from, 1.0), (g.stage, cm)]
+        if len(layers) == 1 and len(stages) == 1:
+            self._scenery(dino.STAGES[g.stage], layers[0][0])
+        else:   # 장마다 따로 그려 섞는다 (넘어가는 1.5초 동안만)
+            out = None
+            for si, sw in stages:
+                one = None
+                for n, nw in layers:
+                    img = Image.new("RGB", (w, dino.H))
+                    keep, self._draw = self._draw, ImageDraw.Draw(img)
+                    try:
+                        self._scenery(dino.STAGES[si], n)
+                    finally:
+                        self._draw = keep
+                    one = img if one is None else Image.blend(one, img, nw)
+                out = one if out is None else Image.blend(out, one, sw)
+            self._img.paste(out)
+        # 땅: 새 땅은 오른쪽에서 달려 들어온다 (`stage_edge` 오른쪽이 새 단계)
+        edge = round(g.stage_edge) if g.stage != g.stage_from else 0
+        if edge > 0:
+            self._soil(dino.STAGES[g.stage_from], -10, edge)
+        self._soil(dino.STAGES[g.stage], edge if edge > 0 else -10, w + 10)
+
+    def _cell(self, cx, cy, color, n: int = 1) -> None:
+        u = dino.U
+        self._fill(cx * u, cy * u, (cx + n) * u, (cy + 1) * u, color)
+
+    def _disc(self, cx, cy, r, color, cut=None) -> None:
+        """도트 원 (칸 단위). `cut=(dx, dy)` 면 그만큼 비낀 원을 빼서 초승달로."""
+        for y in range(-r, r + 1):
+            for x in range(-r, r + 1):
+                if x * x + y * y > r * r + r * 0.6:
+                    continue
+                if cut and (x - cut[0]) ** 2 + (y - cut[1]) ** 2 <= r * r:
+                    continue
+                self._cell(cx + x, cy + y, color)
+
+    def _scenery(self, st, n: int) -> None:
+        """한 단계의 하늘 · 먼 풍경 · 구름 · 가까운 풍경 (n 0 어두운 · 1 밝은 테마). 폰 `DinoBoard.scenery` 와 같다."""
+        g, w, u = self.game, self.w, dino.U
+        dist, t = g.distance, g.t
+        key = st["key"]
+        sky, far, mid, glow = st["sky"][n], st["far"][n], st["mid"][n], st["glow"][n]
+        title = (DARK, LIGHT)[n].title
+        cols = w // u + 2
+        tile, base = dino.TILE, dino.BASE
+        self._fill(-10, 0, w + 10, dino.H, sky)
+        sx = round(w * 0.60 / u)                    # 해·달·행성 자리 (안 움직인다)
+        if (n == 0 and key in ("desert", "forest", "snow")) or key == "space":    # 별
+            for i, (xr, y, ph) in enumerate(dino.STARS[:40 if key == "space" else 16]):
+                x = xr * w // 1000 // 2 * 2
+                if (t // 20 + ph) % 5:
+                    self._fill(x, y, x + 2, y + 2, _blend(sky, title, 0.5 if i % 3 else 0.25))
+        if key in ("desert", "forest", "snow"):
+            if n:
+                self._disc(sx, 24, 8, glow)
+            else:
+                self._disc(sx, 23, 7, _blend(sky, "#e6edf3", 0.42), cut=(4, -3))
+        if key == "sea":                            # 비치는 빛줄기와 물결치는 수면
+            ray = _blend(sky, glow, 0.20 if n == 0 else 0.55)
+            for i in range(4):
+                x0 = (30 + i * 72) % (cols + 40)
+                for y in range(2, 50):
+                    self._cell(x0 - y // 2, y, ray, 5 + i % 2 * 4)
+            wave = _blend(sky, title, 0.22)
+            for c in range(cols):
+                self._cell(c, 1 + round(math.sin((c + t * 0.15) * 0.35) + 0.4), wave)
+        if key == "space":                          # 고리 달린 행성과 작은 달
+            ring = _blend(glow, title, 0.45)
+            for dx in range(-15, 16):               # 고리 뒤쪽
+                self._cell(sx + dx, 27 + round(-dx * 0.28 - 2.2 * math.sqrt(1 - (dx / 15.5) ** 2)), ring)
+            self._disc(sx, 27, 9, glow)
+            for y, x0, n2 in ((21, -4, 5), (24, 1, 6), (33, -5, 6)):
+                self._cell(sx + x0, y, _blend(glow, sky, 0.3), n2)
+            for dx in range(-15, 16):               # 고리 앞쪽
+                self._cell(sx + dx, 27 + round(-dx * 0.28 + 2.2 * math.sqrt(1 - (dx / 15.5) ** 2)), ring)
+            self._disc(round(w * 0.27 / u), 17, 3, mid)
+        # 먼 풍경: 달리는 속도의 0.1배
+        hs, off = dino.LAND[key][0], int(dist * 0.10 / u)
+        if key == "sea":                            # 고래
+            wx = (w * 0.42 - dist * 0.03) % (w + 120) - 60
+            self._art(dino.WHALE, wx, 46, mid)
+            self._art(dino.WHALE, wx, 46, sky, ch="o")
+        cap = _blend(far, "#ffffff", 0.16 if n == 0 else 0.75)
+        for c in range(cols):
+            k = (c + off) % tile
+            h = hs[k]
+            if h:
+                self._fill(c * u, (base - h) * u, c * u + u, dino.GROUND, far)
+            if key == "snow" and h > 18:            # 산꼭대기 눈
+                for y in range(max(0, min(h - 18 - k % 3, 9))):
+                    self._cell(c, base - h + y, cap)
+            if key == "cave":
+                self._fill(c * u, 0, c * u + u, dino.ROOF[0][k] * u, far)
+        # 구름: 사막 · 숲 · 설원 (자리는 판이 정한다)
+        if key in ("desert", "forest", "snow"):
+            cc = (DARK, LIGHT)[n].track if key == "desert" else _blend(mid, sky, 0.25)
+            for x, y in g.clouds:
+                self._art(dino.CLOUD, x, y, cc)
+        # 가까운 풍경: 0.25배
+        hs, off = dino.LAND[key][1], int(dist * 0.25 / u)
+        for c in range(cols):
+            k = (c + off) % tile
+            h = hs[k]
+            self._fill(c * u, (base - h) * u, c * u + u, dino.GROUND, mid)
+            if key == "cave":
+                self._fill(c * u, 0, c * u + u, dino.ROOF[1][k] * u, mid)
+                if k % 47 in (4, 5, 6):             # 벽에 박힌 수정 빛 (마름모)
+                    y = 36 + k // 47 * 7 % 20
+                    for dy in (-1, 0, 1) if k % 47 == 5 else (0,):
+                        self._cell(c, y + dy, glow)
+            if key == "sea" and (k % 29 < 2 or k % 43 == 9):   # 멀리 흔들리는 해초
+                for y in range(6 + k // 29 * 5 % 10):
+                    self._cell(c + round(math.sin(y * 0.7 + t * 0.06)), base - h - y, mid)
+        if key == "snow":                           # 내리는 눈
+            flake = _blend(sky, "#ffffff", 0.45) if n == 0 else "#a9c2da"
+            for xr, y, v in dino.FLAKES:
+                v /= 100
+                px = round((xr * w / 1000 - dist * 0.35 * v) % w)
+                py = round((y + t * v) % dino.GROUND)
+                self._fill(px, py, px + 2, py + 2, flake)
+        if key == "sea":                            # 공기 방울
+            col = _blend(sky, title, 0.30)
+            for xr, y in dino.BUBBLES:
+                px = round((xr * w / 1000 - dist * 0.3) % w)
+                py = round((y - t * 0.5) % (dino.GROUND - 12)) + 8
+                self._fill(px, py - 2, px + 2, py, col)
+                self._fill(px, py + 2, px + 2, py + 4, col)
+                self._fill(px - 2, py, px, py + 2, col)
+                self._fill(px + 2, py, px + 4, py + 2, col)
+
+    def _soil(self, st, x0: int, x1: int) -> None:
+        """땅 줄과 땅속 무늬 (x0~x1 만). 달리는 속도 그대로 흐른다."""
+        if x1 <= x0:
+            return
+        key, dist = st["key"], self.game.distance
+        line, dot = self._ink(st["line"]), self._ink(st["dot"])
+        self._fill(x0, dino.GROUND, x1, dino.H, self._ink(st["soil"]))
+        self._fill(x0, dino.GROUND - 1, x1, dino.GROUND + (1 if key in ("snow", "forest") else 0), line)
+
+        def bar(x, y, bw, color=dot, h=1):
+            a, c = max(x0, x), min(x1, x + bw)
+            if c > a:
+                self._fill(a, dino.GROUND + y, c, dino.GROUND + y + h, color)
+
+        span = dino.SOIL_SPAN * max(1, -(-(self.w + 60) // dino.SOIL_SPAN))
+        bits = dino.SOIL_BITS[key]
+        for i in range(len(bits) * span // dino.SOIL_SPAN):
+            dx, y, bw = bits[i % len(bits)]
+            x = round((i * dino.SOIL_SPAN / len(bits) + dx - dist) % span) - 30
+            if key == "desert":
+                bar(x, y, bw)
+            elif key == "forest":                   # 풀포기
+                if i % 2:
+                    for ddx, dy in ((0, 3), (4, 5), (8, 3)):
+                        bar(x + ddx, -dy, 2, line, dy)
+                bar(x, y + 2, bw)
+            elif key == "snow":
+                bar(x, y, 8 if i % 3 else 14)
+            elif key == "cave":                     # 갈라진 금
+                for ddx, dy, ww in ((0, 2, 2), (2, 4, 2), (4, 6, 6 if i % 2 else 2)):
+                    bar(x + ddx, dy, ww, dot, 2)
+            elif key == "sea":                      # 모래 물결
+                bar(x, y + 1, 10)
+                bar(x + 10, y + 2, 4)
+            elif i % 3 == 0:                        # 달 구덩이
+                bar(x + 2, 3, 14)
+                bar(x, 4, 2, dot, 2)
+                bar(x + 16, 4, 2, dot, 2)
+                bar(x + 2, 6, 14, line)
+            else:
+                bar(x, y + 2, bw)
+
+    def _look(self, ob) -> None:
+        """장애물 하나를 단계 그림으로 — 칸 글자마다 제 색, `o` 는 하늘색."""
+        rows, colors = ob.look()
+        inks = [self._ink(c) for c in colors]
+        for ch, ink in zip("#+*", inks):
+            for _rows, x, y, flip in ob.look_parts():
+                self._art(rows, x, y, ink, flip, ch)
+        if any("o" in r for r in rows):
+            for _rows, x, y, flip in ob.look_parts():
+                self._art(rows, x, y, self._sky, flip, "o")
+
     def draw(self) -> None:
         c, g, w = self.c, self.game, self.w
         pal = self._colors()
@@ -420,45 +624,32 @@ class DinoBoard:
             """색 — 팔레트 칸 이름, 또는 (칸, 칸, 섞는 정도). 한 프레임 안에서는 한 번만 계산한다."""
             got = cache.get(spec)
             if got is None:
-                got = cache[spec] = (getattr(pal, spec) if isinstance(spec, str)
+                got = cache[spec] = (spec if spec[0] == "#" else getattr(pal, spec) if isinstance(spec, str)
                                      else _blend(getattr(pal, spec[0]), getattr(pal, spec[1]), spec[2]))
             return got
 
         flash = self._flash > 0 and g.state == "over"
-        bg = col(C_FLASH) if flash else pal.bg
+        # 하늘색 — 단계가 넘어가는 중이면 두 단계 하늘을 섞는다(눈 파내기·캔버스 바탕)
+        sky = self._ink(dino.STAGES[g.stage]["sky"])
+        if g.stage_mix < 1:
+            sky = _blend(self._ink(dino.STAGES[g.stage_from]["sky"]), sky, g.stage_mix)
+        self._sky = bg = _blend(sky, pal.title, 0.14) if flash else sky
         if bg != self._bg:
             self._bg = bg
             c.configure(bg=bg)
         c.delete("txt")
-        self._draw.rectangle((0, 0, w, dino.H), fill=bg)
         # 흔들기 — 판(여기서 단추 앞까지)만 이만큼 밀어 그린다. 점수·단추는 가만히 둔다.
         left, total, amp = self._shake
         if left > 0 and self._freeze <= 0:
             a = amp * left / total
             self._off = (round(self._rng.uniform(-a, a)), round(self._rng.uniform(-a, a) * 0.6))
-        # 밤하늘 별 — 밤이 든 만큼만 떠오르고, 제각기 깜빡인다
-        mix = g.night_mix
-        if mix > 0:
-            star = _blend(pal.bg, pal.title, 0.55 * mix)
-            for x, y, phase in self._stars:
-                if (g.t // 20 + phase) % 5:
-                    self._fill(x, y, x + 2, y + 2, star)
-        # 구름 — 판보다 흐리게, 제일 뒤에
-        for x, y in g.clouds:
-            self._art(dino.CLOUD, x, y, pal.track)
-        # 땅 — 선 하나와 흘러가는 자갈 (흔들릴 때 끝이 안 비게 양옆으로 넉넉히)
-        self._fill(-10, dino.GROUND - 1, w + 10, dino.GROUND, pal.label)
-        for x, depth, pw in g.pebbles:
-            xi = round(x)
-            self._fill(xi, dino.GROUND + depth, xi + pw, dino.GROUND + depth + 1, pal.faint)
-        # 장애물
+        # 하늘·풍경·땅 (단계 그림). 부딪힌 순간은 판 전체가 한 번 번쩍인다.
+        self._backdrop()
+        if flash:
+            self._img.paste(Image.blend(self._img, Image.new("RGB", self._img.size, pal.title), 0.14))
+        # 장애물 — 단계 그림 (판정은 선인장·새 칸 그대로)
         for ob in g.obstacles:
-            color = pal.label if ob.kind == "bird" else pal.green
-            for art, x, y, flip in ob.parts():
-                self._art(art, x, y, color, flip)
-                if ob.kind == "bird":
-                    ex, ey = dino.BIRD_EYE[ob.frame % 2]
-                    self._cells(((ex, ey),), x, y, bg)
+            self._look(ob)
         # 공룡: 부딪히면 뒤로 움찔한다.
         pose = g.pose
         dx, dy = dino.DINO_X, g.dino_y
@@ -529,10 +720,11 @@ class DinoBoard:
             y1 = y0 + 1
         self._draw.rectangle((x0, y0, x1 - 1, y1 - 1), fill=color)
 
-    def _art(self, rows, x, y, color, flip=False) -> None:
-        """도트 그림 한 장 — 줄마다 이어진 칸을 한 덩이로. 칸이 정수 픽셀에 맞게 한 번만 반올림."""
+    def _art(self, rows, x, y, color, flip=False, ch="#") -> None:
+        """도트 그림 한 장 — 줄마다 이어진 칸을 한 덩이로. 칸이 정수 픽셀에 맞게 한 번만 반올림.
+        `ch` 를 주면 그 글자 칸만(단계 그림의 `+`·`*`·`o`)."""
         bx, by = round(x), round(y)
-        for rx, ry, rw, rh in dino._art_runs(rows, flip):
+        for rx, ry, rw, rh in dino._art_runs(rows, flip, ch):
             self._fill(bx + rx, by + ry, bx + rx + rw, by + ry + rh, color)
 
     def _burst(self, cx, cy, k: int, color) -> None:

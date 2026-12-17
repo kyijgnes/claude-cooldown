@@ -101,4 +101,4 @@ def test_dino_rules_have_no_items():
         seen.update(e[0] for e in g.events)
         g.events.clear()
     assert g.score > 300
-    assert seen <= {"jump", "land", "crash", "score"}
+    assert seen <= {"jump", "land", "crash", "score", "stage"}   # stage: 단계 그림 바뀜 (12-18)

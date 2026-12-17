@@ -18,6 +18,8 @@
   · 새는 높이가 셋(`BIRD_LIFTS`) — 낮은 것은 뛰어넘고, 가운데는 숙이거나 뛰고, 높은 것은 지나간다.
     폰은 가운데를 뺀 둘(`BIRD_LIFTS_TOUCH`, `touch=True`) — 크롬도 휴대폰에선 그렇다.
 - 크롬에 없는 것(11-11): 낮↔밤이 1.5초에 걸쳐 서서히 바뀐다(`night_mix`).
+- 크롬에 없는 것(12-18): 점수에 따라 **배경·장애물 그림만** 여섯 단계로 바뀐다(`STAGES`, 2600점마다 다시).
+  판정은 선인장·새 칸 그대로이고 난수도 안 쓴다. 풍경 높이 표·흩뿌린 자리(`LAND`·`STARS`…)도 여기 있다.
   ★ 보호막·날개 아이템(11-11~12)은 v0.71 에서 뺐다(쓰는 사람 지시, PC·폰 둘 다). 되살리지 말 것.
 - 그리는 쪽이 이펙트를 터뜨릴 수 있게 판에서 일어난 일을 `Game.events` 에 적는다(뛰기·착지·부딪힘…).
 - 한 걸음(`step`)이 1/60초다. 그리는 쪽은 흐른 시간만큼 `step` 을 불러 맞춘다.
@@ -28,6 +30,7 @@
 
 from __future__ import annotations
 
+import math
 import random
 
 # ---------------------------------------------------------------- 판
@@ -270,8 +273,9 @@ RESTART = (
 )
 
 
-def runs(rows: tuple[str, ...], flip: bool = False) -> list[tuple[int, int, int, int]]:
+def runs(rows: tuple[str, ...], flip: bool = False, ch: str = "#") -> list[tuple[int, int, int, int]]:
     """도트 표를 **줄마다 이어진 칸 덩이**로 — `(x, y, w, h)` px. 그리기와 충돌이 같이 쓴다.
+    `ch` 를 주면 그 글자 칸만(단계 그림의 둘째·셋째 색 `+`·`*`, 눈 `o`).
 
     한 칸씩 그리면 도형이 세 배다. 경계 식이 같으므로 그림은 한 픽셀도 안 달라진다."""
     out = []
@@ -282,11 +286,11 @@ def runs(rows: tuple[str, ...], flip: bool = False) -> list[tuple[int, int, int,
             line = line[::-1]
         c = 0
         while c < width:
-            if line[c] != "#":
+            if line[c] != ch:
                 c += 1
                 continue
             n = 1
-            while c + n < width and line[c + n] == "#":
+            while c + n < width and line[c + n] == ch:
                 n += 1
             out.append((c * U, r * U, n * U, U))
             c += n
@@ -317,11 +321,295 @@ KINDS = {
 }
 
 
+# ---------------------------------------------------------------- 단계 (12-18, 그림만 바뀐다)
+# 점수에 따라 배경과 장애물 **그림만** 바뀐다. 속도·판정·조작·히트박스는 그대로다:
+# 장애물 판정은 늘 `KINDS` 의 선인장·새 칸으로 보고(`Obstacle.parts`), 단계 그림은 보이기만 한다(`Obstacle.look`).
+# 사막 0 · 숲 250 · 설원 600 · 수정 동굴 1000 · 바닷속 1500 · 우주 2000, 2600 점에 사막으로 돌아가 다시 돈다.
+# 넘어가기: 새 땅이 오른쪽에서 달리는 속도로 들어오고(`stage_edge`) 하늘·풍경은 1.5초에 걸쳐 섞인다(`stage_mix`).
+# 이미 나온 장애물은 나올 때의 단계 그림을 끝까지 쓴다(`Obstacle.stage`).
+# 그림 칸: `#` 주색 · `+` 둘째 색 · `*` 셋째 색 · `o` 하늘색으로 파낸 눈. 색은 (어두운 테마, 밝은 테마).
+STAGE_LOOP = 2600       # 이 점수마다 사막부터 다시
+STAGE_FADE = 90         # 하늘·풍경이 이만큼(1.5초)에 걸쳐 섞인다 (낮↔밤과 같다)
+
+
+def _art(text: str) -> tuple[str, ...]:
+    return tuple(text.split())
+
+
+MUSHROOM = _art("""
+..####.. .######. ##**#### ##**##*# ######## ####**## #*##**## ######## .++++++.
+..++++.. ..++++.. ..++++.. ..++++.. ..++++.. ..++++.. .++++++. .++++++.""")
+SAPLING = _art("""
+...##... .######. .###*##. ######## ##*##### ######## #####*## ######## .######. .######.
+...++... ...++.+. ...++++. ...+++.. ...++... ...++... ..++++..""")
+PINE = _art("""
+.....##..... .....##..... ....####.... ....###*.... ...######... ...#####*... ..########..
+....####.... ...######... ...#####*... ..######**.. ..########.. .##########.
+....####.... ...######... ..#######*.. ..######**.. .########**. .##########. ############
+##.######.## .....++..... .....++..... .....++..... ....++++....""")
+BEE = (_art("""
+.........++++......... ........+++++++....... ........+++++++....... .........+++++........
+...####.#**##**#...... ..##o####**##**##..... ..##o####**##**####... ..#######**##**##.....
+...####.#**##**#...... .........*...*........"""), _art("""
+...................... ...................... ...................... ......................
+...####.#**##**#...... ..##o####**##**##..... ..##o####+++++*####... ..#######+++++++#.....
+...####.#+++++++...... ..........+++++......."""))
+
+SNOWMAN = _art("""
+..****.. ..****.. .******. ..####.. .######. .#o##o#. .######. .++++++. .+####+. .#####++
+######## ###oo### ######## ###oo### ######## ######## .######.""")
+SNOWTREE = _art("""
+...++... ...++... ..++++.. ..+##+.. .++##++. ..####.. ..++++.. .++##++. ++####++ ..####..
+..++++.. .++##++. ++####++ ######## ...**... ...**... ..****..""")
+ICE = _art("""
+.....#...... .....#...... .....##..... ....+##..... ....+##..... ....+###.... ....+###....
+....+###.... .#..+###.... .#..+####... .##.+####... +##.+####.#. +##.+####.#. +##.+####.##
++##.+####+## +###+####+## +###+####+## +###+####+## +###+####+## +###+####+## +###+####+##
++###+####+## +###+####+## +########### ############""")
+PENGUIN = (_art("""
+............##........ ...........###........ ..........###......... ...###...####.........
+..#####.##########.... .*#o##############*... **##++#############*.. ...#+++++########.*...
+....++++++++++##...... ......++++++.........."""), _art("""
+...................... ...................... ...................... ...###................
+..#####.##########.... .*#o##############*... **##++#############*.. ...#+++++###+####.*...
+....+++++###++##...... ..........###........."""))
+
+CRYSTAL_S = _art("""
+...##... ...+#... ..++##.. ..++##.. ..++##.. ..++##.. ..++##.# ..++##.# #.++##+# #+++##+#
+#+++##+# #+++##+# #+++##+# #+++##+# #+++##+# #+++#### ########""")
+STALAG = _art("""
+...#.... ...#.... ...##... ...##... ..+##... ..+##... ..+###.. ..+###.. ..+###.. .++###..
+.+#####. .+###+#. .+#####. .+#####. ++###### ++##+### ########""")
+CRYSTAL_L = _art("""
+......##.... .....+##.... .....+##.... ....++###... ....++###... ....++###... ....++###...
+....++###... ....++###... .#..++###... .#..++###... ++#.++###... ++#.++###.#. ++#.++###+##
+++#.++###+## ++#.++###+## ++#+++###+## ++#+++###+## ++#+++###+## ++#+++###+## ++#+++###+##
+++#+++###+## ++#+++###+## ++##++###### ############""")
+BAT = (_art("""
+#....................# ##.......#..#.......## +##......####......##+ ++###...######...###++
++++####.#o##o#.####+++ .+++##############+++. ..++++##########++++.. ....++.########.++....
+.........####......... ..........##.........."""), _art("""
+...................... .........#..#......... .........####......... ........######........
+....#####o##o#####.... ..##################.. .###++##########++###. .#+++..########..+++#.
+##+.......##.......+## #....................#"""))
+
+CORAL = _art("""
+.#....#. ##....#. ##.#..## ##.#..## ##.##.#. .####.#. ..###.## #..##.## ##.##.#. .####.#.
+..#####. ...###.. ...##... ...##... ...##... ..+##+.. .++##++.""")
+KELP = _art("""
+..#..... ..##.... ...##... ...##.+. ..##..++ .##....+ .##...++ ..##.++. ...##++. ...##++.
+..##..++ .##...++ .##..++. ..##.++. ..##++.. ...##+.. ..####..""")
+ANCHOR = _art("""
+....####.... ....#..#.... ....#..#.... ....####.... .....##..... .##########. .##########.
+.....#+..... .....#+..... .....#+..... .....#+..... .....#+..... .....#+..... .....#+.....
+.....#+..... .....#+..... #....#+....# ##...#+...## ###..#+..### .##..#+..##. .###.#+.###.
+..########.. ...######... ....####.... .....##.....""")
+FISH = (_art("""
+........+++........... .......+++++.......... .....#########......## ...####+####+###...###
+..##o##+####+####.###. .######+####+########. ..#####+####+####.###. ...####+####+###...###
+.....#########......## ........+++..........."""), _art("""
+...................... ........++++.......... .....#########........ ...####+####+###..##..
+..##o##+####+####.##.. .######+####+#######.. ..#####+####+####.##.. ...####+####+###..##..
+.....#########........ .......+++............"""))
+
+ALIEN = _art("""
+*......* .*....*. ..*..*.. ..####.. .######. ######## #oo##oo# #oo##oo# ######## .######.
+..####.. .######. #.####.# #.####.# ..####.. ..#..#.. .##..##.""")
+ANTENNA = _art("""
+...**... ...**... ...++... #......# ##.++.## ###++### .######. ..####.. ...++... ...++...
+..+..+.. ..++++.. ..+..+.. .+....+. .++++++. .+....+. ########""")
+ROCKET = _art("""
+.....++..... .....++..... ....++++.... ....++++.... ...++++++... ...######... ..########..
+..########.. ..###**###.. ..##****##.. ..##****##.. ..###**###.. ..########.. ..########..
+..########.. .+########+. ++########++ ++########++ ++########++ ++########++ ++.######.++
+++.++++++.++ ++..++++..++ +...++++...+ +..........+""")
+UFO = (_art("""
+.........++++......... .......++++++++....... ......++oo++oo++...... ......++++++++++......
+...################... .####################. ##*####**####**####*## .####################.
+....##############.... ........######........"""), _art("""
+.........++++......... .......++++++++....... ......++oo++oo++...... ......++++++++++......
+...################... .####################. ####**####**####**#### .####################.
+....##############.... ........######........"""))
+
+
+def _eyed(rows, cells):
+    """눈 칸을 `o` 로 파 넣는다."""
+    g = [list(r) for r in rows]
+    for c, r in cells:
+        g[r][c] = "o"
+    return tuple("".join(r) for r in g)
+
+
+BIRD_LOOK = tuple(_eyed(b, (e,)) for b, e in zip(BIRD, BIRD_EYE))   # 사막 새 (눈까지 그림표에)
+
+# sky 하늘 · far 먼 풍경 · mid 가까운 풍경 · soil 땅속 · line 땅 줄 · dot 땅 무늬 · glow 해·달·행성·빛
+# ground: (이름, 그림, 칸 색들) — 폭 8 은 `cactus` 자리, 폭 12 는 `cactus_big` 자리. fly: `bird` 자리 두 장.
+STAGES = (
+    dict(key="desert", name="사막", at=0,
+         sky=("#15171c", "#f3f5f7"), far=("#211f21", "#ebe5db"), mid=("#2b2625", "#e2d7c6"),
+         soil=("#15171c", "#f3f5f7"), line=("#8b949e", "#57606a"), dot=("#7d8590", "#616a75"),
+         glow=("#3a3428", "#f3dfae"),
+         ground=[("선인장", CACTUS_S, (("#3fb950", "#1a7f37"),)),
+                 ("큰 선인장", CACTUS_L, (("#3fb950", "#1a7f37"),))],
+         fly=("새", BIRD_LOOK, (("#8b949e", "#57606a"),))),
+    dict(key="forest", name="숲", at=250,
+         sky=("#111a17", "#eff6ef"), far=("#19261f", "#dcead9"), mid=("#213228", "#c9dfc8"),
+         soil=("#18241d", "#dbe9d6"), line=("#5f9a6c", "#3c7a4c"), dot=("#4c7d58", "#6fa67a"),
+         glow=("#2c4433", "#f3eaa6"),
+         ground=[("버섯", MUSHROOM, (("#ff5c61", "#cf222e"), ("#c9bda8", "#8d7b5f"), ("#ffe3d6", "#ffe9dd"))),
+                 ("어린 나무", SAPLING, (("#63c96a", "#2c8f3f"), ("#b08a5e", "#80592f"), ("#a5e6a0", "#79c47c"))),
+                 ("전나무", PINE, (("#35a564", "#17704a"), ("#b08a5e", "#80592f"), ("#6fd195", "#4fa67c")))],
+         fly=("벌", BEE, (("#e3b341", "#c48a00"), ("#aebdc9", "#8fa3b3"), ("#5a4410", "#4a3500")))),
+    dict(key="snow", name="설원", at=600,
+         sky=("#131a25", "#edf3fa"), far=("#1d2838", "#d8e4f0"), mid=("#2a384c", "#c6d7e8"),
+         soil=("#26344a", "#d3e1ee"), line=("#a9c3de", "#6688a8"), dot=("#4d6480", "#a3bdd5"),
+         glow=("#4b6280", "#fff3cf"),
+         ground=[("눈사람", SNOWMAN, (("#e6edf3", "#7f9db9"), ("#ff5c61", "#cf222e"), ("#8b9db3", "#33475c"))),
+                 ("눈 덮인 나무", SNOWTREE, (("#3f9d86", "#1f7563"), ("#dbe8f4", "#93b3cf"), ("#b08a5e", "#80592f"))),
+                 ("얼음 기둥", ICE, (("#5fb4ea", "#2f82bd"), ("#c3e7ff", "#85c0e6")))],
+         fly=("펭귄", PENGUIN, (("#7f93ab", "#2f4054"), ("#eef4fa", "#a9bfd3"), ("#e3b341", "#d08a00")))),
+    dict(key="cave", name="수정 동굴", at=1000,
+         sky=("#16131d", "#f3f0f7"), far=("#211c2c", "#e3dbec"), mid=("#2d263b", "#d2c6e0"),
+         soil=("#261f33", "#dcd2e7"), line=("#8f80a8", "#6d5c87"), dot=("#5e5078", "#a796c0"),
+         glow=("#6a4fa3", "#b493ea"),
+         ground=[("수정", CRYSTAL_S, (("#9a6cf0", "#7646cf"), ("#d3bbff", "#b391ee"))),
+                 ("돌기둥", STALAG, (("#9c8f90", "#75666a"), ("#c9bdb8", "#a39393"))),
+                 ("큰 수정", CRYSTAL_L, (("#3fb3c4", "#14808f"), ("#a8ecf2", "#62bcc8")))],
+         fly=("박쥐", BAT, (("#b7a5d6", "#4d3d68"), ("#7a6a98", "#8a78a8")))),
+    dict(key="sea", name="바닷속", at=1500,
+         sky=("#0d1a25", "#e6f4f9"), far=("#132937", "#cde7f0"), mid=("#1a3748", "#b4dae7"),
+         soil=("#22343a", "#ece3c8"), line=("#6fa3b0", "#4b8496"), dot=("#50737a", "#c4b588"),
+         glow=("#2f5f78", "#ffffff"),
+         ground=[("산호", CORAL, (("#ff7aa8", "#cc2f6d"), ("#a8536f", "#e08bae"))),
+                 ("해초", KELP, (("#3fb950", "#1a7f37"), ("#2a8a58", "#58ad6f"))),
+                 ("닻", ANCHOR, (("#a7b4c2", "#4e5d6d"), ("#6c7a88", "#8797a6")))],
+         fly=("물고기", FISH, (("#f0b43c", "#cf7d00"), ("#fbe3a6", "#8a4e00")))),
+    dict(key="space", name="우주", at=2000,
+         sky=("#0e0d17", "#efeff8"), far=("#1b1a2b", "#dcdced"), mid=("#28263d", "#cacae1"),
+         soil=("#232136", "#d8d8ea"), line=("#9a98bd", "#65638c"), dot=("#4c4a6c", "#aeadcb"),
+         glow=("#4a4272", "#c3b8ea"),
+         ground=[("외계인", ALIEN, (("#7fd65a", "#3f8f1f"), ("#7fd65a", "#3f8f1f"), ("#e3b341", "#b27a00"))),
+                 ("안테나", ANTENNA, (("#c2cad4", "#5c6580"), ("#858db0", "#8d93b4"), ("#ff5c61", "#cf222e"))),
+                 ("로켓", ROCKET, (("#d5dbe6", "#75809a"), ("#ff5c61", "#cf222e"), ("#58b9e8", "#bfe6fa")))],
+         fly=("비행접시", UFO, (("#9aa6c4", "#555f80"), ("#6fd6d0", "#2c9d98"), ("#ffd75e", "#ffd75e")))),
+)
+
+
+def stage_of(score: int) -> int:
+    """점수가 든 단계 번호 (`STAGES` 의 자리). 2600 점마다 처음으로."""
+    s = score % STAGE_LOOP
+    at = 0
+    for i, st in enumerate(STAGES):
+        if s >= st["at"]:
+            at = i
+    return at
+
+
+def _stage_slots(st) -> tuple[list, tuple]:
+    """단계의 땅 그림을 판정 틀로 가른다 — (작은 것들, 큰 것)."""
+    small = [(a, c) for _n, a, c in st["ground"] if size(a) == size(CACTUS_S)]
+    big = [(a, c) for _n, a, c in st["ground"] if size(a) == size(CACTUS_L)]
+    return small, big[0]
+
+
+for _st in STAGES:   # 크기 틀 검사: 그림만 바뀌므로 지금 선인장·새와 크기가 똑같아야 한다
+    _small, _big = _stage_slots(_st)
+    assert _small and len(_small) + 1 == len(_st["ground"]), _st["key"]
+    for _nm, _a, _ in _st["ground"]:
+        assert len({len(r) for r in _a}) == 1, (_nm, [len(r) for r in _a])
+    for _a in _st["fly"][1]:
+        assert size(_a) == size(BIRD[0]) and len({len(r) for r in _a}) == 1, _st["fly"][0]
+    _st["small"], _st["big"] = _small, _big
+
+# ---------------------------------------------------------------- 단계 풍경 (그리는 쪽이 같이 쓴다)
+# 풍경은 달린 거리(`distance`)와 프레임(`t`)만으로 그린다(규칙은 모른다). 높이 표와 흩뿌린 자리는 여기서
+# 한 번 뽑아 두고 PC·폰이 같은 표를 쓴다(폰은 생성기가 `DinoSpec` 으로 옮긴다).
+TILE = 400                      # 풍경 한 장의 길이 (칸) = 800px, 판보다 길어 되풀이가 한 화면에 안 보인다
+BASE = (GROUND - 1) // U        # 풍경 아래끝 (칸)
+
+
+def _humps(seed, n, hmin, hmax, wmin, wmax, shape):
+    """봉우리를 이어 붙인 높이 표 (칸). 끝과 처음이 이어진다."""
+    rng, hs = random.Random(seed), [0] * TILE
+    for i in range(n):
+        c, h, w = (i + rng.uniform(0.2, 0.8)) * TILE / n, rng.uniform(hmin, hmax), rng.uniform(wmin, wmax)
+        for dx in range(-int(w), int(w) + 1):
+            k = (int(c) + dx) % TILE
+            hs[k] = max(hs[k], round(h * shape(abs(dx) / w)))
+    return hs
+
+
+def _ROUND(t): return math.sqrt(max(0.0, 1 - t * t))                          # noqa: E704 둥근 덤불·바위
+def _PEAK(t): return max(0.0, 1 - t)                                          # noqa: E704 뾰족한 산
+def _SOFT(t): return (math.cos(math.pi * min(1, t)) + 1) / 2                  # noqa: E704 모래언덕
+def _MESA(t): return 1.0 if t < 0.55 else 0.72 if t < 0.7 else 0.35 if t < 0.85 else 0.12   # noqa: E704 탁자 바위
+def _SPIRE(t): return max(0.0, 1 - t) ** 1.6                                  # noqa: E704 돌기둥
+
+
+def _pines(seed, n, hmin, hmax):
+    """전나무 줄: 층층이 벌어지는 톱니."""
+    rng, hs = random.Random(seed), [0] * TILE
+    for i in range(n):
+        c, h = int((i + rng.uniform(0.1, 0.9)) * TILE / n), rng.randint(hmin, hmax)
+        half = max(3, round(h * 0.34))
+        for dx in range(-half, half + 1):
+            k = (c + dx) % TILE
+            hs[k] = max(hs[k], round(h * (1 - abs(dx) / (half + 1))) + (abs(dx) % 2))
+    return hs
+
+
+def _maxed(*hs):
+    return [max(v) for v in zip(*hs)]
+
+
+LAND = {   # 단계마다 (먼 풍경, 가까운 풍경)
+    "desert": (_humps(5, 5, 14, 25, 18, 34, _MESA), _humps(8, 7, 4, 9, 40, 60, _SOFT)),
+    "forest": (_humps(3, 26, 15, 26, 9, 16, _ROUND), _pines(4, 26, 9, 19)),
+    "snow": (_humps(11, 8, 20, 38, 34, 52, _PEAK), _maxed(_humps(2, 8, 4, 8, 40, 60, _SOFT), _pines(9, 11, 7, 13))),
+    "cave": (_humps(6, 17, 10, 30, 8, 17, _SPIRE), _humps(7, 22, 5, 14, 5, 12, _SPIRE)),
+    "sea": (_humps(12, 10, 8, 20, 18, 34, _ROUND), _humps(13, 17, 3, 8, 8, 18, _ROUND)),
+    "space": (_humps(21, 7, 8, 18, 30, 48, _SOFT), _humps(22, 15, 2, 7, 8, 20, _ROUND)),
+}
+ROOF = (_humps(31, 19, 8, 22, 7, 15, _SPIRE), _humps(32, 24, 3, 11, 5, 10, _SPIRE))   # 동굴 천장
+
+WHALE = _art("""
+..........................#...#.
+..........................##.##.
+......##########...........###..
+...################.......###...
+..####################...###....
+.##########################.....
+.#########################......
+.o#######################.......
+.######################.........
+..###################...........
+....##############..............
+........####....................""")
+
+_rng = random.Random(77)   # 별: (가로 천분율, y, 깜빡임 박자). 우주는 40 개, 나머지는 앞 16 개
+STARS = tuple((_rng.randrange(1000), _rng.randrange(6, 92, 2), _rng.randrange(5)) for _ in range(40))
+_rng = random.Random(9)    # 눈송이: (가로 천분율, y, 떨어지는 빠르기 %)
+FLAKES = tuple((_rng.randrange(1000), _rng.randrange(GROUND), _rng.randrange(40, 91)) for _ in range(34))
+BUBBLES = tuple((_rng.randrange(1000), _rng.randrange(GROUND)) for _ in range(12))   # 공기 방울
+# 땅속 무늬: 단계마다 34 개 (밀림 0~14, 깊이, 폭). 720px 마다 되풀이
+SOIL_SPAN = 720
+SOIL_BITS = {}
+for _st in STAGES:
+    _rng = random.Random(40 + len(_st["key"]))
+    SOIL_BITS[_st["key"]] = tuple((_rng.randrange(15), _rng.choice((2, 4, 6)), _rng.choice((2, 2, 4)))
+                                  for _ in range(34))
+del _rng, _st, _small, _big, _nm, _a
+
+
+
 class Obstacle:
     """판 위의 장애물 하나(선인장 여럿이 붙은 무리도 하나다)."""
 
-    def __init__(self, kind: str, x: float, count: int, lift: int, wobble: float, gap: int):
+    def __init__(self, kind: str, x: float, count: int, lift: int, wobble: float, gap: int,
+                 stage: int = 0, variant: int = 0):
         self.kind = kind
+        self.stage = stage       # 나올 때의 단계 — 단계가 바뀌어도 이 그림으로 지나간다
+        self.variant = variant   # 단계에 작은 그림이 둘이면 어느 것 (번갈아)
         self.x = x
         self.count = count       # 붙어 나온 개수 (새는 늘 1)
         self.lift = lift         # 그림 아래끝이 땅에서 뜬 높이 (새만)
@@ -345,6 +633,22 @@ class Obstacle:
         for i in range(self.count):
             yield art, self.x + i * self.one_w, self.y, i % 2 == 1
 
+    def look(self) -> tuple[tuple[str, ...], tuple]:
+        """보이는 그림과 칸 색들 — 단계 그림이다(판정은 `parts` 의 선인장·새 칸으로 본다)."""
+        st = STAGES[self.stage]
+        if self.kind == "bird":
+            frames, colors = st["fly"][1], st["fly"][2]
+            return frames[self.frame % len(frames)], colors
+        if self.kind == "cactus":
+            return st["small"][self.variant % len(st["small"])]
+        return st["big"]
+
+    def look_parts(self):
+        """그릴 조각들 — `(그림 표, x, y, 뒤집기)`. `parts` 와 자리·뒤집기가 같다."""
+        rows, _ = self.look()
+        for i in range(self.count):
+            yield rows, self.x + i * self.one_w, self.y, i % 2 == 1
+
     def hit_runs(self):
         for art, x, y, flip in self.parts():
             for rx, ry, rw, rh in _art_runs(art, flip):
@@ -354,10 +658,10 @@ class Obstacle:
 _RUN_CACHE: dict = {}
 
 
-def _art_runs(art, flip):
-    key = (id(art), flip)
+def _art_runs(art, flip, ch="#"):
+    key = (id(art), flip, ch)
     if key not in _RUN_CACHE:
-        _RUN_CACHE[key] = runs(art, flip)
+        _RUN_CACHE[key] = runs(art, flip, ch)
     return _RUN_CACHE[key]
 
 
@@ -368,7 +672,7 @@ class Game:
     `step()` 한 번이 1/60초. 그리는 쪽은 `pose`·`dino_y`·`obstacles`·`clouds`·`score`… 를 읽는다.
 
     `events` 는 판에서 방금 일어난 일 — 그리는 쪽이 걸음마다 읽고 비운다(이펙트용, 규칙은 안 읽는다):
-    `("jump",)` · `("land", 떨어지던 속도)` · `("crash", 장애물, x, y)` · `("score", 점수)`.
+    `("jump",)` · `("land", 떨어지던 속도)` · `("crash", 장애물, x, y)` · `("score", 점수)` · `("stage", 단계)`.
     """
 
     def __init__(self, seed: int | None = None, best: int = 0, touch: bool = False,
@@ -406,6 +710,11 @@ class Game:
         self.next_blink = self.rng.randint(*BLINK_EVERY)
         self.new_best = False
         self.hit_xy = (0.0, 0.0)   # 마지막으로 부딪힌 자리 (판 좌표)
+        self.stage = 0             # 지금 단계 (`STAGES` 자리) — 그림만 바뀐다
+        self.stage_from = 0        # 넘어오기 전 단계 (섞는 동안 뒤에 그린다)
+        self.stage_k = STAGE_FADE  # 단계가 바뀌고 흐른 프레임
+        self.stage_edge = 0.0      # 새 땅이 시작되는 x — 오른쪽 끝에서 달리는 속도로 들어온다
+        self.made = 0              # 지금까지 나온 장애물 수 (작은 그림 번갈아 쓰기, 난수를 안 쓴다)
         self.clouds: list[list[float]] = [[self.rng.uniform(self.w * 0.3, self.w), self.rng.uniform(*CLOUD_SKY)]]
         self.cloud_gap = self.rng.uniform(*CLOUD_GAP)
         # 땅의 자갈 — (x, 땅 아래 깊이, 폭). 흘러가다 왼쪽으로 빠지면 오른쪽에서 다시 나온다.
@@ -477,6 +786,7 @@ class Game:
         if self.speed < SPEED_MAX:
             self.speed = min(SPEED_MAX, self.speed + ACCEL)
         self.distance += self.speed
+        self._step_stage()
         self._step_obstacles()
         self._step_scenery()
         before = self.flash_score
@@ -494,6 +804,19 @@ class Game:
         if hit is not None:
             self._crash()
             self._say("crash", hit, *self.hit_xy)
+
+    def _step_stage(self) -> None:
+        """단계 넘어가기 — 장애물보다 먼저 봐서, 바뀐 걸음에 나오는 장애물부터 새 그림이다."""
+        if self.stage_edge > 0:
+            self.stage_edge = max(0.0, self.stage_edge - self.speed)
+        if self.stage_k < STAGE_FADE:
+            self.stage_k += 1
+        now = stage_of(self.score)
+        if now != self.stage:
+            self.stage_from, self.stage = self.stage, now
+            self.stage_k = 0
+            self.stage_edge = float(self.w)
+            self._say("stage", now)
 
     def _step_jump(self) -> None:
         self.h += self.vy * (FAST_DROP if self.fast_drop else 1)
@@ -558,7 +881,8 @@ class Game:
         one_w, _ = size(spec["art"][0])
         min_gap = round(one_w * count * self.speed + spec["min_gap"] * GAP_COEF)
         gap = self.rng.randint(min_gap, round(min_gap * GAP_MAX))
-        ob = Obstacle(kind, float(self.w), count, lift, wobble, gap)
+        ob = Obstacle(kind, float(self.w), count, lift, wobble, gap, self.stage, self.made)
+        self.made += 1
         self.obstacles.append(ob)
         self.history = (self.history + [kind])[-MAX_DUP:]
 
@@ -652,6 +976,11 @@ class Game:
             return 0.0
         into = NIGHT_FRAMES - self.night          # 밤이 시작되고 흐른 프레임
         return max(0.0, min(1.0, into / NIGHT_FADE, self.night / NIGHT_FADE))
+
+    @property
+    def stage_mix(self) -> float:
+        """새 단계의 하늘·풍경이 든 정도 0~1 (`STAGE_FADE` 동안 0→1). 뒤에는 `stage_from` 을 그린다."""
+        return min(1.0, self.stage_k / STAGE_FADE)
 
     @property
     def shown_score(self) -> int:
