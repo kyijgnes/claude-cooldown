@@ -17,11 +17,8 @@
   · 충돌은 상자가 아니라 **도트 칸끼리**(`hits`) 본다. 그림이 도트 표라 그대로 쓰면 된다.
   · 새는 높이가 셋(`BIRD_LIFTS`) — 낮은 것은 뛰어넘고, 가운데는 숙이거나 뛰고, 높은 것은 지나간다.
     폰은 가운데를 뺀 둘(`BIRD_LIFTS_TOUCH`, `touch=True`) — 크롬도 휴대폰에선 그렇다.
-- 크롬에 없는 것(11-11): 낮↔밤이 1.5초에 걸쳐 서서히 바뀐다(`night_mix`) · 보호막(`SHIELD`, 땅에
-  놓인 것은 달려서·뜬 것은 뛰어서 먹고 한 번 막아 준다) · 날개(`WING`, 먹으면 공룡 등에 날개가 붙고
-  공중에서 뛰기를 **누르고 있는 동안 활공**한다. 모두 `GLIDE_FRAMES` 만큼 쓰면 사라진다, 11-12).
-  ★ 폰(`DinoGame.kt`·`DinoBoard.kt`)은 아직 옛 2단 점프다(공중에서 손을 뗀 뒤 다시 탭). 활공은 PC 만 옮겼고,
-    폰이 읽는 `WING_ON`·`WING_AT` 은 그래서 남겨 둔다.
+- 크롬에 없는 것(11-11): 낮↔밤이 1.5초에 걸쳐 서서히 바뀐다(`night_mix`).
+  ★ 보호막·날개 아이템(11-11~12)은 v0.71 에서 뺐다(쓰는 사람 지시, PC·폰 둘 다). 되살리지 말 것.
 - 그리는 쪽이 이펙트를 터뜨릴 수 있게 판에서 일어난 일을 `Game.events` 에 적는다(뛰기·착지·부딪힘…).
 - 한 걸음(`step`)이 1/60초다. 그리는 쪽은 흐른 시간만큼 `step` 을 불러 맞춘다.
 - 난수는 `random.Random(seed)` 하나만 쓴다. 같은 씨앗이면 같은 판이 나온다(확인용).
@@ -80,28 +77,7 @@ NIGHT_EVERY = 700       # 이 점수마다 밤이 온다
 NIGHT_FRAMES = 720      # 밤은 12초
 NIGHT_FADE = 90         # 낮↔밤이 이만큼(1.5초)에 걸쳐 서서히 바뀐다 (밤 12초 안에서 앞뒤로)
 
-# ---------------------------------------------------------------- 활공 (11-12, 그 전에는 2단 점프)
-# **날개 아이템**을 먹으면 공룡 등에 날개가 붙는다. 공중에서 내려오기 시작할 때 뛰기를 **누르고 있으면**
-# 날개를 펴고 천천히 미끄러져 내려온다. 떼면 바로 끝나 보통대로 떨어지고, 다시 누르면 남은 만큼 또 편다.
-# 날개 하나로 모두 `GLIDE_FRAMES` 만큼 활공하면 날개가 사라진다(여러 번에 나눠 써도 된다).
-# 놓이는 자리·먹는 법은 보호막과 같다(`ITEM_LIFTS`).
-GLIDE_FRAMES = 132      # 날개 하나의 활공 한도 (2.2초)
-GLIDE_FALL = 0.7        # 활공 중 떨어지는 속도 (px/프레임 = 초당 42px. 그냥 떨어지면 내려앉을 때 초당 600px 안팎)
-GLIDE_EASE = 0.3        # 떨어지던 속도를 프레임마다 이만큼씩 활공 속도로 당긴다 (떨어지다 펴면 0.2초쯤에 잡힌다)
-GLIDE_LOW = 0.25        # 남은 활공이 이 아래면 그리는 쪽이 경고로 깜빡인다
 CEILING = 4             # 공룡 그림 위끝이 이 y 보다 위로는 못 간다
-FLAP_FRAMES = 4         # 날개를 달고 뛰어오르는 동안 이 프레임마다 팔락인다
-GLIDE_BEAT = 9          # 활공 중 깃털 끝이 이 프레임마다 살짝 흔들린다
-
-# ---------------------------------------------------------------- 아이템: 보호막 · 날개 (11-11)
-# 장애물 사이 틈 한가운데에 가끔 놓인다. 땅에 놓인 것은 **그냥 달려서**(뛰면 지나친다),
-# 공중에 뜬 것은 **뛰어서** 먹는다. 판에는 한 번에 하나만 놓이고, 이미 가진 것은 안 나온다.
-#   보호막: 들고 있으면 한 번 부딪혀도 그 장애물이 부서지고 계속 달린다.
-#   날개: 공중에서 누르고 있으면 활공 (모두 `GLIDE_FRAMES`).
-ITEM_CHANCE = 0.14      # 장애물을 하나 놓을 때마다 이 확률로 그 뒤 틈에 아이템을 놓는다
-ITEM_FROM = 100         # 이 점수부터 나온다
-ITEM_LIFTS = (0, 44)    # 그림 아래끝이 땅에서 뜬 높이 — 달려서 먹기 · 뛰어서 먹기
-SHIELD_GRACE = 40       # 막아 준 뒤 이만큼은 안 부딪힌다 (깜빡인다)
 CLOUD_MAX = 6
 CLOUD_GAP = (100, 400)
 CLOUD_SKY = (32, 72)    # 구름이 뜨는 높이 (y) — 점수 글자(위 30px)와 안 겹치게
@@ -237,121 +213,6 @@ BIRD = (
     ),
 )
 BIRD_EYE = ((4, 6), (4, 5))   # 장마다 눈 자리 (날개를 내린 장은 몸이 한 줄 위다)
-
-# 보호막 — 판 위에 놓인 것(먹을 것). 들고 있으면 공룡 둘레에 `SHIELD_RING` 이 돈다.
-SHIELD = (
-    "..#####..",
-    ".#######.",
-    "####.####",
-    "###...###",
-    "####.####",
-    ".#######.",
-    "..#####..",
-    "...###...",
-    "....#....",
-)
-SHIELD_RING_R = 26      # 들고 있을 때 공룡 둘레 고리의 반지름 (px)
-
-# 날개 — 판 위에 놓인 것. 오른쪽 위가 어깨, 깃털이 왼쪽 아래로 빗살처럼 뻗는다(🪽).
-# `+` 는 깃털 사이 결 — PC 는 그 칸을 조금 어둡게 덧칠하고(`WING_GROOVE`), 폰은 `WING` 한 색으로 그린다.
-_WING_ITEM = (
-    "..........#####.",
-    ".......#########",
-    ".....###########",
-    "...#############",
-    "..##############",
-    ".######+###+####",
-    "######+###+###+#",
-    "#####+###+###+##",
-    "####+###+###+##.",
-    "##.+###+###+##..",
-    "#..###.###.##...",
-    "...##..##..#....",
-    "...#...#........",
-)
-
-
-def _split(rows: tuple[str, ...]) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    """`+` 가 섞인 그림표를 (통짜 그림, 결만 남긴 그림) 둘로. 결 그림의 칸은 `#` 로 바꿔 `runs` 가 읽게."""
-    solid = tuple(r.replace("+", "#") for r in rows)
-    groove = tuple("".join("#" if ch == "+" else "." for ch in r) for r in rows)
-    return solid, groove
-
-
-WING, WING_GROOVE = _split(_WING_ITEM)
-# 공룡 등에 붙는 날개 (폰 전용, 옛 2단 점프 그림) — PC 는 아래 `WING_BACK` 을 쓴다.
-# [0] 내림(어깨가 오른쪽 위, 깃털이 아래로) · [1] 올림(위아래 뒤집어 깃털 끝이 위로).
-_WING_SMALL = (
-    ".......###.",
-    ".....######",
-    "...########",
-    ".##########",
-    "###########",
-    "##.########",
-    "#..#.######",
-    "...#..#.##.",
-    "......#....",
-)
-WING_ON = (_WING_SMALL, tuple(reversed(_WING_SMALL)))
-# 공룡 그림 왼쪽 위에서 날개 그림 왼쪽 위까지 (px) — 그림마다. 어깨가 등(9칸째·7줄째) 언저리에 오게.
-WING_AT = ((-6, 10), (0, -4))
-ITEM_ART = {"shield": SHIELD, "wing": WING}
-
-# 등 날개 (PC, 11-12) — 자세마다 한 장. `#` 깃털 · `+` 깃털 사이 결(조금 어둡게). 몸 **앞에** 그린다
-# (우리 쪽 어깨에 붙은 날개라 어깨가 몸을 덮는다). 어느 장이든 어깨는 오른쪽 끝, 깃털 끝은 왼쪽(뒤).
-#   fold 달릴 때 등에 접어 붙임 · up/down 뛰어오르며 퍼덕임 · glide1/2 펼친 채 깃털 끝만 흔들림
-# 값: (통짜 그림, 결 그림, 공룡 그림 왼쪽 위에서 날개 그림 왼쪽 위까지 (dx, dy) px)
-_WING_BACK = {
-    "fold": ((
-        "....#####.",
-        "..########",
-        ".###+###+#",
-        "###+###+##",
-        "##+###+##.",
-        "#+.##+.#..",
-    ), (-6, 12)),
-    "up": ((
-        "#..#..#....",
-        "##.##.##...",
-        "+##+##+##..",
-        ".+##+##+##.",
-        "..+########",
-        "...########",
-        "....#######",
-        "......#####",
-        "........###",
-    ), (-2, 0)),
-    "down": ((
-        "........###",
-        "......#####",
-        "....#######",
-        "...########",
-        "..+########",
-        ".+##+##+##.",
-        "+##+##+##..",
-        "##.##.##...",
-        "#..#..#....",
-    ), (-4, 14)),
-    "glide1": ((
-        "..........######..",
-        "......###########.",
-        "...###############",
-        ".#####+###+###+###",
-        "#####+###+###+###.",
-        ".###+.##+.##+.##..",
-        "..#+..#+..#+..#...",
-    ), (-20, 8)),
-    "glide2": ((
-        "..........######..",
-        "......###########.",
-        "..################",
-        "######+###+###+###",
-        ".####+###+###+###.",
-        "..##+.##+.##+.##..",
-        "...+...+...+......",
-    ), (-20, 8)),
-}
-WING_BACK = {k: (*_split(rows), at) for k, (rows, at) in _WING_BACK.items()}
 
 CLOUD = (
     "......####......",
@@ -507,8 +368,7 @@ class Game:
     `step()` 한 번이 1/60초. 그리는 쪽은 `pose`·`dino_y`·`obstacles`·`clouds`·`score`… 를 읽는다.
 
     `events` 는 판에서 방금 일어난 일 — 그리는 쪽이 걸음마다 읽고 비운다(이펙트용, 규칙은 안 읽는다):
-    `("jump",)` · `("land", 떨어지던 속도)` · `("glide",)` 활공 시작 · `("wing_out", x, y)` 날개를 다 씀 ·
-    `("item", 종류, x, y)` 먹음 · `("break", 장애물)` 보호막이 막음 · `("crash", 장애물, x, y)` · `("score", 점수)`.
+    `("jump",)` · `("land", 떨어지던 속도)` · `("crash", 장애물, x, y)` · `("score", 점수)`.
     """
 
     def __init__(self, seed: int | None = None, best: int = 0, touch: bool = False,
@@ -545,14 +405,7 @@ class Game:
         self.blink = 0
         self.next_blink = self.rng.randint(*BLINK_EVERY)
         self.new_best = False
-        self.items: list[list] = []   # 판 위 아이템 — [x, 땅에서 뜬 높이, "shield"|"wing"]
-        self.wing = False          # 날개를 가졌다 (공중에서 누르고 있으면 활공)
-        self.glide = 0             # 남은 활공 (프레임) — 날개를 먹으면 `GLIDE_FRAMES`, 0 이 되면 날개가 사라진다
-        self.gliding = False       # 지금 활공 중
         self.hit_xy = (0.0, 0.0)   # 마지막으로 부딪힌 자리 (판 좌표)
-        self.shield = False        # 보호막을 들고 있다
-        self.grace = 0             # 막아 준 뒤 안 부딪히는 남은 프레임
-        self.broke = 0             # 막아 준 순간 반짝임 남은 프레임
         self.clouds: list[list[float]] = [[self.rng.uniform(self.w * 0.3, self.w), self.rng.uniform(*CLOUD_SKY)]]
         self.cloud_gap = self.rng.uniform(*CLOUD_GAP)
         # 땅의 자갈 — (x, 땅 아래 깊이, 폭). 흘러가다 왼쪽으로 빠지면 오른쪽에서 다시 나온다.
@@ -567,7 +420,6 @@ class Game:
         elif self.state == "run":
             if not self.jumping and not self.ducking:
                 self._jump()
-            # 공중에서 누르면 — 날개가 있으면 `_step_jump` 가 내려오는 동안 활공으로 잡는다
         elif self.state == "over" and self.over_t >= OVER_WAIT:
             self._reset()                # 다시 하기 — 뛰지 않고 그냥 달린다(크롬과 같다)
         self.holding = True
@@ -622,13 +474,10 @@ class Game:
         self.run_t += 1
         if self.jumping:
             self._step_jump()
-        else:
-            self.gliding = False
         if self.speed < SPEED_MAX:
             self.speed = min(SPEED_MAX, self.speed + ACCEL)
         self.distance += self.speed
         self._step_obstacles()
-        self._step_items()
         self._step_scenery()
         before = self.flash_score
         self.flash_score = self.score // FLASH_EVERY * FLASH_EVERY
@@ -641,41 +490,14 @@ class Game:
             self.flash -= 1
         if self.night > 0:
             self.night -= 1
-        if self.broke > 0:
-            self.broke -= 1
-        if self.grace > 0:
-            self.grace -= 1
-            return
         hit = self._collides()
         if hit is not None:
-            if self.shield:          # 보호막이 막는다 — 그 장애물은 부서지고 계속 달린다
-                self.shield = False
-                self.grace = SHIELD_GRACE
-                self.broke = SHIELD_GRACE
-                self.obstacles.remove(hit)
-                self._say("break", hit)
-            else:
-                self._crash()
-                self._say("crash", hit, *self.hit_xy)
+            self._crash()
+            self._say("crash", hit, *self.hit_xy)
 
     def _step_jump(self) -> None:
-        # 활공 — 날개가 있고, 내려오는 중이고, 뛰기를 누르고 있는 동안. 떨어지는 속도를 `GLIDE_FALL` 로 당긴다.
-        glide = (self.wing and self.holding and not self.fast_drop and self.vy <= 0 and self.glide > 0)
-        if glide and not self.gliding:
-            self._say("glide")
-        self.gliding = glide
-        if glide:
-            self.vy += (-GLIDE_FALL - self.vy) * GLIDE_EASE
-            self.h += self.vy
-            self.glide -= 1
-            if self.glide <= 0:    # 다 썼다 — 날개가 사라지고 여기서부터 그냥 떨어진다
-                self.wing = False
-                self.gliding = False
-                dw, dh = size(POSES["stand"])
-                self._say("wing_out", DINO_X + dw / 2 - 6, GROUND - self.h - dh / 2)
-        else:
-            self.h += self.vy * (FAST_DROP if self.fast_drop else 1)
-            self.vy -= GRAVITY
+        self.h += self.vy * (FAST_DROP if self.fast_drop else 1)
+        self.vy -= GRAVITY
         rise = self.h
         top = GROUND - self.h - size(POSES["stand"])[1]
         if top < CEILING:          # 판 위끝 — 머리를 박고 내려온다
@@ -693,7 +515,6 @@ class Game:
             self.vy = 0.0
             self.jumping = False
             self.fast_drop = False
-            self.gliding = False
             self.ducking = self.down
 
     def _step_blink(self) -> None:
@@ -740,43 +561,6 @@ class Game:
         ob = Obstacle(kind, float(self.w), count, lift, wobble, gap)
         self.obstacles.append(ob)
         self.history = (self.history + [kind])[-MAX_DUP:]
-        # 아이템 — 이 장애물 뒤 틈 한가운데. 판에 이미 있으면 안 놓고, 가진 것은 고르지 않는다.
-        if not self.items and self.score >= ITEM_FROM and self.rng.random() < ITEM_CHANCE:
-            kinds = [k for k in ITEM_ART if not (k == "shield" and self.shield)
-                     and not (k == "wing" and self.wing)]
-            if kinds:
-                kind = self.rng.choice(kinds)
-                iw, _ = size(ITEM_ART[kind])
-                self.items.append([ob.x + ob.w + gap / 2 - iw / 2,
-                                   float(self.rng.choice(ITEM_LIFTS)), kind])
-
-    def _step_items(self) -> None:
-        """아이템이 흘러가다 공룡에 닿으면 먹는다(칸끼리 겹치면)."""
-        keep = []
-        for it in self.items:
-            iw, ih = size(ITEM_ART[it[2]])
-            it[0] -= self.speed
-            if it[0] + iw <= 0:
-                continue
-            x, y = it[0], GROUND - it[1] - ih
-            if self._touches(x, y, iw, ih):
-                if it[2] == "shield":
-                    self.shield = True
-                else:
-                    self.wing = True
-                    self.glide = GLIDE_FRAMES
-                self._say("item", it[2], x + iw / 2, y + ih / 2)
-                continue
-            keep.append(it)
-        self.items = keep
-
-    def _touches(self, x: float, y: float, w: float, h: float) -> bool:
-        dx0, dy0 = DINO_X, self.dino_y
-        dw, dh = size(POSES[self.pose])
-        if x >= dx0 + dw or x + w <= dx0 or y >= dy0 + dh or y + h <= dy0:
-            return False
-        return any(x < mx + mw and mx < x + w and y < my + mh and my < y + h
-                   for mx, my, mw, mh in self.dino_runs())
 
     def _step_scenery(self) -> None:
         drift = self.speed * CLOUD_SPEED
@@ -829,7 +613,6 @@ class Game:
         self.holding = False
         self.ducking = False
         self.fast_drop = False
-        self.gliding = False
         if self.score > self.best:
             self.best = self.score
             self.new_best = True
@@ -869,32 +652,6 @@ class Game:
             return 0.0
         into = NIGHT_FRAMES - self.night          # 밤이 시작되고 흐른 프레임
         return max(0.0, min(1.0, into / NIGHT_FADE, self.night / NIGHT_FADE))
-
-    @property
-    def wing_pose(self) -> str | None:
-        """등 날개 그림(`WING_BACK` 의 열쇠) — 없으면 None.
-
-        달릴 때는 접고(`fold`), 뛰어오르는 동안 퍼덕이고(`up`↔`down`), 활공 중엔 펼친 채 깃털 끝만
-        흔들리고(`glide1`↔`glide2`), 활공 없이 떨어질 땐 치켜든다(`up`)."""
-        if self.state != "run" or not self.wing or self.pose.startswith("duck"):
-            return None
-        if not self.jumping:
-            return "fold"
-        if self.gliding:
-            return "glide2" if (self.t // GLIDE_BEAT) % 2 else "glide1"
-        if self.vy > 0:
-            return "down" if (self.t // FLAP_FRAMES) % 2 else "up"
-        return "up"
-
-    @property
-    def glide_left(self) -> float:
-        """남은 활공 0~1 (날개가 없으면 0)."""
-        return self.glide / GLIDE_FRAMES if self.wing else 0.0
-
-    @property
-    def shield_blink(self) -> bool:
-        """막아 준 뒤 안 부딪히는 동안 공룡이 깜빡인다 (보이면 참)."""
-        return self.grace <= 0 or (self.grace // 4) % 2 == 0
 
     @property
     def shown_score(self) -> int:

@@ -58,6 +58,12 @@
   누르기는 깸 > 포기 > 짜증·화남 > 깡충 > 놀람.
 - 움직이는 그림은 파일에 든 장면 길이 그대로 넘긴다(`pack.read_frames`). 틱(`TICK_MS`)이 장면보다 길면
   사이 장면을 건너뛸 뿐 시간은 맞는다(`_advance`).
+- 공룡알(12-18 사용자: 캐릭터 팩에서도 공룡 점프로 이어지게): 마구 눌러 포기하거나 흔들어 기절하면
+  `EGG_AFTER` 뒤 캐릭터 곁(넓은 쪽)에 알이 굴러 나온다. 알을 두드리면 금이 두 번 번지고 한 번 더에 깨져
+  뚜껑이 튀고(`HATCH_SEC`) 그 자리에 작은 공룡이 선 뒤(`MORPH_OPEN`) 앱이 바를 공룡 점프 판으로 바꾼다
+  (`on_morph`). 판을 닫으면 `unmorph` 로 펑 하고 캐릭터가 돌아온다. 아무도 안 깨면 `EGG_LIFE` 뒤 깜빡이다
+  사라진다. 알·공룡 그림은 `cooldown_dino` 의 `EGG`·`POSES` 그대로(폰 `Mascot.layEgg` 와 같은 길).
+  ★ 앱이 `on_morph` 를 걸어 둔 캐릭터만 알을 낳는다(시험·미리보기는 안 낳는다).
 - 감정 묶음(슬픔·당황·부끄럼·신남·심심)은 11-21 에 뺐다. 팩에 그 폴더가 남아 있어도 안 쓴다.
   바 끝에 숨던 빼꼼도 12-16 에 같은 식으로 뺐다(사용자: 필요 없다).
   먹기만 11-22 에 상호작용(막대 위에 놓음)으로 되살렸다.
@@ -84,6 +90,7 @@ import random
 import time
 import tkinter as tk
 
+import cooldown_dino as dino
 import cooldown_pack as pack
 
 from . import carry, wins
@@ -166,6 +173,19 @@ FLAIL_TOP = 0.35    # 화면 위쪽 이만큼(몫) 안에 놓으면 허우적대
 FLAIL_DROP = 200.0  # 그리고 바 바닥보다 이만큼 넘게 위여야
 TAG = "buddy"
 FX_TAG = "buddy_fx"
+EGG_TAG = "buddy_egg"
+# 공룡알 (12-18) — 포기·기절이 공룡 점프로 들어가는 문
+EGG_AFTER = 1.0     # 포기·기절한 뒤 이만큼 지나 알이 굴러 나온다 (폰 `EGG_AFTER_FAINT` 와 같은 1초)
+EGG_LIFE = 12.0     # 아무도 안 깨면 이만큼 뒤 사라진다 (폰과 같다)
+EGG_FADE = 1.5      # 사라지기 전 이만큼 깜빡인다
+EGG_ROLL = 0.35     # 굴러 나오는 시간 (캐릭터 발치에서 제자리까지)
+EGG_GAP = 6         # 캐릭터 그림 끝과 알 사이 (px)
+EGG_HIT = 6         # 알 둘레 누르는 여유 (px)
+EGG_WOBBLE = 0.25   # 두드리면 이만큼 흔들린다
+HATCH_SEC = 0.5     # 깨질 때 뚜껑이 튀고 공룡이 올라오는 시간
+MORPH_OPEN = 0.4    # 공룡이 선 뒤 이만큼 있다 판이 된다 (클로디 `MORPH_OPEN` 과 같은 결)
+DINO_CELL = 1       # 바에 선 공룡의 도트 한 칸 (px) — 클로디 `MORPH_U` 와 같다
+EGG_SHELL = "#f4ead8"  # 알 껍데기 (밝게·어둡게 같은 색, 테두리가 바 바탕과 가른다)
 
 # 사용량 단계별 평소 동작: (쉬는 시간 범위(초), 거닐 확률, 인사 확률, 걷는 속도(px/틱), 딴짓까지(초))
 STYLE = {
@@ -185,7 +205,7 @@ class Buddy:
         self.height = max(16, int(self.y1 - self.y0) - 2)
         self.max_w = max_w or int(self.height * 1.4)
         self.right = pack.faces_right(name, root)
-        self.on_morph = None  # 앱이 걸어 두지만 쓰지 않는다 (공룡 변신 없음)
+        self.on_morph = None  # 앱이 건다: 알이 깨지면 불러 바를 공룡 점프 판으로 (`open_dino`)
         self.mirror: tk.Canvas | None = None  # 알림 칸: 같은 그림을 겹쳐 그린다
         self.home_x = (self.x0 + self.x1) / 2
         self.x = self.home_x
@@ -268,6 +288,12 @@ class Buddy:
         self._carry: carry.Carry | None = None  # 끄는 동안·날아오는 동안 타는 창
         self._flight: carry.Flight | None = None
         self._held_at = (0.0, 0.0)  # 끌고 있는 자리 (캔버스 좌표, 바 밖일 수 있다): 가운데 x, 발 y
+        # 공룡알 (12-18): 낳을 때 · 놓인 알 · 공룡으로 서 있음 · 판을 열 때
+        self._egg_due: float | None = None
+        self._egg: dict | None = None  # {"x": 가운데, "from": 굴러 나온 자리, "born", "hits", "tap", "hatch"}
+        self._dino_at: float | None = None  # 알에서 깬 공룡이 선 자리 (x). 있으면 캐릭터 대신 공룡을 그린다
+        self._open_at: float | None = None
+        self._egg_dirty = False  # 알을 다시 그릴 것 (알이 없어진 틱에 한 번 더 지운다)
 
     # -------------------------------------------------- 약속
     def home(self, cx: float, cy: float | None = None) -> None:
@@ -295,6 +321,13 @@ class Buddy:
         꾹 누르면 눌림만, 그냥 떼면(`tap_up`) 그때 누르기 반응을 정한다 (11-21 1모션)."""
         if self._out_press:  # 바 밖에 떠 있는 캐릭터를 바 창 쪽에서 눌렀다 (`catch` 가 잡아 둠)
             self._played = True
+            return
+        if self._dino_at is not None:  # 공룡으로 서 있다 (곧 판이 된다)
+            self._played = True
+            return
+        if self._egg_hit(x, y):  # 알부터 — 캐릭터 곁이라 누르는 자리가 겹칠 수 있다
+            self._played = True
+            self._crack_egg()
             return
         if not self._hit(x, y):
             return
@@ -413,10 +446,12 @@ class Buddy:
         self._tap_motion = ""
         self._hop_at = None
         self._play("포기", GIVEUP_SEC, busy=True)
+        self._egg_soon()
 
     def hold(self, x: float, y: float) -> None:
         """꾹 누르고 있다 (앱이 HOLD_MS 뒤 한 번). 곧 끌 수도 있으니 HOLD_WAIT 더 지나야 눌림 그림."""
-        if self.mode in ("기절", "끌림", "자리비움", "포기", "냠냠") or not self._hit(x, y):
+        if (self.mode in ("기절", "끌림", "자리비움", "포기", "냠냠") or self._dino_at is not None
+                or self._egg_hit(x, y) or not self._hit(x, y)):
             return
         self._ret = None
         self._played = True
@@ -449,7 +484,172 @@ class Buddy:
         self._play("눌림", 0.6, busy=True)  # 눌림 그대로 튕겨 오른다 (같은 그림이라 바뀌지 않는다)
 
     def unmorph(self) -> None:
-        pass
+        """공룡 점프 판이 닫혔다: 공룡이 펑 사라지고 캐릭터가 제자리로 돌아와 폴짝."""
+        if self._dino_at is None and self._open_at is None:
+            return
+        self._dino_at = self._open_at = None
+        self._egg = None
+        self._egg_due = None
+        self._clear_egg()
+        self.mode = ""
+        self._annoy.reset()
+        self.x, self.y, self.target, self._ret = self.home_x, 0.0, None, None
+        self.vy = POKE_VY * 1.4
+        self._play("점프", 1.2, busy=True, restart=True)
+        self._dirty = True
+
+    # -------------------------------------------------- 공룡알 (12-18)
+    def _egg_soon(self) -> None:
+        """포기·기절했다: `EGG_AFTER` 뒤에 알을 낳는다 (판을 열 곳이 있을 때만, 알이 이미 있으면 안 낳는다)."""
+        if self.on_morph is None or self._egg is not None or self._dino_at is not None:
+            return
+        self._egg_due = self.now() + EGG_AFTER
+
+    def _egg_u(self) -> int:
+        """알 도트 한 칸 (px) — 알이 캐릭터 키의 절반 남짓이 되게."""
+        return max(1, min(3, round(self.height * 0.55 / len(dino.EGG))))
+
+    def _egg_size(self) -> tuple[int, int]:
+        u = self._egg_u()
+        return len(dino.EGG[0]) * u, len(dino.EGG) * u
+
+    def _lay_egg(self, now: float) -> None:
+        """캐릭터 곁, 바 안에서 자리가 넓은 쪽에 알을 굴려 놓는다."""
+        ew, _ = self._egg_size()
+        cw, _ = self._area()
+        off = self.w / 2 + EGG_GAP + ew / 2
+        right, left = self.x + off, self.x - off
+        if right + ew / 2 <= cw and (left - ew / 2 < 0 or cw - right >= left):
+            x = right
+        elif left - ew / 2 >= 0:
+            x = left
+        else:
+            x = min(max(right, ew / 2), cw - ew / 2)
+        self._egg = {"x": x, "from": self.x, "born": now, "hits": 0, "tap": -99.0, "hatch": None}
+        self._dirty = True
+
+    def _egg_box(self) -> tuple[float, float, float, float] | None:
+        """놓인 알의 그림 테두리 (캔버스 좌표)."""
+        e = self._egg
+        if e is None:
+            return None
+        ew, eh = self._egg_size()
+        k = min(1.0, (self.now() - e["born"]) / EGG_ROLL)
+        x = e["from"] + (e["x"] - e["from"]) * k
+        x0, bottom = round(x - ew / 2), round(self.y1)
+        return x0, bottom - eh, x0 + ew, bottom
+
+    def _egg_hit(self, x, y) -> bool:
+        box = self._egg_box()
+        if box is None or x is None or y is None or self._egg["hatch"] is not None:
+            return False
+        return box[0] - EGG_HIT <= x <= box[2] + EGG_HIT and box[1] - EGG_HIT <= y <= box[3] + EGG_HIT
+
+    def _crack_egg(self) -> None:
+        """알을 두드렸다: 금이 번지고(`EGG_CRACKS`), 다 번진 뒤 한 번 더면 깨진다."""
+        e = self._egg
+        now = self.now()
+        e["tap"] = now
+        e["born"] = min(e["born"], now - EGG_ROLL)  # 굴러 나오는 중이면 바로 제자리에
+        e["hits"] += 1
+        if e["hits"] > len(dino.EGG_CRACKS):
+            e["hatch"] = now
+        self._dirty = True
+
+    def _step_egg(self, now: float) -> bool:
+        """알·공룡 한 틱. 그릴 게 있으면 참."""
+        if self._egg_due is not None and now >= self._egg_due:
+            if self._carry is None and self._egg is None and self._dino_at is None:
+                self._egg_due = None
+                self._lay_egg(now)
+            elif self._egg is not None or self._dino_at is not None:
+                self._egg_due = None
+            # 바 밖에 떠 있으면 돌아올 때까지 기다린다
+        e = self._egg
+        if e is not None:
+            if e["hatch"] is not None:
+                if now - e["hatch"] >= HATCH_SEC:  # 다 깼다 — 캐릭터는 펑 사라지고 공룡이 알 자리에 선다
+                    self._dino_at = e["x"]
+                    self._egg = None
+                    self._open_at = now + MORPH_OPEN
+                    self.target, self._ret = None, None
+            elif now - e["born"] >= EGG_LIFE:  # 아무도 안 깼다 — 사라진다
+                self._egg = None
+                self._clear_egg()
+                return True
+            return True
+        if self._open_at is not None and now >= self._open_at:
+            self._open_at = None
+            if self.on_morph is not None:
+                self.on_morph()
+        return self._dino_at is not None
+
+    def _clear_egg(self) -> None:
+        for canvas in self._views():
+            try:
+                canvas[0].delete(EGG_TAG)
+            except tk.TclError:
+                pass
+
+    def _draw_egg(self) -> None:
+        """알(또는 깨는 중·깬 공룡)을 바 본체와 알림 칸에 같은 자리로 그린다. 매 틱 지우고 다시."""
+        self._clear_egg()
+        now = self.now()
+        cells = []  # (x0, y0, x1, y1, 색)
+        if self._dino_at is not None:
+            u = DINO_CELL
+            rows = dino.POSES["stand"]
+            w, h = len(rows[0]) * u, len(rows) * u
+            x0 = round(self._dino_at - w / 2)
+            y0 = round(self.y1 - h + (1 if int(now * 4) % 2 else 0))  # 숨 쉬듯 1px 오르내림
+            for rx, ry, rw, rh in dino._art_runs(rows, False):
+                k = u / dino.U
+                cells.append((x0 + rx * k, y0 + ry * k, x0 + (rx + rw) * k, y0 + (ry + rh) * k, P.mascot))
+            for col, row in dino.DINO_EYE["open"]:
+                cells.append((x0 + col * u, y0 + row * u, x0 + (col + 1) * u, y0 + (row + 1) * u, "bg"))
+        else:
+            e, box = self._egg, self._egg_box()
+            if e is None or box is None:
+                return
+            age = now - e["born"]
+            if e["hatch"] is None and EGG_LIFE - age < EGG_FADE and int(age * 8) % 2:
+                return  # 사라지기 전 깜빡임
+            u = self._egg_u()
+            x0, y0 = box[0], box[1]
+            if now - e["tap"] < EGG_WOBBLE:  # 두드린 뒤 좌우로 흔들린다
+                x0 += u if int((now - e["tap"]) * 24) % 2 else -u
+            k = 0.0 if e["hatch"] is None else min(1.0, (now - e["hatch"]) / HATCH_SEC)
+            cracks = {c for part in dino.EGG_CRACKS[:min(e["hits"], len(dino.EGG_CRACKS))] for c in part}
+            ink = {"o": P.label, "#": EGG_SHELL, "*": P.mascot}
+            for r, line in enumerate(dino.EGG):
+                lift = -round(k * len(dino.EGG) * u * 1.2) if r < dino.EGG_SPLIT and k > 0 else 0
+                if lift and k > 0.8:
+                    continue  # 뚜껑이 날아가 사라졌다
+                for col, ch in enumerate(line):
+                    if ch not in ink:
+                        continue
+                    color = P.label if (col, r) in cracks else ink[ch]
+                    cells.append((x0 + col * u, y0 + r * u + lift, x0 + (col + 1) * u, y0 + (r + 1) * u + lift, color))
+        for canvas, dx, dy in self._views():
+            bg = canvas.cget("bg")
+            try:
+                for a, b, c, d, color in cells:
+                    canvas.create_rectangle(a - dx, b - dy, c - dx, d - dy, width=0,
+                                            fill=bg if color == "bg" else color, tags=EGG_TAG)
+                canvas.tag_raise(EGG_TAG)
+            except tk.TclError:
+                pass
+
+    def _views(self) -> list:
+        """그릴 캔버스들 — (캔버스, 본체에서 본 x 어긋남, y 어긋남). 알림 칸(`mirror`)이 있으면 그것도."""
+        views = [(self.c, 0, 0)]
+        if self.mirror is not None:
+            try:
+                views.append((self.mirror, self.mirror.winfo_rootx() - self.c.winfo_rootx(),
+                              self.mirror.winfo_rooty() - self.c.winfo_rooty()))
+            except tk.TclError:
+                pass
+        return views
 
     # -------------------------------------------------- 끌기
     def catch(self, x: float | None, y: float | None) -> bool:
@@ -457,8 +657,8 @@ class Buddy:
         self._grabbed = False
         if self._carry is not None:
             return self._catch_out(x, y)
-        if not self._hit(x, y):
-            return False
+        if self._dino_at is not None or self._egg_hit(x, y) or not self._hit(x, y):
+            return False  # 알을 두드린 것은 끌기가 아니다
         self._grabbed = True
         self._grab_off = (self.x - x, (self.y1 + self.y) - y)
         self._held_at = (self.x, self.y1 + self.y)
@@ -1565,6 +1765,7 @@ class Buddy:
             self._play(motion, DIZZY_SEC.get(motion, 1.0), busy=True)
             return
         self._play("기절", FAINT_SEC, busy=True, restart=self.motion != "기절")
+        self._egg_soon()
 
     def step(self, now: float | None = None) -> bool:
         """한 틱. 그릴 게 바뀌었으면 참. 앱은 `_tick` 으로 40ms 마다, 시험은 직접 부른다."""
@@ -1608,6 +1809,11 @@ class Buddy:
         dt = (now - self._last) * 1000
         self._last = now
         self._ticks += 1
+        if self._egg_due is not None or self._egg is not None or self._dino_at is not None or self._open_at:
+            if self._step_egg(now):
+                self._egg_dirty = True
+            if self._dino_at is not None:  # 공룡으로 서 있다 — 캐릭터는 숨어 쉰다
+                return True
         dirty = self._advance(dt * self._pace)
         if self._out_press and self._wait_held(dt / 1000):
             return dirty
@@ -1741,6 +1947,9 @@ class Buddy:
         if self.step() or self._dirty or not self._items:
             self._dirty = False
             self._draw()
+        if self._egg_dirty:
+            self._egg_dirty = self._egg is not None or self._dino_at is not None
+            self._draw_egg()
         self.c.after(TICK_MS, lambda: self._tick(gen))
 
     def _draw(self) -> None:
@@ -1751,15 +1960,9 @@ class Buddy:
             return
         img = self.frames[self.fi % len(self.frames)][0]
         x, y = self.x, self.y1 + self.y + (2 if self.held else 0)
-        views = [(self.c, 0, 0, False)]
-        if self.mirror is not None:
-            try:
-                dx = self.mirror.winfo_rootx() - self.c.winfo_rootx()
-                dy = self.mirror.winfo_rooty() - self.c.winfo_rooty()
-                views.append((self.mirror, dx, dy, True))
-            except tk.TclError:
-                pass
-        for canvas, dx, dy, under in views:
+        hide = self._dino_at is not None  # 알에서 깬 공룡이 서 있는 동안 캐릭터는 숨는다
+        for canvas, dx, dy in self._views():
+            under = canvas is not self.c
             try:
                 item = self._items.get(canvas)
                 if item is None or not canvas.type(item):
@@ -1768,7 +1971,7 @@ class Buddy:
                 else:
                     canvas.itemconfigure(item, image=img)
                     canvas.coords(item, x - dx, y - dy)
-                canvas.itemconfigure(item, state="normal")
+                canvas.itemconfigure(item, state="hidden" if hide else "normal")
                 if under:
                     canvas.tag_lower(item)  # 알림 칸에서는 글자 아래에 깐다
                 else:

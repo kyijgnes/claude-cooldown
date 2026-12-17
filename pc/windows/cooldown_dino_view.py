@@ -10,7 +10,7 @@
   올라가면 누를 때마다 위젯이 끌려 다닌다.
 - 닫는 길: 왼쪽 위 ✕ · Esc · 기다림/부딪힘/멈춤으로 20초(`IDLE_EXIT`) 그대로 두기.
 - **판은 PIL 그림 한 장에 매 프레임 새로 그려 붙인다**(캔버스에는 그림 하나와 글자 몇 개뿐). 칸을
-  캔버스 도형으로 지웠다 그리면 Tk 가 도형마다 칠해 활공·보호막·이펙트가 겹치면 한 프레임에 13ms 까지
+  캔버스 도형으로 지웠다 그리면 Tk 가 도형마다 칠해 이펙트가 겹치면 한 프레임에 13ms 까지
   들었다(11-13 렉). 그림 한 장은 칸 수와 상관없이 1ms 안팎이다. 칸은 Tk 와 같은 픽셀을 칠한다(`_fill`).
 - **한 걸음은 1/60초로 고정**하고, 흐른 시간만큼 걸음을 밟은 뒤 한 번 그린다. 윈도우의 기본
   타이머는 15.6ms 눈금이라 `after(16)` 이 16ms 와 31ms 를 오간다 — 판이 떠 있는 동안만
@@ -18,7 +18,7 @@
 - **포커스를 잃으면 멈춘다.** 딴 창을 누른 사이 혼자 달리다 부딪혀 있으면 억울하다.
 - 색은 테마(`P`)를 따르고, 밤(700점마다 12초)에는 판만 반대 테마로 뒤집는다(크롬과 같다).
 - **이펙트는 전부 여기 것이다**(규칙은 모른다). 판이 `Game.events` 에 적은 일을 걸음마다 읽어 먼지·파편·
-  바람 줄기·반짝이를 터뜨린다. 알갱이는 `MAX_PARTICLES` 를 넘지 않고(넘으면 오래된 것부터 버린다),
+  반짝이를 터뜨린다. 알갱이는 `MAX_PARTICLES` 를 넘지 않고(넘으면 오래된 것부터 버린다),
   캔버스는 매 프레임 통째로 지우므로 남는 도형이 없다. 색은 팔레트 칸 이름으로 들고 있다가 그릴 때 읽어
   밤으로 넘어가는 중에도 같이 바뀐다. 부딪히면 몇 프레임 **멈췄다가**(`HIT_STOP`) 흔들린다.
 
@@ -54,16 +54,11 @@ PAUSED = "일시 정지 · 눌러서 이어 하기"
 
 # ---------------------------------------------------------------- 이펙트
 MAX_PARTICLES = 72    # 알갱이 상한 — 넘으면 오래된 것부터 버린다
-HIT_STOP = 6          # 부딪힌 순간 이만큼(0.1초) 판이 멎는다. 보호막이 막을 땐 `BREAK_STOP`
-BREAK_STOP = 3
+HIT_STOP = 6          # 부딪힌 순간 이만큼(0.1초) 판이 멎는다
 SHAKE = (22, 6)       # 부딪힘: 흔들리는 프레임 · 처음 폭(px). 폭은 0 으로 줄어든다
-BREAK_SHAKE = (8, 3)
-GAUGE_W = 26          # 공룡 머리 위 활공 게이지 너비 (px)
 OVER_TEXT = "GAME OVER"
 # 색 — 팔레트 칸 이름 하나, 또는 (칸, 칸, 섞는 정도). 새 색은 두지 않고 있는 칸을 섞어 쓴다.
 C_DUST = ("label", "bg", 0.15)     # 먼지
-C_WIND = ("title", "bg", 0.6)      # 바람 줄기
-C_GROOVE = ("title", "bg", 0.5)    # 깃털 사이 결
 C_FLASH = ("bg", "title", 0.14)    # 부딪힌 순간 판 바탕
 
 
@@ -323,12 +318,6 @@ class DinoBoard:
             v = speed * r.uniform(0.7, 1.2)
             self._spawn("star", x, y, v * math.cos(a), v * math.sin(a), r.randint(14, 22), 2, color)
 
-    def _feathers(self, x, y, n: int) -> None:
-        r = self._rng
-        for _ in range(n):
-            self._spawn("feather", x + r.uniform(-12, 8), y + r.uniform(-8, 6), -r.uniform(0.4, 1.8),
-                        -r.uniform(0.0, 1.2), r.randint(36, 56), 4, "title", 0.035)
-
     def _debris(self, ob, n: int, near=None) -> None:
         """장애물 도트가 조각나 튄다 — `near` 가 있으면 그 둘레 칸만(부딪힌 자리), 없으면 통째로."""
         r = self._rng
@@ -347,46 +336,24 @@ class DinoBoard:
         g, r = self.game, self._rng
         if name == "jump":
             self._dust(3, 0.6, back=True)
-        elif name == "land":           # 세게 떨어질수록 먼지가 많다 — 활공으로 내려앉으면 살짝만
+        elif name == "land":           # 세게 떨어질수록 먼지가 많다
             power = min(1.0, a[0] / 12)
             self._dust(3 + round(power * 7), power)
-        elif name == "glide":          # 날개를 편 순간 — 바람이 한 번 훅
-            for _ in range(4):
-                self._wind(burst=True)
-        elif name == "wing_out":
-            self._feathers(a[0], a[1], 6)
-        elif name == "item":
-            kind, x, y = a
-            self._stars_at(x, y, 7, "amber" if kind == "shield" else "title")
         elif name == "score":
             self._pop = 12
             self._stars_at(self.w - 34, 22, 5, "sub", 1.6)
-        elif name == "break":          # 보호막이 막았다 — 장애물이 통째로 부서진다
-            ob = a[0]
-            self._debris(ob, 20)
-            self._stars_at(ob.x + ob.w / 2, ob.y + ob.h / 2, 6, "amber", 3.0)
-            self._freeze = BREAK_STOP
-            self._shake = (BREAK_SHAKE[0], *BREAK_SHAKE)
         elif name == "crash":
             ob, x, y = a
             self._debris(ob, 14, near=(x, y))
             for _ in range(6):         # 공룡 쪽으로도 코랄 조각이 튄다
                 self._spawn("sq", x, y, -r.uniform(0.5, 3.5), -r.uniform(0.5, 4.0), r.randint(20, 34), 2,
                             "mascot", 0.35)
-            if g.wing:
-                self._feathers(dino.DINO_X + 10, g.dino_y + 16, 5)
             if g.new_best:
                 self._stars_at(self.w - 70 - self._hi_w / 2, 22, 8, "amber", 2.0)
             self._freeze = HIT_STOP
             self._flash = HIT_STOP + 3
             self._flash_at = (x, y)
             self._shake = (SHAKE[0], *SHAKE)
-
-    def _wind(self, burst: bool = False) -> None:
-        g, r = self.game, self._rng
-        self._spawn("line", dino.DINO_X + r.uniform(-14, 34), g.dino_y + r.uniform(2, 34),
-                    -(g.speed * 0.8 + r.uniform(2, 5) + (3 if burst else 0)), 0.0, r.randint(10, 18),
-                    r.choice((8, 12, 16, 22)), C_WIND)
 
     def _fx_step(self) -> None:
         g, r = self.game, self._rng
@@ -398,15 +365,7 @@ class DinoBoard:
             self._shake = (self._shake[0] - 1, *self._shake[1:])
         self._over_k = self._over_k + 1 if g.state == "over" else 0
         if g.state == "run":
-            if g.gliding:
-                if t % 3 == 0:
-                    self._wind()
-                if t % 2 == 0:         # 깃털 끝에서 흘러나오는 자국
-                    self._spawn("sq", dino.DINO_X - 18, g.dino_y + 16 + r.choice((0, 2)), -g.speed * 0.6, 0.1,
-                                r.randint(8, 12), 2, C_GROOVE)
-                if g.glide_left < dino.GLIDE_LOW and t % 9 == 0:   # 얼마 안 남았다 — 깃털이 빠진다
-                    self._feathers(dino.DINO_X - 4, g.dino_y + 18, 1)
-            elif not g.jumping and t % 7 == 0:                     # 달리는 발끝의 흙
+            if not g.jumping and t % 7 == 0:                       # 달리는 발끝의 흙
                 self._spawn("sq", dino.DINO_X + r.uniform(6, 14), dino.GROUND - 2, -r.uniform(1.0, 2.4),
                             -r.uniform(0.3, 1.1), r.randint(8, 13), 2, C_DUST, 0.06)
         keep = []
@@ -419,41 +378,27 @@ class DinoBoard:
                 p[2] = dino.GROUND - p[7]
                 p[4] *= -0.35
                 p[3] *= 0.6
-            elif p[0] == "feather":
-                p[4] = min(p[4], 0.55)                 # 깃털은 천천히 내려앉는다
-                if p[2] > dino.GROUND - 3:
-                    p[2], p[3], p[4] = dino.GROUND - 3, p[3] * 0.8, 0.0
             if p[5] > 0 and -30 < p[1] < self.w + 30:
                 keep.append(p)
         self._parts = keep
 
-    def _draw_parts(self, col, lines: bool) -> None:
-        """알갱이 — 바람 줄기(`lines`)는 공룡 **뒤에**, 나머지는 앞에 그리려고 두 번에 나눠 부른다."""
+    def _draw_parts(self, col) -> None:
+        """알갱이 — 공룡 앞에 그린다."""
         f, u = self._fill, dino.U
         for kind, x, y, _vx, _vy, life, life0, sz, color, _g in self._parts:
-            if (kind == "line") != lines:
-                continue
             fill = col(color)
             old = life * 2 < life0          # 수명 절반을 넘기면 작아진다
             if kind == "sq":
                 s = u if old else sz
                 bx, by = round(x / u) * u, round(y / u) * u
                 f(bx, by, bx + s, by + s, fill)
-            elif kind == "line":
-                n = sz * life / life0
-                f(x, round(y), x + n, round(y) + 1, fill)
-            elif kind == "star":            # 네 방향 반짝이 — 늙으면 가운데 점만
+            else:                           # 네 방향 반짝이 — 늙으면 가운데 점만
                 bx, by = round(x / u) * u, round(y / u) * u
                 if old:
                     f(bx, by, bx + u, by + u, fill)
                 else:
                     f(bx - u, by, bx + 2 * u, by + u, fill)
                     f(bx, by - u, bx + u, by + 2 * u, fill)
-            else:                           # 깃털 — 좌우로 살랑이며 떨어진다
-                bx = round((x + 3 * math.sin((life + sz) * 0.22)) / u) * u
-                by = round(y / u) * u
-                f(bx, by, bx + 2 * u, by + u, fill)
-                f(bx + 2 * u, by - u, bx + 3 * u, by, fill)
 
     # -------------------------------------------------- 그리기
     def _colors(self):
@@ -514,16 +459,7 @@ class DinoBoard:
                 if ob.kind == "bird":
                     ex, ey = dino.BIRD_EYE[ob.frame % 2]
                     self._cells(((ex, ey),), x, y, bg)
-        # 아이템 — 판 위에 놓인 것. 눈에 띄게 위아래로 살짝 떠 있는다.
-        sw, sh = dino.size(dino.SHIELD)
-        for x, lift, kind in g.items:
-            art = dino.ITEM_ART[kind]
-            y = dino.GROUND - lift - dino.size(art)[1] - (2 if lift and (g.t // 16) % 2 else 0)
-            self._art(art, x, y, self._item_color(kind, pal))
-            if kind == "wing":
-                self._art(dino.WING_GROOVE, x, y, col(C_GROOVE))
-        self._draw_parts(col, lines=True)
-        # 공룡 — 막아 준 뒤 안 부딪히는 동안은 깜빡인다. 부딪히면 뒤로 움찔한다.
+        # 공룡 — 부딪히면 뒤로 움찔한다.
         pose = g.pose
         dx, dy = dino.DINO_X, g.dino_y
         if g.state == "over" and self._freeze <= 0:
@@ -531,37 +467,13 @@ class DinoBoard:
             dx -= round(4 * min(1.0, k / 5))
             if k < 14 and g.h <= 0:
                 dy -= round(5 * math.sin(math.pi * k / 14))
-        if g.shield_blink:
-            self._art(dino.POSES[pose], dx, dy, pal.title if flash and self._flash > 3 else P.mascot)
-            eyes = (dino.DUCK_EYE if pose.startswith("duck") else dino.DINO_EYE)[g.eye]
-            self._cells(eyes, dx, dy, bg)
-            # 날개 — 몸 **앞에**. 달릴 땐 접고, 뛰어오르며 퍼덕이고, 활공 중엔 펼친 채 살짝 일렁인다.
-            #   활공이 얼마 안 남으면 깃털이 흐려졌다 돌아왔다 한다.
-            wp = g.wing_pose
-            if wp is not None:
-                rows, groove, (wx, wy) = dino.WING_BACK[wp]
-                if g.gliding:
-                    wy += round(math.sin(g.t * 0.3))
-                low = g.gliding and g.glide_left < dino.GLIDE_LOW and (g.t // 4) % 2
-                self._art(rows, dx + wx, dy + wy, col(C_GROOVE) if low else pal.title)
-                if not low:
-                    self._art(groove, dx + wx, dy + wy, col(C_GROOVE))
-        self._draw_parts(col, lines=False)
-        # 들고 있는 보호막 — 공룡 둘레를 도는 점선 고리. 막아 준 순간엔 고리가 터지며 퍼진다.
-        dw, dh = dino.size(dino.POSES[pose])
-        cx, cy = dx + dw / 2, dy + dh / 2 - 3   # 고리 아래끝이 땅 줄에 걸치게 조금 위로
-        if g.shield and g.state != "over":
-            self._ring(cx, cy, dino.SHIELD_RING_R, pal.amber, g.t // 3)
-        elif g.broke > 0:
-            grow = (dino.SHIELD_GRACE - g.broke) * 1.2
-            if (g.broke // 3) % 2 == 0:
-                self._ring(cx, cy, dino.SHIELD_RING_R + grow, pal.amber, 0)
+        self._art(dino.POSES[pose], dx, dy, pal.title if flash and self._flash > 3 else P.mascot)
+        eyes = (dino.DUCK_EYE if pose.startswith("duck") else dino.DINO_EYE)[g.eye]
+        self._cells(eyes, dx, dy, bg)
+        self._draw_parts(col)
         # 부딪힌 자리 — 여덟 방향으로 터지는 섬광 (판이 멎어 있는 동안)
         if flash:
             self._burst(*self._flash_at, HIT_STOP + 3 - self._flash, pal.title)
-        # 활공 게이지 — 날개를 달고 떠 있는 동안 머리 위에. 얼마 안 남으면 빨갛게 깜빡인다.
-        if g.wing and g.jumping and g.state == "run":
-            self._gauge(dx + 8, dy - 9, GAUGE_W, g.glide_left, pal)
         self._off = (0, 0)   # 흔들림은 여기까지(판)만
         # 닫기 ✕ — 왼쪽 위 구석
         self._art(dino.CLOSE, *dino.CLOSE_AT, pal.title if self._close_hot else pal.faint)
@@ -575,20 +487,6 @@ class DinoBoard:
             c.create_text(w - 70, 14, text=f"HI {g.best:05d}", anchor="ne",
                           fill=pal.amber if g.new_best and g.state == "over" else pal.label,
                           font=(NUM, 11, "bold" if g.new_best and g.state == "over" else "normal"), tags="txt")
-        # 들고 있는 것 — 점수 왼쪽에 작은 표시. 날개 밑에는 남은 활공.
-        if g.state == "run":
-            hi = self._hi_w if g.best > 0 else 0
-            x = w - 70 - hi - 10
-            if g.shield:
-                x -= sw
-                self._art(dino.SHIELD, x, 7, pal.amber)
-                x -= 6
-            if g.wing:
-                ww, wh = dino.size(dino.WING)
-                x -= ww
-                self._art(dino.WING, x, 3, self._item_color("wing", pal))
-                self._art(dino.WING_GROOVE, x, 3, col(C_GROOVE))
-                self._gauge(x, 3 + wh + 2, ww, g.glide_left, pal)
         if self.paused:
             c.create_text(w / 2, 56, text=PAUSED, fill=pal.title, font=(KR, 10, "bold"), tags="txt")
         elif g.state == "ready":
@@ -637,20 +535,6 @@ class DinoBoard:
         for rx, ry, rw, rh in dino._art_runs(rows, flip):
             self._fill(bx + rx, by + ry, bx + rx + rw, by + ry + rh, color)
 
-    @staticmethod
-    def _item_color(kind: str, pal) -> str:
-        """보호막은 금색, 날개는 글자색. 선인장 초록과 안 헷갈리게."""
-        return pal.amber if kind == "shield" else pal.title
-
-    def _gauge(self, x, y, width, left: float, pal) -> None:
-        """남은 활공 막대 — 빈 칸 위에 남은 만큼. `GLIDE_LOW` 아래면 빨갛게 깜빡인다."""
-        x, y = round(x), round(y)
-        self._fill(x, y, x + width, y + 3, pal.gauge)
-        low = left < dino.GLIDE_LOW
-        if left > 0 and not (low and (self.game.t // 5) % 2):
-            fill = max(2, round(width * left))
-            self._fill(x, y, x + fill, y + 3, pal.red if low else pal.title)
-
     def _burst(self, cx, cy, k: int, color) -> None:
         """부딪힌 자리의 섬광 — 가운데 덩이와 여덟 방향 점이 프레임마다 밖으로 번진다."""
         u = dino.U
@@ -664,19 +548,6 @@ class DinoBoard:
                 x = round((cx + r * math.cos(a)) / u) * u
                 y = round((cy + r * 0.8 * math.sin(a)) / u) * u
                 self._fill(x, y, x + u, y + u, color)
-
-    def _ring(self, cx, cy, r, color, turn: int) -> None:
-        """도트 점선 고리 — 반지름 r, `turn` 만큼 돌려서(돌아가 보이게)."""
-        u = dino.U
-        n = max(16, int(r * 1.5))            # 고리 둘레의 점 수
-        ry = r * 0.82                        # 위아래로 조금 납작하게 (공룡이 옆으로 길다)
-        for i in range(n):
-            if (i + turn) % 4 == 0:          # 넷에 하나는 비워 점선으로 (돌아 보인다)
-                continue
-            a = 2 * math.pi * i / n
-            x = round((cx + r * math.cos(a)) / u) * u
-            y = round((cy + ry * math.sin(a)) / u) * u
-            self._fill(x, y, x + u, y + u, color)
 
     def _cells(self, cells, x, y, color) -> None:
         """낱칸 몇 개 (눈 파내기)."""
