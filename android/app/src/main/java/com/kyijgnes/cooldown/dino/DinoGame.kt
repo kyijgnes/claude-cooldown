@@ -13,6 +13,8 @@ import com.kyijgnes.cooldown.dino.DinoSpec as S
  * 폰은 `touch = true` — 새가 두 높이뿐이다(크롬도 휴대폰에선 그렇다. 숙일 단추가 없어서).
  * 크롬에 없는 것(11-11, PC 와 같음): 낮↔밤이 1.5초에 걸쳐 서서히(`nightMix`).
  * ★ 보호막·날개 아이템(2단 점프)은 v0.71 에서 뺐다(PC 와 같이). 되살리지 말 것.
+ * 단계(12-18, PC 와 같음): 점수에 따라 배경·장애물 **그림만** 바뀐다(`DinoSpec.STAGES`, 2600점마다 다시).
+ * 판정은 선인장·새 칸 그대로이고 난수도 안 쓴다. 이미 나온 장애물은 나올 때 단계 그림을 쓴다(`Obstacle.stage`).
  */
 class DinoGame(seed: Long? = null, best: Int = 0, touch: Boolean = true, val w: Float = S.W) {
 
@@ -58,6 +60,19 @@ class DinoGame(seed: Long? = null, best: Int = 0, touch: Boolean = true, val w: 
     private var cloudGap = 0f
     /** 땅의 자갈 [x, 땅 아래 깊이, 폭] — 흘러가다 왼쪽으로 빠지면 오른쪽에서 다시 나온다. */
     val pebbles = ArrayList<FloatArray>()
+    /** 달린 거리 (px) — 풍경이 이만큼 흘러간다. */
+    val dist: Float get() = distance
+    /** 지금 단계 (`DinoSpec.STAGES` 자리) — 그림만 바뀐다. */
+    var stage = 0
+        private set
+    /** 넘어오기 전 단계 (섞는 동안 뒤에 그린다). */
+    var stageFrom = 0
+        private set
+    private var stageK = S.STAGE_FADE
+    /** 새 땅이 시작되는 x — 오른쪽 끝에서 달리는 속도로 들어온다. */
+    var stageEdge = 0f
+        private set
+    private var made = 0               // 지금까지 나온 장애물 수 (작은 그림 번갈아 쓰기, 난수를 안 쓴다)
 
     init {
         reset()
@@ -88,6 +103,11 @@ class DinoGame(seed: Long? = null, best: Int = 0, touch: Boolean = true, val w: 
         flash = 0
         flashScore = 0
         night = 0
+        stage = 0
+        stageFrom = 0
+        stageK = S.STAGE_FADE
+        stageEdge = 0f
+        made = 0
         blink = 0
         nextBlink = rndInt(S.BLINK_EVERY[0], S.BLINK_EVERY[1])
         newBest = false
@@ -151,6 +171,7 @@ class DinoGame(seed: Long? = null, best: Int = 0, touch: Boolean = true, val w: 
         if (jumping) stepJump()
         if (speed < S.SPEED_MAX) speed = minOf(S.SPEED_MAX, speed + S.ACCEL)
         distance += speed
+        stepStage()
         stepObstacles()
         stepScenery()
         val before = flashScore
@@ -163,6 +184,19 @@ class DinoGame(seed: Long? = null, best: Int = 0, touch: Boolean = true, val w: 
         }
         if (night > 0) night--
         if (collides() != null) crash()
+    }
+
+    /** 단계 넘어가기 — 장애물보다 먼저 봐서, 바뀐 걸음에 나오는 장애물부터 새 그림이다. */
+    private fun stepStage() {
+        if (stageEdge > 0f) stageEdge = maxOf(0f, stageEdge - speed)
+        if (stageK < S.STAGE_FADE) stageK++
+        val now = S.stageOf(score)
+        if (now != stage) {
+            stageFrom = stage
+            stage = now
+            stageK = 0
+            stageEdge = w
+        }
     }
 
     private fun stepJump() {
@@ -230,7 +264,7 @@ class DinoGame(seed: Long? = null, best: Int = 0, touch: Boolean = true, val w: 
         val oneW = Art.width(spec.art[0])
         val minGap = Math.round(oneW * count * speed + spec.minGap * S.GAP_COEF)
         val gap = rndInt(minGap, Math.round(minGap * S.GAP_MAX))
-        val ob = Obstacle(kind, w, count, lift, wobble, gap)
+        val ob = Obstacle(kind, w, count, lift, wobble, gap, stage, made++)
         obstacles.add(ob)
         history.add(kind)
         while (history.size > S.MAX_DUP) history.removeAt(0)
@@ -325,6 +359,9 @@ class DinoGame(seed: Long? = null, best: Int = 0, touch: Boolean = true, val w: 
     /** 공룡 그림 위끝. */
     val dinoY: Float get() = S.GROUND - h - Art.height(S.POSES.getValue(pose))
 
+    /** 새 단계의 하늘·풍경이 든 정도 0~1 (`STAGE_FADE` 동안 0→1). 뒤에는 `stageFrom` 을 그린다. */
+    val stageMix: Float get() = minOf(1f, stageK / S.STAGE_FADE.toFloat())
+
     /** 화면에 적을 점수 — 100점을 넘길 때마다 그 숫자에서 반짝인다. */
     val shownScore: Int get() = if (flash > 0) flashScore else score
 
@@ -357,9 +394,13 @@ class DinoGame(seed: Long? = null, best: Int = 0, touch: Boolean = true, val w: 
     }
 }
 
-/** 판 위의 장애물 하나 (선인장 여럿이 붙은 무리도 하나다). */
+/**
+ * 판 위의 장애물 하나 (선인장 여럿이 붙은 무리도 하나다). 판정은 `art()`(선인장·새 칸),
+ * 보이는 그림은 `look()`(나올 때 단계의 그림, 크기는 같다).
+ */
 class Obstacle(
     val kind: String, var x: Float, val count: Int, val lift: Int, val wobble: Float, val gap: Int,
+    val stage: Int = 0, val variant: Int = 0,
 ) {
     var frame = 0                 // 새 날갯짓 (0/1)
     var follow = false            // 다음 장애물을 이미 불렀나
@@ -370,16 +411,29 @@ class Obstacle(
     /** 그림 위끝 */
     val y: Float get() = S.GROUND - lift - h
     fun art(): Array<String> = arts[frame % arts.size]
+
+    /** 보이는 단계 그림과 칸 색들 (`DinoSpec.Look`). 그림은 `lookArt()`. */
+    fun look(): S.Look {
+        val st = S.STAGES[stage]
+        return when (kind) {
+            "bird" -> st.fly
+            "cactus" -> st.small[variant % st.small.size]
+            else -> st.big
+        }
+    }
+
+    fun lookArt(): Array<String> = look().frames.let { it[frame % it.size] }
 }
 
 /** 도트 표 → 줄마다 이어진 칸 덩이 `[x, y, w, h, ...]` (px). 그리기와 충돌이 같이 쓴다. */
 object Art {
-    private val cache = HashMap<Pair<Array<String>, Boolean>, FloatArray>()
+    private val cache = HashMap<Triple<Array<String>, Boolean, Char>, FloatArray>()
 
     fun width(rows: Array<String>) = rows.maxOf { it.length } * S.U
     fun height(rows: Array<String>) = rows.size * S.U
 
-    fun runs(rows: Array<String>, flip: Boolean): FloatArray = cache.getOrPut(rows to flip) {
+    /** `ch` 를 주면 그 글자 칸만 (단계 그림의 `+`·`*`·눈 `o`). */
+    fun runs(rows: Array<String>, flip: Boolean, ch: Char = '#'): FloatArray = cache.getOrPut(Triple(rows, flip, ch)) {
         val out = ArrayList<Float>()
         val width = rows.maxOf { it.length }
         for ((r, raw) in rows.withIndex()) {
@@ -387,9 +441,9 @@ object Art {
             val line = if (flip) padded.reversed() else padded
             var c = 0
             while (c < width) {
-                if (line[c] != '#') { c++; continue }
+                if (line[c] != ch) { c++; continue }
                 var n = 1
-                while (c + n < width && line[c + n] == '#') n++
+                while (c + n < width && line[c + n] == ch) n++
                 out += listOf(c * S.U, r * S.U, n * S.U, S.U)
                 c += n
             }

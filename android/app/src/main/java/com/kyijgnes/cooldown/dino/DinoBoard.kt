@@ -24,6 +24,9 @@ import com.kyijgnes.cooldown.dino.DinoSpec as S
  * - 색은 폰 테마(`Palette`), 밤(700점마다 12초)에는 판만 반대 테마로 뒤집는다. 바뀔 때는 1.5초에 걸쳐
  *   두 벌을 칸마다 섞어 서서히(`DinoGame.nightMix`).
  * - 보호막·날개 아이템은 v0.71 에서 뺐다(PC 와 같이).
+ * - **단계(12-18)**: 점수에 따라 하늘·풍경·땅·장애물 그림이 바뀐다(`DinoSpec.STAGES`). 풍경은 달린 거리와
+ *   프레임만으로 그리고(`scenery`·`soil`, PC `cooldown_dino_view.py` 와 같은 식), 단계가 넘어가는 1.5초와
+ *   낮↔밤 1.5초 동안만 장을 겹쳐(`saveLayerAlpha`) 섞는다. 새 땅은 오른쪽에서 들어온다(`DinoGame.stageEdge`).
  */
 class DinoBoard(ctx: Context, best: Int, seed: Long? = null) {
 
@@ -37,6 +40,8 @@ class DinoBoard(ctx: Context, best: Int, seed: Long? = null) {
 
     private val day = Colors(Palette(ctx))
     private val night = Colors(Palette(flipped(ctx)))
+    /** 단계 색의 자리 — 0 어두운 테마 · 1 밝은 테마. 지금 테마가 `n0`, 밤에 뒤집힌 테마가 `1 - n0`. */
+    private val n0 = if (isNight(ctx)) 0 else 1
     private val coral = ctx.getColor(R.color.coral)
     private val fill = Paint()            // 도트 칸 — 안티에일리어싱 없이 (칸 경계가 번지지 않게)
     private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.RIGHT }
@@ -232,24 +237,23 @@ class DinoBoard(ctx: Context, best: Int, seed: Long? = null) {
         c.translate(0f, top)
         c.scale(s, s)
 
-        for (cl in g.clouds) art(c, S.CLOUD, cl[0], cl[1], p.track)
-        fill.color = p.label
-        c.drawRect(0f, S.GROUND - 1f, g.w, S.GROUND, fill)
-        fill.color = p.faint
-        for (pb in g.pebbles) {
-            val x = Math.round(pb[0]).toFloat()
-            c.drawRect(x, S.GROUND + pb[1], x + pb[2], S.GROUND + pb[1] + 1f, fill)
-        }
+        c.save()
+        c.clipRect(0f, 0f, g.w, S.H)
+        backdrop(c)
+        c.restore()
+        var sky = ink(S.STAGES[g.stage].sky)
+        if (g.stageMix < 1f) sky = blend(ink(S.STAGES[g.stageFrom].sky), sky, g.stageMix)
+        // 장애물 — 단계 그림 (판정은 선인장·새 칸 그대로). 칸 글자마다 제 색, `o` 는 하늘색.
         for (ob in g.obstacles) {
-            val bird = ob.kind == "bird"
-            val color = if (bird) p.label else p.green
+            val look = ob.look()
+            val rows = ob.lookArt()
             for (i in 0 until ob.count) {
                 val x = ob.x + i * ob.oneW
-                art(c, ob.art(), x, ob.y, color, i % 2 == 1)
-                if (bird) {
-                    val e = ob.frame % 2 * 2
-                    cells(c, intArrayOf(S.BIRD_EYE[e], S.BIRD_EYE[e + 1]), x, ob.y, p.bg)
+                for ((k, ch) in INKS.withIndex()) {
+                    if (k * 2 + 1 >= look.colors.size) break
+                    art(c, rows, x, ob.y, mix2(look.colors[k * 2], look.colors[k * 2 + 1]), i % 2 == 1, ch)
                 }
+                art(c, rows, x, ob.y, sky, i % 2 == 1, 'o')
             }
         }
         // 공룡
@@ -257,7 +261,7 @@ class DinoBoard(ctx: Context, best: Int, seed: Long? = null) {
         if (withDino) {
             art(c, S.POSES.getValue(pose), S.DINO_X, g.dinoY, coral)
             val eyes = (if (pose.startsWith("duck")) S.DUCK_EYE else S.DINO_EYE).getValue(g.eye)
-            cells(c, eyes, S.DINO_X, g.dinoY, p.bg)
+            cells(c, eyes, S.DINO_X, g.dinoY, sky)
         }
         art(c, S.CLOSE, S.CLOSE_AT[0].toFloat(), S.CLOSE_AT[1].toFloat(), p.faint)   // 닫기 ✕
 
@@ -297,11 +301,244 @@ class DinoBoard(ctx: Context, best: Int, seed: Long? = null) {
         c.restore()
     }
 
-    private fun art(c: Canvas, rows: Array<String>, x: Float, y: Float, color: Int, flip: Boolean = false) {
+    // -------------------------------------------------- 단계 풍경 (PC `_backdrop`·`_scenery`·`_soil` 과 같은 식)
+    /** 단계 색 한 쌍 (어두운, 밝은) → 지금 색 (밤으로 넘어가는 중이면 섞어서). */
+    private fun ink(pair: IntArray) = mix2(pair[0], pair[1])
+
+    private fun mix2(dark: Int, light: Int): Int {
+        val a = if (n0 == 0) dark else light
+        val b = if (n0 == 0) light else dark
+        val t = game.nightMix
+        return if (t <= 0f) a else if (t >= 1f) b else blend(a, b, t)
+    }
+
+    /** 하늘·풍경·땅 — 단계가 바뀌는 중이면 두 단계를, 밤으로 넘어가는 중이면 두 테마를 겹쳐 섞는다. */
+    private fun backdrop(c: Canvas) {
+        val g = game
+        val t = g.nightMix
+        val cm = g.stageMix
+        fun one(st: S.Stage) {
+            if (t < 1f) scenery(c, st, n0)
+            if (t > 0f) {
+                if (t < 1f) c.saveLayerAlpha(0f, 0f, g.w, S.H, Math.round(t * 255))
+                scenery(c, st, 1 - n0)
+                if (t < 1f) c.restore()
+            }
+        }
+        if (cm < 1f) {
+            one(S.STAGES[g.stageFrom])
+            c.saveLayerAlpha(0f, 0f, g.w, S.H, Math.round(cm * 255))
+            one(S.STAGES[g.stage])
+            c.restore()
+        } else {
+            one(S.STAGES[g.stage])
+        }
+        // 땅: 새 땅은 오른쪽에서 달려 들어온다 (`stageEdge` 오른쪽이 새 단계)
+        val edge = if (g.stage != g.stageFrom) Math.round(g.stageEdge).toFloat() else 0f
+        if (edge > 0f) soil(c, S.STAGES[g.stageFrom], -10f, edge)
+        soil(c, S.STAGES[g.stage], if (edge > 0f) edge else -10f, g.w + 10f)
+    }
+
+    private fun rect(c: Canvas, x0: Float, y0: Float, x1: Float, y1: Float, color: Int) {
+        if (x1 <= x0 || y1 <= y0) return
+        fill.color = color
+        c.drawRect(x0, y0, x1, y1, fill)
+    }
+
+    private fun cell(c: Canvas, cx: Int, cy: Int, color: Int, n: Int = 1) =
+        rect(c, cx * S.U, cy * S.U, (cx + n) * S.U, (cy + 1) * S.U, color)
+
+    /** 도트 원 (칸 단위). `cut` 이면 (4, -3) 비낀 원을 빼서 초승달로. */
+    private fun disc(c: Canvas, cx: Int, cy: Int, r: Int, color: Int, cut: Boolean = false) {
+        for (y in -r..r) for (x in -r..r) {
+            if (x * x + y * y > r * r + r * 0.6f) continue
+            if (cut && (x - 4) * (x - 4) + (y + 3) * (y + 3) <= r * r) continue
+            cell(c, cx + x, cy + y, color)
+        }
+    }
+
+    /** `Palette` 글자색·면 색을 단계 색 자리(0 어두운 · 1 밝은)로. */
+    private fun ui(n: Int) = if (n == n0) day else night
+
+    /** 한 단계의 하늘 · 먼 풍경 · 구름 · 가까운 풍경 (n 0 어두운 · 1 밝은 테마). */
+    private fun scenery(c: Canvas, st: S.Stage, n: Int) {
+        val g = game
+        val w = g.w
+        val wi = w.toInt()
+        val u = S.U
+        val dist = g.dist
+        val t = g.t
+        val key = st.key
+        val sky = st.sky[n]; val far = st.far[n]; val mid = st.mid[n]; val glow = st.glow[n]
+        val title = ui(n).title
+        val cols = wi / u.toInt() + 2
+        rect(c, -10f, 0f, w + 10f, S.H, sky)
+        val sx = Math.round(w * 0.60f / u)                 // 해·달·행성 자리 (안 움직인다)
+        val sunny = key == "desert" || key == "forest" || key == "snow"
+        if ((n == 0 && sunny) || key == "space") {          // 별
+            val count = if (key == "space") 40 else 16
+            for (i in 0 until count) {
+                val x = (S.STARS[i * 3] * wi / 1000 / 2 * 2).toFloat()
+                val y = S.STARS[i * 3 + 1].toFloat()
+                if ((t / 20 + S.STARS[i * 3 + 2]) % 5 != 0) {
+                    rect(c, x, y, x + 2f, y + 2f, blend(sky, title, if (i % 3 != 0) 0.5f else 0.25f))
+                }
+            }
+        }
+        if (sunny) {
+            if (n == 1) disc(c, sx, 24, 8, glow) else disc(c, sx, 23, 7, blend(sky, MOON, 0.42f), cut = true)
+        }
+        if (key == "sea") {                                 // 비치는 빛줄기와 물결치는 수면
+            val ray = blend(sky, glow, if (n == 0) 0.20f else 0.55f)
+            for (i in 0 until 4) {
+                val x0 = (30 + i * 72) % (cols + 40)
+                for (y in 2 until 50) cell(c, x0 - y / 2, y, ray, 5 + i % 2 * 4)
+            }
+            val wave = blend(sky, title, 0.22f)
+            for (col in 0 until cols) {
+                cell(c, col, 1 + Math.round(kotlin.math.sin((col + t * 0.15) * 0.35) + 0.4).toInt(), wave)
+            }
+        }
+        if (key == "space") {                               // 고리 달린 행성과 작은 달
+            val ring = blend(glow, title, 0.45f)
+            fun ringY(dx: Int, side: Double) =
+                27 + Math.round(-dx * 0.28 + side * 2.2 * kotlin.math.sqrt(1 - (dx / 15.5) * (dx / 15.5))).toInt()
+            for (dx in -15..15) cell(c, sx + dx, ringY(dx, -1.0), ring)   // 고리 뒤쪽
+            disc(c, sx, 27, 9, glow)
+            val band = blend(glow, sky, 0.3f)
+            cell(c, sx - 4, 21, band, 5)
+            cell(c, sx + 1, 24, band, 6)
+            cell(c, sx - 5, 33, band, 6)
+            for (dx in -15..15) cell(c, sx + dx, ringY(dx, 1.0), ring)    // 고리 앞쪽
+            disc(c, Math.round(w * 0.27f / u), 17, 3, mid)
+        }
+        // 먼 풍경: 달리는 속도의 0.1배
+        var hs = st.land[0]
+        var off = (dist * 0.10f / u).toInt()
+        if (key == "sea") {                                 // 고래
+            val wx = fmod(w * 0.42f - dist * 0.03f, w + 120f) - 60f
+            art(c, S.WHALE, wx, 46f, mid)
+            art(c, S.WHALE, wx, 46f, sky, false, 'o')
+        }
+        val cap = blend(far, WHITE, if (n == 0) 0.16f else 0.75f)
+        for (col in 0 until cols) {
+            val k = (col + off) % S.TILE
+            val h = hs[k]
+            if (h > 0) rect(c, col * u, (S.BASE - h) * u, col * u + u, S.GROUND, far)
+            if (key == "snow" && h > 18) {                  // 산꼭대기 눈
+                for (y in 0 until maxOf(0, minOf(h - 18 - k % 3, 9))) cell(c, col, S.BASE - h + y, cap)
+            }
+            if (key == "cave") rect(c, col * u, 0f, col * u + u, S.ROOF[0][k] * u, far)
+        }
+        // 구름: 사막 · 숲 · 설원 (자리는 판이 정한다)
+        if (sunny) {
+            val cc = if (key == "desert") ui(n).track else blend(mid, sky, 0.25f)
+            for (cl in g.clouds) art(c, S.CLOUD, cl[0], cl[1], cc)
+        }
+        // 가까운 풍경: 0.25배
+        hs = st.land[1]
+        off = (dist * 0.25f / u).toInt()
+        for (col in 0 until cols) {
+            val k = (col + off) % S.TILE
+            val h = hs[k]
+            rect(c, col * u, (S.BASE - h) * u, col * u + u, S.GROUND, mid)
+            if (key == "cave") {
+                rect(c, col * u, 0f, col * u + u, S.ROOF[1][k] * u, mid)
+                if (k % 47 in 4..6) {                       // 벽에 박힌 수정 빛 (마름모)
+                    val y = 36 + k / 47 * 7 % 20
+                    if (k % 47 == 5) for (dy in -1..1) cell(c, col, y + dy, glow) else cell(c, col, y, glow)
+                }
+            }
+            if (key == "sea" && (k % 29 < 2 || k % 43 == 9)) {   // 멀리 흔들리는 해초
+                for (y in 0 until 6 + k / 29 * 5 % 10) {
+                    cell(c, col + Math.round(kotlin.math.sin(y * 0.7 + t * 0.06)).toInt(), S.BASE - h - y, mid)
+                }
+            }
+        }
+        if (key == "snow") {                                // 내리는 눈
+            val flake = if (n == 0) blend(sky, WHITE, 0.45f) else SNOW_DAY
+            for (i in 0 until S.FLAKES.size / 3) {
+                val v = S.FLAKES[i * 3 + 2] / 100f
+                val px = Math.round(fmod(S.FLAKES[i * 3] * w / 1000f - dist * 0.35f * v, w)).toFloat()
+                val py = Math.round(fmod(S.FLAKES[i * 3 + 1] + t * v, S.GROUND)).toFloat()
+                rect(c, px, py, px + 2f, py + 2f, flake)
+            }
+        }
+        if (key == "sea") {                                 // 공기 방울
+            val col = blend(sky, title, 0.30f)
+            for (i in 0 until S.BUBBLES.size / 2) {
+                val px = Math.round(fmod(S.BUBBLES[i * 2] * w / 1000f - dist * 0.3f, w)).toFloat()
+                val py = Math.round(fmod(S.BUBBLES[i * 2 + 1] - t * 0.5f, S.GROUND - 12f)).toFloat() + 8f
+                rect(c, px, py - 2f, px + 2f, py, col)
+                rect(c, px, py + 2f, px + 2f, py + 4f, col)
+                rect(c, px - 2f, py, px, py + 2f, col)
+                rect(c, px + 2f, py, px + 4f, py + 2f, col)
+            }
+        }
+    }
+
+    /** 땅 줄과 땅속 무늬 (x0~x1 만). 달리는 속도 그대로 흐른다. */
+    private fun soil(c: Canvas, st: S.Stage, x0: Float, x1: Float) {
+        if (x1 <= x0) return
+        val key = st.key
+        val dist = game.dist
+        val line = ink(st.line)
+        val dot = ink(st.dot)
+        rect(c, x0, S.GROUND, x1, S.H, ink(st.soil))
+        rect(c, x0, S.GROUND - 1f, x1, S.GROUND + if (key == "snow" || key == "forest") 1f else 0f, line)
+        fun bar(x: Float, y: Int, bw: Int, color: Int = dot, h: Int = 1) {
+            val a = maxOf(x0, x)
+            val b = minOf(x1, x + bw)
+            if (b > a) rect(c, a, S.GROUND + y, b, S.GROUND + y + h, color)
+        }
+        val wi = game.w.toInt()
+        val span = S.SOIL_SPAN * maxOf(1, (wi + 60 + S.SOIL_SPAN - 1) / S.SOIL_SPAN)
+        val bits = st.soilBits
+        val nBits = bits.size / 3
+        for (i in 0 until nBits * span / S.SOIL_SPAN) {
+            val j = i % nBits
+            val dx = bits[j * 3]
+            val y = bits[j * 3 + 1]
+            val bw = bits[j * 3 + 2]
+            val x = Math.round(fmod(i * S.SOIL_SPAN / nBits.toFloat() + dx - dist, span.toFloat())) - 30f
+            when (key) {
+                "desert" -> bar(x, y, bw)
+                "forest" -> {                               // 풀포기
+                    if (i % 2 == 1) {
+                        bar(x, -3, 2, line, 3)
+                        bar(x + 4, -5, 2, line, 5)
+                        bar(x + 8, -3, 2, line, 3)
+                    }
+                    bar(x, y + 2, bw)
+                }
+                "snow" -> bar(x, y, if (i % 3 != 0) 8 else 14)
+                "cave" -> {                                 // 갈라진 금
+                    bar(x, 2, 2, dot, 2)
+                    bar(x + 2, 4, 2, dot, 2)
+                    bar(x + 4, 6, if (i % 2 == 1) 6 else 2, dot, 2)
+                }
+                "sea" -> {                                  // 모래 물결
+                    bar(x, y + 1, 10)
+                    bar(x + 10, y + 2, 4)
+                }
+                else -> if (i % 3 == 0) {                   // 달 구덩이
+                    bar(x + 2, 3, 14)
+                    bar(x, 4, 2, dot, 2)
+                    bar(x + 16, 4, 2, dot, 2)
+                    bar(x + 2, 6, 14, line)
+                } else {
+                    bar(x, y + 2, bw)
+                }
+            }
+        }
+    }
+
+    private fun art(c: Canvas, rows: Array<String>, x: Float, y: Float, color: Int, flip: Boolean = false,
+                    ch: Char = '#') {
         fill.color = color
         val bx = Math.round(x).toFloat()
         val by = Math.round(y).toFloat()
-        val r = Art.runs(rows, flip)
+        val r = Art.runs(rows, flip, ch)
         var i = 0
         while (i < r.size) {
             c.drawRect(bx + r[i], by + r[i + 1], bx + r[i] + r[i + 2], by + r[i + 1] + r[i + 3], fill)
@@ -358,6 +595,22 @@ class DinoBoard(ctx: Context, best: Int, seed: Long? = null) {
         const val MAX_CATCH_UP = 5
         const val INTRO_FRAMES = 36     // 들어오는 장면 (60fps 로 0.6초)
         const val HINT = "눌러서 점프"
+        val INKS = charArrayOf('#', '+', '*')        // 단계 그림 칸 글자 → colors 의 0·1·2 번째 쌍
+        val MOON = 0xFFE6EDF3.toInt()
+        val WHITE = 0xFFFFFFFF.toInt()
+        val SNOW_DAY = 0xFFA9C2DA.toInt()
+
+        fun fmod(a: Float, b: Float): Float = ((a % b) + b) % b
+        fun fmod(a: Double, b: Float): Float = fmod(a.toFloat(), b)
+
+        /** 색 두 개를 t(0=a, 1=b) 만큼 섞는다. */
+        fun blend(a: Int, b: Int, t: Float): Int {
+            fun ch(sh: Int) = Math.round(((a ushr sh) and 0xff) + (((b ushr sh) and 0xff) - ((a ushr sh) and 0xff)) * t)
+            return (ch(24) shl 24) or (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
+        }
+
+        fun isNight(ctx: Context) =
+            (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
         const val PAUSED = "일시 정지 · 눌러서 이어 하기"
 
         /** 밤에 쓸 반대 테마 — 지금이 어둡게면 밝게, 밝게면 어둡게. */

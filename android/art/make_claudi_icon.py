@@ -291,8 +291,57 @@ DINO_CONSTS = (
     "OVER_WAIT", "RUN_BEAT", "FLAP_BEAT", "FLASH_EVERY", "FLASH_FRAMES",
     "NIGHT_EVERY", "NIGHT_FRAMES", "CLOUD_MAX", "CLOUD_SPEED", "IDLE_EXIT", "CLOSE_HIT",
     "EGG_SPLIT", "NIGHT_FADE", "CEILING",
+    "STAGE_LOOP", "STAGE_FADE", "TILE", "BASE", "SOIL_SPAN",
 )
 DINO_PAIRS = ("BIRD_LIFTS", "BIRD_LIFTS_TOUCH", "BLINK_EVERY", "CLOUD_GAP", "CLOUD_SKY", "CLOSE_AT")
+
+
+def _kt_color(hex_: str) -> str:
+    return f"0xFF{hex_[1:].upper()}.toInt()"
+
+
+def _kt_pair(pair) -> str:
+    """색 한 쌍 (어두운, 밝은) → intArrayOf(어두운, 밝은)."""
+    return f"intArrayOf({_kt_color(pair[0])}, {_kt_color(pair[1])})"
+
+
+def _kt_look(frames, colors, indent) -> str:
+    fr = ", ".join(_kt_art(f, indent + "    ") for f in frames)
+    cs = ", ".join(f"{_kt_color(c[0])}, {_kt_color(c[1])}" for c in colors)
+    return f"Look(arrayOf({fr}), intArrayOf({cs}))"
+
+
+def _kt_heights(hs) -> str:
+    """높이 표 (칸) → 글자 한 줄 (`'0'` + 높이). 숫자 배열로 두면 클래스 초기화 코드가 64KB 를 넘는다."""
+    assert max(hs) < 43, max(hs)   # '\\'(92) · '"' 를 피한다
+    return '"' + "".join(chr(48 + h) for h in hs) + '"'
+
+
+def _kt_stages() -> str:
+    out = []
+    ind = "        "
+    for st in dino.STAGES:
+        cols = ", ".join(f"{k} = {_kt_pair(st[k])}" for k in ("sky", "far", "mid", "soil", "line", "dot", "glow"))
+        small = ", ".join(_kt_look((a,), c, ind + "    ") for a, c in st["small"])
+        big = _kt_look((st["big"][0],), st["big"][1], ind + "    ")
+        fly = _kt_look(st["fly"][1], st["fly"][2], ind + "    ")
+        far, mid = st["key"] and dino.LAND[st["key"]]
+        bits = ", ".join(f"{a}, {b}, {c}" for a, b, c in dino.SOIL_BITS[st["key"]])
+        out.append(
+            f'{ind}Stage(\n{ind}    key = "{st["key"]}", at = {st["at"]}, {cols},\n'
+            f'{ind}    small = arrayOf({small}),\n{ind}    big = {big},\n{ind}    fly = {fly},\n'
+            f'{ind}    land = arrayOf(heights({_kt_heights(far)}),\n{ind}        heights({_kt_heights(mid)})),\n'
+            f'{ind}    soilBits = intArrayOf({bits}),\n{ind}),')
+    stages = "\n".join(out)
+    roof = ", ".join(f"heights({_kt_heights(r)})" for r in dino.ROOF)
+    flat = lambda rows: ", ".join(str(v) for r in rows for v in r)   # noqa: E731
+    return (f"    val STAGES = arrayOf(\n{stages}\n    )\n\n"
+            f"    /** 동굴 천장 높이 (먼 · 가까운, 칸) */\n    val ROOF = arrayOf({roof})\n\n"
+            f"    /** 바닷속 고래 (`o` 는 하늘색 눈) */\n    val WHALE = {_kt_art(dino.WHALE, '    ')}\n\n"
+            f"    /** 별 (가로 천분율, y, 깜빡임 박자) 셋씩. 우주는 40 개, 나머지는 앞 16 개 */\n"
+            f"    val STARS = intArrayOf({flat(dino.STARS)})\n\n"
+            f"    /** 눈송이 (가로 천분율, y, 떨어지는 빠르기 %) 셋씩 */\n    val FLAKES = intArrayOf({flat(dino.FLAKES)})\n\n"
+            f"    /** 공기 방울 (가로 천분율, y) 둘씩 */\n    val BUBBLES = intArrayOf({flat(dino.BUBBLES)})\n")
 
 
 def write_dino() -> None:
@@ -333,6 +382,7 @@ def write_dino() -> None:
         egg=_kt_art(dino.EGG, "    "),
         cracks=", ".join(_kt_pairs(c) for c in dino.EGG_CRACKS),
         kinds=NL.join(kinds),
+        stages=_kt_stages(),
     )
     os.makedirs(os.path.dirname(OUT_DINO), exist_ok=True)
     with open(OUT_DINO, "w", encoding="utf-8") as f:
@@ -399,6 +449,36 @@ object DinoSpec {{
     val KINDS = linkedMapOf(
 {kinds}
     )
+
+    // ------------------------------------------------------------ 단계 (그림만 바뀐다)
+    /**
+     * 단계 그림 — 칸 글자 `#` `+` `*` 마다 색 한 쌍(어두운 테마, 밝은 테마)이 `colors` 에 차례로, `o` 는 하늘색.
+     * 크기는 판정 틀(선인장·새)과 같다. 판정은 늘 `KINDS` 그림으로 본다.
+     */
+    class Look(val frames: Array<Array<String>>, val colors: IntArray)
+
+    /**
+     * 단계 하나 — 색은 `intArrayOf(어두운, 밝은)`. `small` 은 `cactus` 자리(번갈아), `big` 은 `cactus_big`,
+     * `fly` 는 `bird` 자리. `land` 는 먼·가까운 풍경 높이(칸, `TILE` 길이), `soilBits` 는 땅속 무늬 (밀림, 깊이, 폭) 셋씩.
+     */
+    class Stage(
+        val key: String, val at: Int,
+        val sky: IntArray, val far: IntArray, val mid: IntArray, val soil: IntArray,
+        val line: IntArray, val dot: IntArray, val glow: IntArray,
+        val small: Array<Look>, val big: Look, val fly: Look,
+        val land: Array<IntArray>, val soilBits: IntArray,
+    )
+
+    private fun heights(s: String) = IntArray(s.length) {{ s[it] - '0' }}
+
+{stages}
+    /** 점수가 든 단계 번호 (`STAGES` 의 자리). `STAGE_LOOP` 점마다 처음으로. */
+    fun stageOf(score: Int): Int {{
+        val s = score % STAGE_LOOP
+        var at = 0
+        for (i in STAGES.indices) if (s >= STAGES[i].at) at = i
+        return at
+    }}
 }}
 '''
 

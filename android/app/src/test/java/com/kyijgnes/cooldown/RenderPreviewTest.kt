@@ -302,6 +302,57 @@ class RenderPreviewTest {
         RuntimeEnvironment.setQualifiers("+notnight")
     }
 
+    /**
+     * 공룡 점프 단계(12-18): 여섯 단계 · 넘어가는 중(숲→설원) · 2600점 복귀(우주→사막), 밝게·어둡게.
+     * 그림만 바뀐다(판정은 선인장·새 칸). PC `cooldown_dino_view.py` 와 눈으로 대조.
+     */
+    @Test
+    fun `공룡 점프 단계 그림을 남긴다`() {
+        val S = com.kyijgnes.cooldown.dino.DinoSpec
+        for (theme in listOf("밝게", "어둡게")) {
+            RuntimeEnvironment.setQualifiers(if (theme == "어둡게") "+night" else "+notnight")
+            val ctx = RuntimeEnvironment.getApplication()
+            fun shot(name: String, prep: (com.kyijgnes.cooldown.dino.DinoGame) -> Unit) {
+                val view = com.kyijgnes.cooldown.dino.DinoView(ctx, best = 2480, seed = 3L)
+                view.layout(0, 0, 960, 307)
+                val g = view.game
+                g.pressJump(); g.releaseJump()
+                prep(g)
+                val bmp = Bitmap.createBitmap(960, 307, Bitmap.Config.ARGB_8888)
+                view.paint(Canvas(bmp))
+                save(bmp, "공룡점프_${name}_$theme.png")
+            }
+            fun run(g: com.kyijgnes.cooldown.dino.DinoGame, n: Int) = repeat(n) { if (g.state == "run") { dinoBot(g); g.step() } }
+            for ((i, st) in S.STAGES.withIndex()) {
+                shot("단계${i + 1}_${st.key}") { g ->
+                    g.setForPreview(score = st.at + 10)
+                    run(g, 420)
+                    g.setForPreview(night = 0)
+                    assertEquals(i, g.stage)
+                }
+            }
+            shot("단계_넘어가기") { g ->
+                g.setForPreview(score = 595)
+                var k = 0
+                while (g.stage != 2 && k++ < 300) run(g, 1)
+                run(g, 20)
+                assertEquals(2, g.stage)
+                assertTrue("새 땅이 들어오는 중", g.stageEdge > 0f && g.stageMix < 1f)
+            }
+            shot("단계_2600복귀") { g ->
+                g.setForPreview(score = 2595)
+                run(g, 1)
+                assertEquals(5, g.stage)
+                var k = 0
+                while (g.stage != 0 && k++ < 300) run(g, 1)
+                run(g, 30)
+                assertEquals(0, g.stage)
+                assertEquals(5, g.stageFrom)
+            }
+        }
+        RuntimeEnvironment.setQualifiers("+notnight")
+    }
+
     /** 공룡 점프 판에 아이템이 안 나오고(보호막·날개는 v0.71 에서 뺐다), 밤은 서서히 든다. */
     @Test
     fun `공룡 점프 아이템 없음과 밤`() {
