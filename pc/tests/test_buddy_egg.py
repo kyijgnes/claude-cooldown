@@ -51,7 +51,7 @@ def test_give_up_lays_egg_and_hatching_opens_board(tkroot, packdir):
     for i in range(len(dino.EGG_CRACKS)):
         tap(b, clock, *egg_center(b))
         assert b._egg["hits"] == i + 1 and b._egg["hatch"] is None   # 금만 번진다
-    tap(b, clock, *egg_center(b))                # 한 번 더 — 깨진다
+    tap(b, clock, *egg_center(b))                # 한 번 더: 깨진다
     assert b._egg["hatch"] is not None
     run(b, clock, bmod.HATCH_SEC + 0.1)
     assert b._egg is None and b._dino_at is not None and not opened   # 공룡이 섰고 판은 아직

@@ -342,7 +342,7 @@ class DinoGame(seed: Long? = null, best: Int = 0, touch: Boolean = true, val w: 
     /** 미리보기·테스트용 — 지금 자리에서 곧바로 부딪힌 것으로 한다. */
     fun crashForPreview() { if (state == "run") crash() }
 
-    /** 미리보기·테스트용 — 밤·점수를 곧바로 그 상태로 둔다. */
+    /** 미리보기·테스트용: 밤·점수를 곧바로 그 상태로 둔다. */
     fun setForPreview(night: Int? = null, score: Int? = null) {
         if (night != null) this.night = night
         if (score != null) {

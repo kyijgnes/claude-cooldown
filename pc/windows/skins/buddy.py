@@ -174,7 +174,7 @@ FLAIL_DROP = 200.0  # 그리고 바 바닥보다 이만큼 넘게 위여야
 TAG = "buddy"
 FX_TAG = "buddy_fx"
 EGG_TAG = "buddy_egg"
-# 공룡알 (12-18) — 포기·기절이 공룡 점프로 들어가는 문
+# 공룡알 (12-18): 포기·기절이 공룡 점프로 들어가는 문
 EGG_AFTER = 1.0     # 포기·기절한 뒤 이만큼 지나 알이 굴러 나온다 (폰 `EGG_AFTER_FAINT` 와 같은 1초)
 EGG_LIFE = 12.0     # 아무도 안 깨면 이만큼 뒤 사라진다 (폰과 같다)
 EGG_FADE = 1.5      # 사라지기 전 이만큼 깜빡인다
@@ -184,7 +184,7 @@ EGG_HIT = 6         # 알 둘레 누르는 여유 (px)
 EGG_WOBBLE = 0.25   # 두드리면 이만큼 흔들린다
 HATCH_SEC = 0.5     # 깨질 때 뚜껑이 튀고 공룡이 올라오는 시간
 MORPH_OPEN = 0.4    # 공룡이 선 뒤 이만큼 있다 판이 된다 (클로디 `MORPH_OPEN` 과 같은 결)
-DINO_CELL = 1       # 바에 선 공룡의 도트 한 칸 (px) — 클로디 `MORPH_U` 와 같다
+DINO_CELL = 1       # 바에 선 공룡의 도트 한 칸 (px): 클로디 `MORPH_U` 와 같다
 EGG_SHELL = "#f4ead8"  # 알 껍데기 (밝게·어둡게 같은 색, 테두리가 바 바탕과 가른다)
 
 # 사용량 단계별 평소 동작: (쉬는 시간 범위(초), 거닐 확률, 인사 확률, 걷는 속도(px/틱), 딴짓까지(초))
@@ -325,7 +325,7 @@ class Buddy:
         if self._dino_at is not None:  # 공룡으로 서 있다 (곧 판이 된다)
             self._played = True
             return
-        if self._egg_hit(x, y):  # 알부터 — 캐릭터 곁이라 누르는 자리가 겹칠 수 있다
+        if self._egg_hit(x, y):  # 알부터: 캐릭터 곁이라 누르는 자리가 겹칠 수 있다
             self._played = True
             self._crack_egg()
             return
@@ -506,7 +506,7 @@ class Buddy:
         self._egg_due = self.now() + EGG_AFTER
 
     def _egg_u(self) -> int:
-        """알 도트 한 칸 (px) — 알이 캐릭터 키의 절반 남짓이 되게."""
+        """알 도트 한 칸 (px): 알이 캐릭터 키의 절반 남짓이 되게."""
         return max(1, min(3, round(self.height * 0.55 / len(dino.EGG))))
 
     def _egg_size(self) -> tuple[int, int]:
@@ -568,12 +568,12 @@ class Buddy:
         e = self._egg
         if e is not None:
             if e["hatch"] is not None:
-                if now - e["hatch"] >= HATCH_SEC:  # 다 깼다 — 캐릭터는 펑 사라지고 공룡이 알 자리에 선다
+                if now - e["hatch"] >= HATCH_SEC:  # 다 깼다: 캐릭터는 펑 사라지고 공룡이 알 자리에 선다
                     self._dino_at = e["x"]
                     self._egg = None
                     self._open_at = now + MORPH_OPEN
                     self.target, self._ret = None, None
-            elif now - e["born"] >= EGG_LIFE:  # 아무도 안 깼다 — 사라진다
+            elif now - e["born"] >= EGG_LIFE:  # 아무도 안 깼다: 사라진다
                 self._egg = None
                 self._clear_egg()
                 return True
@@ -641,7 +641,7 @@ class Buddy:
                 pass
 
     def _views(self) -> list:
-        """그릴 캔버스들 — (캔버스, 본체에서 본 x 어긋남, y 어긋남). 알림 칸(`mirror`)이 있으면 그것도."""
+        """그릴 캔버스들: (캔버스, 본체에서 본 x 어긋남, y 어긋남). 알림 칸(`mirror`)이 있으면 그것도."""
         views = [(self.c, 0, 0)]
         if self.mirror is not None:
             try:
@@ -1812,7 +1812,7 @@ class Buddy:
         if self._egg_due is not None or self._egg is not None or self._dino_at is not None or self._open_at:
             if self._step_egg(now):
                 self._egg_dirty = True
-            if self._dino_at is not None:  # 공룡으로 서 있다 — 캐릭터는 숨어 쉰다
+            if self._dino_at is not None:  # 공룡으로 서 있다: 캐릭터는 숨어 쉰다
                 return True
         dirty = self._advance(dt * self._pace)
         if self._out_press and self._wait_held(dt / 1000):

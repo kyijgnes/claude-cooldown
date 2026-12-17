@@ -1044,7 +1044,7 @@ class App:
         if hasattr(self.skin, "set_scoped_every"):
             self.skin.set_scoped_every(self._scoped_every())
         # 클로디를 아주 오래 꾹 누르면 공룡으로 변신하고, 바 캐릭터는 포기·기절 뒤 나온 공룡알을
-        # 깨면 공룡이 된다(12-18) — 그때 공룡 점프 판을 띄운다
+        # 깨면 공룡이 된다(12-18): 그때 공룡 점프 판을 띄운다
         claudi = getattr(self.skin, "claudi", None)
         if claudi is not None:
             claudi.on_morph = self.open_dino

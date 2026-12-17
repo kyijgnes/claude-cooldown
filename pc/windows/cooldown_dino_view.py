@@ -383,7 +383,7 @@ class DinoBoard:
         self._parts = keep
 
     def _draw_parts(self, col) -> None:
-        """알갱이 — 공룡 앞에 그린다."""
+        """알갱이: 공룡 앞에 그린다."""
         f, u = self._fill, dino.U
         for kind, x, y, _vx, _vy, life, life0, sz, color, _g in self._parts:
             fill = col(color)
@@ -392,7 +392,7 @@ class DinoBoard:
                 s = u if old else sz
                 bx, by = round(x / u) * u, round(y / u) * u
                 f(bx, by, bx + s, by + s, fill)
-            else:                           # 네 방향 반짝이 — 늙으면 가운데 점만
+            else:                           # 네 방향 반짝이: 늙으면 가운데 점만
                 bx, by = round(x / u) * u, round(y / u) * u
                 if old:
                     f(bx, by, bx + u, by + u, fill)
@@ -459,7 +459,7 @@ class DinoBoard:
                 if ob.kind == "bird":
                     ex, ey = dino.BIRD_EYE[ob.frame % 2]
                     self._cells(((ex, ey),), x, y, bg)
-        # 공룡 — 부딪히면 뒤로 움찔한다.
+        # 공룡: 부딪히면 뒤로 움찔한다.
         pose = g.pose
         dx, dy = dino.DINO_X, g.dino_y
         if g.state == "over" and self._freeze <= 0:
