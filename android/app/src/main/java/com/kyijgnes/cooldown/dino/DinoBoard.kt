@@ -23,9 +23,7 @@ import com.kyijgnes.cooldown.dino.DinoSpec as S
  *   땅 줄에서 위아래로 벌어지며 공룡 자리에서 오른쪽으로 번진다(크롬 첫 장면처럼). 0.6초. 그동안은 누르기를 안 받는다.
  * - 색은 폰 테마(`Palette`), 밤(700점마다 12초)에는 판만 반대 테마로 뒤집는다. 바뀔 때는 1.5초에 걸쳐
  *   두 벌을 칸마다 섞어 서서히(`DinoGame.nightMix`).
- * - 아이템: 보호막(금색)은 들고 있으면 공룡 둘레에 도는 점선 고리, 막아 준 순간엔 고리가 퍼지며 깜빡인다.
- *   날개(글자색)는 가진 동안 공룡 등에 붙어 뛸 때 팔락이고, 먹은 순간 가운데에 글자가 2초 뜬다.
- *   가진 것은 점수 왼쪽에 보호막·날개 차례로 작게 보인다(날개는 끝나기 3초 전부터 깜빡).
+ * - 보호막·날개 아이템은 v0.71 에서 뺐다(PC 와 같이).
  */
 class DinoBoard(ctx: Context, best: Int, seed: Long? = null) {
 
@@ -254,32 +252,12 @@ class DinoBoard(ctx: Context, best: Int, seed: Long? = null) {
                 }
             }
         }
-        // 아이템 — 판 위에 놓인 것
-        for (it in g.items) art(c, it.art, it.x, it.y, itemColor(it.kind, p))
-        // 공룡 — 막아 준 뒤 안 부딪히는 동안은 깜빡인다
+        // 공룡
         val pose = g.pose
-        if (withDino && g.shieldBlink) {
-            // 날개 — 몸 **뒤에** 먼저 그린다(겹치는 곳은 몸이 덮는다). 가진 동안 등 위로 접혀 있고,
-            //   날개로 뛰는 동안 위아래로 팔락인다.
-            g.wingPose?.let { wp ->
-                val at = S.WING_AT[wp]
-                art(c, S.WING_ON[wp], S.DINO_X + at[0], g.dinoY + at[1], itemColor("wing", p))
-            }
+        if (withDino) {
             art(c, S.POSES.getValue(pose), S.DINO_X, g.dinoY, coral)
             val eyes = (if (pose.startsWith("duck")) S.DUCK_EYE else S.DINO_EYE).getValue(g.eye)
             cells(c, eyes, S.DINO_X, g.dinoY, p.bg)
-        }
-        // 들고 있는 보호막 — 공룡 둘레를 도는 점선 고리. 막아 준 순간엔 고리가 터지며 퍼진다.
-        if (withDino) {
-            val rows = S.POSES.getValue(pose)
-            val cx = S.DINO_X + Art.width(rows) / 2f
-            val cy = g.dinoY + Art.height(rows) / 2f - 3f   // 고리 아래끝이 땅 줄에 걸치게 조금 위로
-            if (g.shield && g.state != "over") {
-                ring(c, cx, cy, S.SHIELD_RING_R, p.amber, g.t / 3)
-            } else if (g.broke > 0) {
-                val grow = (S.SHIELD_GRACE - g.broke) * 1.2f
-                if ((g.broke / 3) % 2 == 0) ring(c, cx, cy, S.SHIELD_RING_R + grow, p.amber, 0)
-            }
         }
         art(c, S.CLOSE, S.CLOSE_AT[0].toFloat(), S.CLOSE_AT[1].toFloat(), p.faint)   // 닫기 ✕
 
@@ -294,21 +272,6 @@ class DinoBoard(ctx: Context, best: Int, seed: Long? = null) {
             text.color = p.label
             text.typeface = num
             c.drawText("HI %05d".format(g.best), g.w - 72f, 26f, text)
-        }
-        // 가진 아이템 — 점수 왼쪽에 보호막·날개 차례로 작게
-        if (g.state == "run") {
-            text.typeface = num
-            val hi = if (g.best > 0) text.measureText("HI 00000") else 0f
-            var x = g.w - 72f - hi - 10f
-            if (g.shield) {
-                x -= Art.width(S.SHIELD)
-                art(c, S.SHIELD, x, 21f - Art.height(S.SHIELD) / 2f, p.amber)
-                x -= 6f
-            }
-            if (g.wing) {
-                x -= Art.width(S.WING)
-                art(c, S.WING, x, 21f - Art.height(S.WING) / 2f, itemColor("wing", p))
-            }
         }
         mid.textSize = 12f
         when {
@@ -345,24 +308,6 @@ class DinoBoard(ctx: Context, best: Int, seed: Long? = null) {
             i += 4
         }
     }
-
-    /** 도트 점선 고리 — 반지름 r, `turn` 만큼 돌려서(돌아가 보이게). PC `_ring` 과 같다. */
-    private fun ring(c: Canvas, cx: Float, cy: Float, r: Float, color: Int, turn: Int) {
-        fill.color = color
-        val u = S.U
-        val n = kotlin.math.max(16, (r * 1.5f).toInt())   // 고리 둘레의 점 수
-        val ry = r * 0.82f                                 // 위아래로 조금 납작하게 (공룡이 옆으로 길다)
-        for (i in 0 until n) {
-            if ((i + turn) % 4 == 0) continue              // 넷에 하나는 비워 점선으로 (돌아 보인다)
-            val a = 2.0 * Math.PI * i / n
-            val x = Math.round((cx + r * kotlin.math.cos(a).toFloat()) / u) * u
-            val y = Math.round((cy + ry * kotlin.math.sin(a).toFloat()) / u) * u
-            c.drawRect(x, y, x + u, y + u, fill)
-        }
-    }
-
-    /** 보호막은 금색, 날개는 글자색. 선인장 초록과 안 헷갈리게. */
-    private fun itemColor(kind: String, p: Colors) = if (kind == "shield") p.amber else p.title
 
     /** 지금 판에 쓸 색 한 벌 — 낮, 밤, 그 사이면 두 벌을 섞어서. */
     private fun colors(): Colors {

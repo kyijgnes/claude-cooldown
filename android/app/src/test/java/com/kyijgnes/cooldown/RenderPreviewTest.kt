@@ -271,45 +271,26 @@ class RenderPreviewTest {
     }
 
     /**
-     * 공룡 점프 11-11 더한 것 — 보호막 들고(앞에 날개가 놓임) · 밤 드는 중(반쯤 섞임) · 날개 먹고 2단 점프(글자·등 날개·표시 둘).
+     * 공룡 점프 11-11 더한 것 — 밤 드는 중(반쯤 섞임). 보호막·날개는 v0.71 에서 뺐다.
      * PC `cooldown_dino_view.py shot` 과 눈으로 대조.
      */
     @Test
-    fun `공룡 점프 보호막·밤 드는 중·2단 점프 그림을 남긴다`() {
+    fun `공룡 점프 밤 드는 중 그림을 남긴다`() {
         val S = com.kyijgnes.cooldown.dino.DinoSpec
         for (theme in listOf("밝게", "어둡게")) {
             RuntimeEnvironment.setQualifiers(if (theme == "어둡게") "+night" else "+notnight")
             val ctx = RuntimeEnvironment.getApplication()
-            for (scene in listOf("보호막", "밤드는중", "2단점프")) {
+            for (scene in listOf("밤드는중")) {
                 val view = com.kyijgnes.cooldown.dino.DinoView(ctx, best = 312, seed = 3L)
                 view.layout(0, 0, 960, 307)
                 val g = view.game
                 g.pressJump(); g.releaseJump()
                 repeat(700) { if (g.state == "run") { dinoBot(g); g.step() } }
                 when (scene) {
-                    "보호막" -> {
-                        g.setForPreview(shield = true)
-                        g.items.clear()
-                        g.items.add(com.kyijgnes.cooldown.dino.Item(g.w * 0.62f, S.ITEM_LIFTS[1].toFloat(), "wing"))
-                        repeat(4) { dinoBot(g); g.step() }
-                    }
                     "밤드는중" -> {
                         g.setForPreview(night = S.NIGHT_FRAMES)
                         repeat(S.NIGHT_FADE / 2) { dinoBot(g); g.step() }
                         assertEquals(0.5f, g.nightMix, 0.02f)
-                    }
-                    "2단점프" -> {
-                        g.setForPreview(shield = true)      // 보호막은 부딪혀 그림이 끊기지 않게, 표시 둘이 같이 보이게
-                        g.items.clear()
-                        while (g.jumping) g.step()
-                        g.items.add(com.kyijgnes.cooldown.dino.Item(S.DINO_X + 40f, 0f, "wing"))   // 달려서 날개 먹기
-                        repeat(12) { g.step() }
-                        assertTrue("날개를 먹었다", g.canDouble)
-                        g.pressJump()                     // 첫 점프
-                        repeat(14) { g.step() }
-                        g.releaseJump()
-                        g.pressJump()                     // 공중에서 한 번 더
-                        repeat(10) { g.step() }
                     }
                 }
                 assertEquals("run", g.state)
@@ -321,61 +302,17 @@ class RenderPreviewTest {
         RuntimeEnvironment.setQualifiers("+notnight")
     }
 
-    /** 보호막은 한 번 막아 주고, 날개를 먹으면 공중에서 한 번 더 오른다(1회용). 밤은 서서히 든다. */
+    /** 공룡 점프 판에 아이템이 안 나오고(보호막·날개는 v0.71 에서 뺐다), 밤은 서서히 든다. */
     @Test
-    fun `공룡 점프 보호막과 날개(2단 점프)`() {
+    fun `공룡 점프 아이템 없음과 밤`() {
         val S = com.kyijgnes.cooldown.dino.DinoSpec
-        // 보호막 — 들고 가만히 있으면 첫 장애물은 부수고 계속, 그다음엔 부딪힌다
-        val g = com.kyijgnes.cooldown.dino.DinoGame(seed = 1L)
-        g.pressJump(); g.releaseJump()
-        g.setForPreview(shield = true)
-        var saved = false
-        repeat(60 * 20) {
-            if (g.state == "run") {
-                val before = g.obstacles.size
-                g.step()
-                if (!g.shield && g.broke > 0 && !saved) {
-                    saved = true
-                    assertTrue("막은 장애물은 없어진다", g.obstacles.size < before + 1)
-                }
-            }
-        }
-        assertTrue("보호막이 한 번 막는다", saved)
-        assertEquals("두 번째는 부딪힌다", "over", g.state)
-
-        // 땅에 놓인 보호막은 달려서 먹는다
-        val eat = com.kyijgnes.cooldown.dino.DinoGame(seed = 2L)
-        eat.pressJump(); eat.releaseJump()
-        while (eat.jumping) eat.step()
-        eat.items.add(com.kyijgnes.cooldown.dino.Item(S.DINO_X + 60f, 0f, "shield"))
-        repeat(30) { eat.step() }
-        assertTrue("달려서 먹는다", eat.shield)
-        assertTrue(eat.items.isEmpty())
-
-        // 날개 — 먹으면 등에 날개가 붙고(올림), 2단 점프를 한 번 쓰면 사라진다
-        val wing = com.kyijgnes.cooldown.dino.DinoGame(seed = 2L)
-        wing.pressJump(); wing.releaseJump()
-        while (wing.jumping) wing.step()
-        wing.items.add(com.kyijgnes.cooldown.dino.Item(S.DINO_X + 60f, 0f, "wing"))
-        repeat(30) { wing.step() }
-        assertTrue("날개를 먹으면 2단 점프", wing.canDouble)
-        assertEquals("가진 동안 등 날개는 올림", 1, wing.wingPose)
-        wing.pressJump(); repeat(10) { wing.step() }
-        wing.releaseJump(); wing.pressJump()
-        assertTrue("쓰면 사라진다", !wing.wing)
-        assertTrue("날개로 뛰는 동안 팔락인다", wing.flapping)
-        wing.releaseJump()
-        while (wing.jumping) wing.step()
-        assertEquals("내려앉으면 등 날개도 없다", null, wing.wingPose)
-
-        // 2단 점프 — 날개 없으면 공중에서 눌러도 그대로, 있으면 더 오른다
-        fun peak(withWing: Boolean, again: Boolean): Float {
+        // 아이템이 없으니 공중에서 다시 눌러도 더 오르지 않는다 (옛 2단 점프)
+        fun peak(again: Boolean): Float {
             val d = com.kyijgnes.cooldown.dino.DinoGame(seed = 5L)
             d.pressJump(); d.releaseJump()
             while (d.jumping) d.step()
-            d.setForPreview(wing = withWing)
             d.pressJump()
-            repeat(4) { d.step() }            // 짧게 톡 — 낮은 첫 점프
+            repeat(4) { d.step() }
             d.releaseJump()
             repeat(6) { d.step() }
             if (again) d.pressJump()
@@ -383,13 +320,7 @@ class RenderPreviewTest {
             repeat(80) { d.step(); top = maxOf(top, d.h) }
             return top
         }
-        assertEquals("날개 없으면 2단 점프가 없다", peak(false, false), peak(false, true), 0.01f)
-        val one = peak(true, false)
-        val two = peak(true, true)
-        assertTrue("날개가 있으면 공중에서 한 번 더 ($one → $two)", two > one + 10f)
-        val standH = S.POSES.getValue("stand").size * S.U
-        assertTrue("판 위끝을 안 넘는다", two <= S.GROUND - S.CEILING - standH + 0.01f)
-
+        assertEquals("공중에서 다시 눌러도 그대로", peak(false), peak(true), 0.01f)
         // 밤 — 1.5초에 걸쳐 들고 나간다
         val n = com.kyijgnes.cooldown.dino.DinoGame(seed = 1L)
         n.pressJump(); n.releaseJump()

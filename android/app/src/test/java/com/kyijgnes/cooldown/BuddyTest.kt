@@ -305,6 +305,22 @@ class BuddyTest {
         assertTrue("흔들어 기절해도 공룡알", m.hasEgg)
     }
 
+    /** 캐릭터도 알을 깨면 공룡이 되어 판을 부르고, 판이 닫히면 캐릭터로 돌아온다 (12-18 사용자). */
+    @Test
+    fun `캐릭터 알을 깨면 공룡이 판을 부르고 닫으면 캐릭터로 돌아온다`() = bothPacks { m, c ->
+        var opened = 0
+        m.onHatch = { opened++ }
+        steps(m, c, 200) { if (it % 3 == 0 && !m.debug().fainted && !m.hasEgg) m.shake(1.5f) }
+        assertTrue(m.hasEgg)
+        repeat(com.kyijgnes.cooldown.dino.DinoSpec.EGG_CRACKS.size + 1) { m.crackEgg(); steps(m, c, 4) }
+        steps(m, c, 60)
+        assertEquals("판은 한 번 부른다", 1, opened)
+        assertTrue("알에서 깬 공룡이 캐릭터 자리에", m.dino && !m.hasEgg)
+        m.unmorph()
+        val back = steps(m, c, 90)
+        assertTrue("닫으면 캐릭터로: $back", !m.dino && back.isNotEmpty())
+    }
+
     @Test
     fun `잠금화면은 헤롱까지만 간다`() {
         val m = buddyMascot()

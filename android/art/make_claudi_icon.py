@@ -290,12 +290,9 @@ DINO_CONSTS = (
     "GAP_COEF", "GAP_MAX", "MAX_GROUP", "MAX_DUP", "BIRD_WOBBLE",
     "OVER_WAIT", "RUN_BEAT", "FLAP_BEAT", "FLASH_EVERY", "FLASH_FRAMES",
     "NIGHT_EVERY", "NIGHT_FRAMES", "CLOUD_MAX", "CLOUD_SPEED", "IDLE_EXIT", "CLOSE_HIT",
-    "EGG_SPLIT", "NIGHT_FADE",
-    "AIR_JUMP_V", "CEILING", "FLAP_FRAMES",
-    "ITEM_CHANCE", "ITEM_FROM", "SHIELD_GRACE", "SHIELD_RING_R",
+    "EGG_SPLIT", "NIGHT_FADE", "CEILING",
 )
-DINO_PAIRS = ("BIRD_LIFTS", "BIRD_LIFTS_TOUCH", "BLINK_EVERY", "CLOUD_GAP", "CLOUD_SKY", "CLOSE_AT",
-              "ITEM_LIFTS")
+DINO_PAIRS = ("BIRD_LIFTS", "BIRD_LIFTS_TOUCH", "BLINK_EVERY", "CLOUD_GAP", "CLOUD_SKY", "CLOSE_AT")
 
 
 def write_dino() -> None:
@@ -305,7 +302,7 @@ def write_dino() -> None:
         v = getattr(dino, name)
         # 판 크기·자리처럼 곱셈에 섞이는 값은 Float 로 둔다 (정수 나눗셈 함정을 피하려고)
         if name in ("W", "H", "GROUND", "U", "DINO_X", "MIN_JUMP", "MAX_JUMP",
-                    "CEILING", "SHIELD_RING_R"):
+                    "CEILING"):
             v = float(v)
         consts.append(f"    const val {name} = {_kt_num(v)}")
     pairs = []
@@ -333,10 +330,7 @@ def write_dino() -> None:
         cactus_l=_kt_art(dino.CACTUS_L, "    "), birds=birds,
         bird_eye=_kt_pairs(dino.BIRD_EYE), cloud=_kt_art(dino.CLOUD, "    "),
         restart=_kt_art(dino.RESTART, "    "), close=_kt_art(dino.CLOSE, "    "),
-        egg=_kt_art(dino.EGG, "    "), shield=_kt_art(dino.SHIELD, "    "),
-        wing=_kt_art(dino.WING, "    "),
-        wing_on=", ".join(_kt_art(w, "        ") for w in dino.WING_ON),
-        wing_at=", ".join(f"intArrayOf({x}, {y})" for x, y in dino.WING_AT),
+        egg=_kt_art(dino.EGG, "    "),
         cracks=", ".join(_kt_pairs(c) for c in dino.EGG_CRACKS),
         kinds=NL.join(kinds),
     )
@@ -386,21 +380,6 @@ object DinoSpec {{
 
     /** 다시 하기 — 둥근 화살표 */
     val RESTART = {restart}
-
-    /** 보호막 — 판 위에 놓인 것(먹을 것). 들고 있으면 공룡 둘레에 점선 고리(`SHIELD_RING_R`)가 돈다. */
-    val SHIELD = {shield}
-
-    /** 날개 — 판 위에 놓인 것. 먹으면 1회용 2단 점프(🪽 모양). */
-    val WING = {wing}
-
-    /** 공룡 등에 붙는 날개 두 장 — [0] 내림 · [1] 올림. 몸 뒤에 그린다. */
-    val WING_ON = arrayOf({wing_on})
-
-    /** 공룡 그림 왼쪽 위에서 등 날개 그림 왼쪽 위까지 (px) — `WING_ON` 그림마다. */
-    val WING_AT = arrayOf({wing_at})
-
-    /** 판에 놓이는 아이템 — 종류 → 그림. 놓이는 자리·먹는 법은 같다(`ITEM_LIFTS`). */
-    val ITEM_ART = linkedMapOf("shield" to SHIELD, "wing" to WING)
 
     /** 닫기 — 판 왼쪽 위 구석의 도트 ✕ (`CLOSE_AT` 에 그리고 `CLOSE_HIT` 안을 누르면 닫는다) */
     val CLOSE = {close}

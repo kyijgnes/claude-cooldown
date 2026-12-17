@@ -11,8 +11,8 @@ import com.kyijgnes.cooldown.dino.DinoSpec as S
  * 상태는 셋 — `ready`(기다림) · `run`(달리는 중) · `over`(부딪힘).
  * `step()` 한 번이 1/60초. 그리는 쪽(`DinoView`)은 흐른 시간만큼 `step` 을 부른다.
  * 폰은 `touch = true` — 새가 두 높이뿐이다(크롬도 휴대폰에선 그렇다. 숙일 단추가 없어서).
- * 크롬에 없는 것(11-11, PC 와 같음): 낮↔밤이 1.5초에 걸쳐 서서히(`nightMix`) · 보호막(`SHIELD`, 땅에 놓인 것은
- * 달려서·뜬 것은 뛰어서 먹고 한 번 막아 준다) · 날개(`WING`, 먹으면 등에 날개가 붙고 1회용 2단 점프, 공중에서 손을 뗀 뒤 다시 탭).
+ * 크롬에 없는 것(11-11, PC 와 같음): 낮↔밤이 1.5초에 걸쳐 서서히(`nightMix`).
+ * ★ 보호막·날개 아이템(2단 점프)은 v0.71 에서 뺐다(PC 와 같이). 되살리지 말 것.
  */
 class DinoGame(seed: Long? = null, best: Int = 0, touch: Boolean = true, val w: Float = S.W) {
 
@@ -53,19 +53,6 @@ class DinoGame(seed: Long? = null, best: Int = 0, touch: Boolean = true, val w: 
     private var nextBlink = 0
     var newBest = false
         private set
-    private var airJumps = 0       // 이번 점프에서 공중으로 더 뛴 횟수 (2단 점프)
-    private var jumpBase = 0f      // 지금 오르기를 시작한 높이 — 높이 제한을 여기서부터 잰다
-    /** 판 위 아이템 (보호막·날개) — 한 번에 하나만 */
-    val items = ArrayList<Item>()
-    var wing = false               // 날개(1회용 2단 점프)를 가졌다
-        private set
-    var flapping = false           // 날개로 뛰는 중 — 내려앉을 때까지 등 날개가 팔락인다
-        private set
-    var shield = false             // 보호막을 들고 있다
-        private set
-    private var grace = 0          // 막아 준 뒤 안 부딪히는 남은 프레임
-    var broke = 0                  // 막아 준 순간 반짝임 남은 프레임
-        private set
     /** 구름 [x, y] */
     val clouds = ArrayList<FloatArray>()
     private var cloudGap = 0f
@@ -104,14 +91,6 @@ class DinoGame(seed: Long? = null, best: Int = 0, touch: Boolean = true, val w: 
         blink = 0
         nextBlink = rndInt(S.BLINK_EVERY[0], S.BLINK_EVERY[1])
         newBest = false
-        airJumps = 0
-        jumpBase = 0f
-        items.clear()
-        wing = false
-        flapping = false
-        shield = false
-        grace = 0
-        broke = 0
         clouds.clear()
         clouds.add(floatArrayOf(rnd(w * 0.3f, w), rnd(S.CLOUD_SKY[0].toFloat(), S.CLOUD_SKY[1].toFloat())))
         cloudGap = rnd(S.CLOUD_GAP[0].toFloat(), S.CLOUD_GAP[1].toFloat())
@@ -126,7 +105,6 @@ class DinoGame(seed: Long? = null, best: Int = 0, touch: Boolean = true, val w: 
         when (state) {
             "ready" -> { reset(); jump() }             // 첫 누르기 — 뛰어오르며 출발
             "run" -> if (!jumping && !ducking) jump()
-                else if (jumping && wing && airJumps == 0 && !holding) airJump()
             "over" -> if (overT >= S.OVER_WAIT) reset()   // 다시 하기 — 뛰지 않고 그냥 달린다
         }
         holding = true
@@ -158,27 +136,7 @@ class DinoGame(seed: Long? = null, best: Int = 0, touch: Boolean = true, val w: 
         reachedMin = false
         fastDrop = false
         vy = S.JUMP_V + speed / 10f
-        airJumps = 0
-        jumpBase = 0f
     }
-
-    /** 공중에서 한 번 더 (2단 점프). 누르고 있으면 더 오르고 일찍 떼면 낮게 — 첫 점프와 같은 결. */
-    private fun airJump() {
-        airJumps++
-        reachedMin = false
-        fastDrop = false
-        jumpBase = h
-        wing = false               // 1회용 — 쓰면 사라진다 (내려앉을 때까지는 팔락이며 보인다)
-        flapping = true
-        // ★ 판 위끝까지 남은 높이만큼만 오르게 속도를 줄인다 — 머리를 천장에 박고 뚝 멈추지 않게.
-        //   한 걸음에 h += vy, vy -= g 라 오르는 높이 ≈ v(v+g)/2g. 그게 남은 높이와 같아지는 v.
-        val g = S.GRAVITY
-        val room = maxOf(0f, S.GROUND - S.CEILING - Art.height(S.POSES.getValue("stand")) - h)
-        val fit = (-g + kotlin.math.sqrt(g * g + 8f * g * room)) / 2f
-        vy = maxOf(vy, minOf(S.AIR_JUMP_V, fit))
-    }
-
-    val canDouble: Boolean get() = wing
 
     private fun endJump() {
         if (reachedMin && vy > S.DROP_V) vy = S.DROP_V
@@ -194,7 +152,6 @@ class DinoGame(seed: Long? = null, best: Int = 0, touch: Boolean = true, val w: 
         if (speed < S.SPEED_MAX) speed = minOf(S.SPEED_MAX, speed + S.ACCEL)
         distance += speed
         stepObstacles()
-        stepItems()
         stepScenery()
         val before = flashScore
         flashScore = score / S.FLASH_EVERY * S.FLASH_EVERY
@@ -205,23 +162,13 @@ class DinoGame(seed: Long? = null, best: Int = 0, touch: Boolean = true, val w: 
             flash--
         }
         if (night > 0) night--
-        if (broke > 0) broke--
-        if (grace > 0) { grace--; return }
-        val hit = collides() ?: return
-        if (shield) {                 // 보호막이 막는다 — 그 장애물은 부서지고 계속 달린다
-            shield = false
-            grace = S.SHIELD_GRACE
-            broke = S.SHIELD_GRACE
-            obstacles.remove(hit)
-        } else {
-            crash()
-        }
+        if (collides() != null) crash()
     }
 
     private fun stepJump() {
         h += vy * (if (fastDrop) S.FAST_DROP else 1)
         vy -= S.GRAVITY
-        val rise = h - jumpBase
+        val rise = h
         val standH = Art.height(S.POSES.getValue("stand"))
         if (S.GROUND - h - standH < S.CEILING) {   // 판 위끝 — 머리를 박고 내려온다
             h = S.GROUND - S.CEILING - standH
@@ -235,9 +182,6 @@ class DinoGame(seed: Long? = null, best: Int = 0, touch: Boolean = true, val w: 
             jumping = false
             fastDrop = false
             ducking = down
-            airJumps = 0
-            jumpBase = 0f
-            flapping = false
         }
     }
 
@@ -290,52 +234,6 @@ class DinoGame(seed: Long? = null, best: Int = 0, touch: Boolean = true, val w: 
         obstacles.add(ob)
         history.add(kind)
         while (history.size > S.MAX_DUP) history.removeAt(0)
-        // 아이템 — 이 장애물 뒤 틈 한가운데. 판에 이미 있으면 안 놓고, 가진 것은 고르지 않는다.
-        if (items.isEmpty() && score >= S.ITEM_FROM && rng.nextFloat() < S.ITEM_CHANCE) {
-            val kinds = S.ITEM_ART.keys.filter {
-                !(it == "shield" && shield) && !(it == "wing" && wing)
-            }
-            if (kinds.isNotEmpty()) {
-                val kind = pick(kinds)
-                val iw = Art.width(S.ITEM_ART.getValue(kind))
-                val lift2 = S.ITEM_LIFTS[rng.nextInt(S.ITEM_LIFTS.size)]
-                items.add(Item(ob.x + ob.w + gap / 2f - iw / 2f, lift2.toFloat(), kind))
-            }
-        }
-    }
-
-    /** 아이템이 흘러가다 공룡에 닿으면 먹는다(칸끼리 겹치면). */
-    private fun stepItems() {
-        val it = items.iterator()
-        while (it.hasNext()) {
-            val item = it.next()
-            item.x -= speed
-            if (item.x + item.w <= 0f) { it.remove(); continue }
-            if (touches(item.x, item.y, item.w, item.h)) {
-                if (item.kind == "shield") {
-                    shield = true
-                } else {
-                    wing = true
-                }
-                it.remove()
-            }
-        }
-    }
-
-    /** 공룡 칸 하나라도 이 네모에 닿나. */
-    private fun touches(x: Float, y: Float, w: Float, h: Float): Boolean {
-        val rows = S.POSES.getValue(pose)
-        val dx0 = S.DINO_X
-        val dy0 = dinoY
-        if (x >= dx0 + Art.width(rows) || x + w <= dx0 || y >= dy0 + Art.height(rows) || y + h <= dy0) return false
-        val mine = Art.runs(rows, false)
-        var b = 0
-        while (b < mine.size) {
-            val mx = dx0 + mine[b]; val my = dy0 + mine[b + 1]
-            if (x < mx + mine[b + 2] && mx < x + w && y < my + mine[b + 3] && my < y + h) return true
-            b += 4
-        }
-        return false
     }
 
     private fun stepScenery() {
@@ -441,26 +339,11 @@ class DinoGame(seed: Long? = null, best: Int = 0, touch: Boolean = true, val w: 
             return maxOf(0f, minOf(1f, into / S.NIGHT_FADE.toFloat(), night / S.NIGHT_FADE.toFloat()))
         }
 
-    /** 등 날개 그림 번호(`WING_ON`) — 없으면 null. 가진 동안은 올림, 날개로 뛰는 동안 팔락인다. */
-    val wingPose: Int?
-        get() {
-            if (state != "run" || pose.startsWith("duck")) return null
-            if (flapping) return 1 - (t / S.FLAP_FRAMES) % 2
-            return if (wing) 1 else null
-        }
-
-    /** 막아 준 뒤 안 부딪히는 동안 공룡이 깜빡인다 (보이면 참). */
-    val shieldBlink: Boolean get() = grace <= 0 || (grace / 4) % 2 == 0
-
     /** 미리보기·테스트용 — 지금 자리에서 곧바로 부딪힌 것으로 한다. */
     fun crashForPreview() { if (state == "run") crash() }
 
-    /** 미리보기·테스트용 — 보호막·날개·밤·점수를 곧바로 그 상태로 둔다. */
-    fun setForPreview(
-        shield: Boolean? = null, wing: Boolean? = null, night: Int? = null, score: Int? = null,
-    ) {
-        if (shield != null) this.shield = shield
-        if (wing != null) this.wing = wing
+    /** 미리보기·테스트용 — 밤·점수를 곧바로 그 상태로 둔다. */
+    fun setForPreview(night: Int? = null, score: Int? = null) {
         if (night != null) this.night = night
         if (score != null) {
             distance = (score + 0.5f) / S.SCORE_COEF
@@ -472,15 +355,6 @@ class DinoGame(seed: Long? = null, best: Int = 0, touch: Boolean = true, val w: 
         val DEPTHS = listOf(2f, 4f, 6f)
         val WIDTHS = listOf(2f, 2f, 4f)
     }
-}
-
-/** 판 위 아이템 하나 — `kind` 는 `DinoSpec.ITEM_ART` 의 열쇠("shield"·"wing"), `lift` 는 아래끝이 땅에서 뜬 높이. */
-class Item(var x: Float, val lift: Float, val kind: String) {
-    val art: Array<String> = S.ITEM_ART.getValue(kind)
-    val w = Art.width(art)
-    val h = Art.height(art)
-    /** 그림 위끝 */
-    val y: Float get() = S.GROUND - lift - h
 }
 
 /** 판 위의 장애물 하나 (선인장 여럿이 붙은 무리도 하나다). */
