@@ -1636,7 +1636,19 @@ class App:
                 x, y, bg = spot
                 box.configure(bg=bg)
                 box.place(x=int(x), y=int(y), anchor="center")
+                self._raise_status(box)
                 self._draw_status()
+        except tk.TclError:
+            pass
+
+    @staticmethod
+    def _raise_status(box: tk.Canvas) -> None:
+        """상태 캔버스를 형제 위젯 맨 위로 올린다.
+        ★ 본체(`_build_body`)를 다시 지으면 새 프레임이 이 캔버스보다 나중에 생겨 그 위에 쌓인다
+          (tk 형제 순서 = 만든 순서). 그러면 점도 링도 통째로 가려진다(12-18 v0.70, 팩 다시 읽기 뒤).
+          Canvas 의 `lift` 는 그림 조각을 올리는 `tag_raise` 라서 위젯을 올리려면 `Misc.tkraise` 를 부른다."""
+        try:
+            tk.Misc.tkraise(box)
         except tk.TclError:
             pass
 
@@ -1683,6 +1695,7 @@ class App:
             if not self._status_dot:  # 구석에 잠깐 띄우는 옛 방식
                 box.configure(bg=P.bg)
                 box.place(relx=1.0, rely=0.0, x=-6, y=6, anchor="ne")
+            self._raise_status(box)  # 다시 지은 본체에 깔려 있으면 링이 안 보인다
             if getattr(self, "_spinning", False):
                 return  # 이미 도는 중이면 겹쳐 시작하지 않는다
             self._spinning = True
@@ -1690,10 +1703,11 @@ class App:
 
             def step(n):
                 if not self.alive:
+                    self._spinning = False
                     return
                 try:
                     self._draw_status(spin=n)
-                except tk.TclError:
+                except Exception:  # noqa: BLE001  어떤 오류든 `_spinning` 이 굳어 다시는 안 도는 일이 없게
                     self._spinning = False
                     return
                 if n < frames:
