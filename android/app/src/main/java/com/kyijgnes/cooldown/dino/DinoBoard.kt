@@ -40,7 +40,7 @@ class DinoBoard(ctx: Context, best: Int, seed: Long? = null) {
 
     private val day = Colors(Palette(ctx))
     private val night = Colors(Palette(flipped(ctx)))
-    /** 단계 색의 자리 — 0 어두운 테마 · 1 밝은 테마. 지금 테마가 `n0`, 밤에 뒤집힌 테마가 `1 - n0`. */
+    /** 단계 색의 자리: 0 어두운 테마 · 1 밝은 테마. 지금 테마가 `n0`, 밤에 뒤집힌 테마가 `1 - n0`. */
     private val n0 = if (isNight(ctx)) 0 else 1
     private val coral = ctx.getColor(R.color.coral)
     private val fill = Paint()            // 도트 칸 — 안티에일리어싱 없이 (칸 경계가 번지지 않게)
@@ -243,7 +243,7 @@ class DinoBoard(ctx: Context, best: Int, seed: Long? = null) {
         c.restore()
         var sky = ink(S.STAGES[g.stage].sky)
         if (g.stageMix < 1f) sky = blend(ink(S.STAGES[g.stageFrom].sky), sky, g.stageMix)
-        // 장애물 — 단계 그림 (판정은 선인장·새 칸 그대로). 칸 글자마다 제 색, `o` 는 하늘색.
+        // 장애물: 단계 그림 (판정은 선인장·새 칸 그대로). 칸 글자마다 제 색, `o` 는 하늘색.
         for (ob in g.obstacles) {
             val look = ob.look()
             val rows = ob.lookArt()
@@ -312,7 +312,7 @@ class DinoBoard(ctx: Context, best: Int, seed: Long? = null) {
         return if (t <= 0f) a else if (t >= 1f) b else blend(a, b, t)
     }
 
-    /** 하늘·풍경·땅 — 단계가 바뀌는 중이면 두 단계를, 밤으로 넘어가는 중이면 두 테마를 겹쳐 섞는다. */
+    /** 하늘·풍경·땅: 단계가 바뀌는 중이면 두 단계를, 밤으로 넘어가는 중이면 두 테마를 겹쳐 섞는다. */
     private fun backdrop(c: Canvas) {
         val g = game
         val t = g.nightMix

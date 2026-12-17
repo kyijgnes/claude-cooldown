@@ -412,7 +412,7 @@ class DinoBoard:
         return _Mixed(P, other, mix)
 
     def _ns(self) -> tuple[int, int, float]:
-        """단계 색의 자리 — (지금 테마, 밤에 뒤집힌 테마, 밤이 든 정도). 0 어두운 테마 · 1 밝은 테마."""
+        """단계 색의 자리: (지금 테마, 밤에 뒤집힌 테마, 밤이 든 정도). 0 어두운 테마 · 1 밝은 테마."""
         n0 = 0 if P.bg == DARK.bg else 1
         return n0, 1 - n0, self.game.night_mix
 
@@ -426,7 +426,7 @@ class DinoBoard:
         return _blend(pair[n0], pair[n1], mix)
 
     def _backdrop(self) -> None:
-        """하늘·풍경·땅 — 단계가 바뀌는 중이면 두 단계를, 밤으로 넘어가는 중이면 두 테마를 섞는다."""
+        """하늘·풍경·땅: 단계가 바뀌는 중이면 두 단계를, 밤으로 넘어가는 중이면 두 테마를 섞는다."""
         g, w = self.game, self.w
         n0, n1, mix = self._ns()
         layers = [(n0, 1.0)] if mix <= 0 else [(n1, 1.0)] if mix >= 1 else [(n0, 1.0), (n1, mix)]
@@ -605,7 +605,7 @@ class DinoBoard:
                 bar(x, y + 2, bw)
 
     def _look(self, ob) -> None:
-        """장애물 하나를 단계 그림으로 — 칸 글자마다 제 색, `o` 는 하늘색."""
+        """장애물 하나를 단계 그림으로: 칸 글자마다 제 색, `o` 는 하늘색."""
         rows, colors = ob.look()
         inks = [self._ink(c) for c in colors]
         for ch, ink in zip("#+*", inks):
@@ -629,7 +629,7 @@ class DinoBoard:
             return got
 
         flash = self._flash > 0 and g.state == "over"
-        # 하늘색 — 단계가 넘어가는 중이면 두 단계 하늘을 섞는다(눈 파내기·캔버스 바탕)
+        # 하늘색: 단계가 넘어가는 중이면 두 단계 하늘을 섞는다(눈 파내기·캔버스 바탕)
         sky = self._ink(dino.STAGES[g.stage]["sky"])
         if g.stage_mix < 1:
             sky = _blend(self._ink(dino.STAGES[g.stage_from]["sky"]), sky, g.stage_mix)
@@ -647,7 +647,7 @@ class DinoBoard:
         self._backdrop()
         if flash:
             self._img.paste(Image.blend(self._img, Image.new("RGB", self._img.size, pal.title), 0.14))
-        # 장애물 — 단계 그림 (판정은 선인장·새 칸 그대로)
+        # 장애물: 단계 그림 (판정은 선인장·새 칸 그대로)
         for ob in g.obstacles:
             self._look(ob)
         # 공룡: 부딪히면 뒤로 움찔한다.
@@ -721,7 +721,7 @@ class DinoBoard:
         self._draw.rectangle((x0, y0, x1 - 1, y1 - 1), fill=color)
 
     def _art(self, rows, x, y, color, flip=False, ch="#") -> None:
-        """도트 그림 한 장 — 줄마다 이어진 칸을 한 덩이로. 칸이 정수 픽셀에 맞게 한 번만 반올림.
+        """도트 그림 한 장: 줄마다 이어진 칸을 한 덩이로. 칸이 정수 픽셀에 맞게 한 번만 반올림.
         `ch` 를 주면 그 글자 칸만(단계 그림의 `+`·`*`·`o`)."""
         bx, by = round(x), round(y)
         for rx, ry, rw, rh in dino._art_runs(rows, flip, ch):

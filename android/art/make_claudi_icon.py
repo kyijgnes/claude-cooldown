@@ -452,13 +452,13 @@ object DinoSpec {{
 
     // ------------------------------------------------------------ 단계 (그림만 바뀐다)
     /**
-     * 단계 그림 — 칸 글자 `#` `+` `*` 마다 색 한 쌍(어두운 테마, 밝은 테마)이 `colors` 에 차례로, `o` 는 하늘색.
+     * 단계 그림: 칸 글자 `#` `+` `*` 마다 색 한 쌍(어두운 테마, 밝은 테마)이 `colors` 에 차례로, `o` 는 하늘색.
      * 크기는 판정 틀(선인장·새)과 같다. 판정은 늘 `KINDS` 그림으로 본다.
      */
     class Look(val frames: Array<Array<String>>, val colors: IntArray)
 
     /**
-     * 단계 하나 — 색은 `intArrayOf(어두운, 밝은)`. `small` 은 `cactus` 자리(번갈아), `big` 은 `cactus_big`,
+     * 단계 하나: 색은 `intArrayOf(어두운, 밝은)`. `small` 은 `cactus` 자리(번갈아), `big` 은 `cactus_big`,
      * `fly` 는 `bird` 자리. `land` 는 먼·가까운 풍경 높이(칸, `TILE` 길이), `soilBits` 는 땅속 무늬 (밀림, 깊이, 폭) 셋씩.
      */
     class Stage(

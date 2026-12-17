@@ -60,16 +60,16 @@ class DinoGame(seed: Long? = null, best: Int = 0, touch: Boolean = true, val w: 
     private var cloudGap = 0f
     /** 땅의 자갈 [x, 땅 아래 깊이, 폭] — 흘러가다 왼쪽으로 빠지면 오른쪽에서 다시 나온다. */
     val pebbles = ArrayList<FloatArray>()
-    /** 달린 거리 (px) — 풍경이 이만큼 흘러간다. */
+    /** 달린 거리 (px): 풍경이 이만큼 흘러간다. */
     val dist: Float get() = distance
-    /** 지금 단계 (`DinoSpec.STAGES` 자리) — 그림만 바뀐다. */
+    /** 지금 단계 (`DinoSpec.STAGES` 자리): 그림만 바뀐다. */
     var stage = 0
         private set
     /** 넘어오기 전 단계 (섞는 동안 뒤에 그린다). */
     var stageFrom = 0
         private set
     private var stageK = S.STAGE_FADE
-    /** 새 땅이 시작되는 x — 오른쪽 끝에서 달리는 속도로 들어온다. */
+    /** 새 땅이 시작되는 x: 오른쪽 끝에서 달리는 속도로 들어온다. */
     var stageEdge = 0f
         private set
     private var made = 0               // 지금까지 나온 장애물 수 (작은 그림 번갈아 쓰기, 난수를 안 쓴다)
@@ -186,7 +186,7 @@ class DinoGame(seed: Long? = null, best: Int = 0, touch: Boolean = true, val w: 
         if (collides() != null) crash()
     }
 
-    /** 단계 넘어가기 — 장애물보다 먼저 봐서, 바뀐 걸음에 나오는 장애물부터 새 그림이다. */
+    /** 단계 넘어가기: 장애물보다 먼저 봐서, 바뀐 걸음에 나오는 장애물부터 새 그림이다. */
     private fun stepStage() {
         if (stageEdge > 0f) stageEdge = maxOf(0f, stageEdge - speed)
         if (stageK < S.STAGE_FADE) stageK++

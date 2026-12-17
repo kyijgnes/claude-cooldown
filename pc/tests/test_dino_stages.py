@@ -89,7 +89,7 @@ def test_full_loop_and_old_obstacles_keep_their_look():
 
 
 def test_stages_do_not_touch_rules():
-    """단계는 난수도 판정도 안 쓴다 — 단계를 늘 사막으로 묶어도 장애물이 똑같이 나온다."""
+    """단계는 난수도 판정도 안 쓴다: 단계를 늘 사막으로 묶어도 장애물이 똑같이 나온다."""
     _g1, a = _run(2, dino.FPS * 100)
     _g2, b = _run(2, dino.FPS * 100, patch_stage=lambda s: 0)
     assert [(o.kind, o.count, o.lift, o.gap, round(x, 3)) for o, *_r, x, _st in a] == \

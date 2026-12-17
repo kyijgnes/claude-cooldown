@@ -443,7 +443,7 @@ def _eyed(rows, cells):
 BIRD_LOOK = tuple(_eyed(b, (e,)) for b, e in zip(BIRD, BIRD_EYE))   # 사막 새 (눈까지 그림표에)
 
 # sky 하늘 · far 먼 풍경 · mid 가까운 풍경 · soil 땅속 · line 땅 줄 · dot 땅 무늬 · glow 해·달·행성·빛
-# ground: (이름, 그림, 칸 색들) — 폭 8 은 `cactus` 자리, 폭 12 는 `cactus_big` 자리. fly: `bird` 자리 두 장.
+# ground: (이름, 그림, 칸 색들): 폭 8 은 `cactus` 자리, 폭 12 는 `cactus_big` 자리. fly: `bird` 자리 두 장.
 STAGES = (
     dict(key="desert", name="사막", at=0,
          sky=("#15171c", "#f3f5f7"), far=("#211f21", "#ebe5db"), mid=("#2b2625", "#e2d7c6"),
@@ -506,7 +506,7 @@ def stage_of(score: int) -> int:
 
 
 def _stage_slots(st) -> tuple[list, tuple]:
-    """단계의 땅 그림을 판정 틀로 가른다 — (작은 것들, 큰 것)."""
+    """단계의 땅 그림을 판정 틀로 가른다: (작은 것들, 큰 것)."""
     small = [(a, c) for _n, a, c in st["ground"] if size(a) == size(CACTUS_S)]
     big = [(a, c) for _n, a, c in st["ground"] if size(a) == size(CACTUS_L)]
     return small, big[0]
@@ -608,7 +608,7 @@ class Obstacle:
     def __init__(self, kind: str, x: float, count: int, lift: int, wobble: float, gap: int,
                  stage: int = 0, variant: int = 0):
         self.kind = kind
-        self.stage = stage       # 나올 때의 단계 — 단계가 바뀌어도 이 그림으로 지나간다
+        self.stage = stage       # 나올 때의 단계: 단계가 바뀌어도 이 그림으로 지나간다
         self.variant = variant   # 단계에 작은 그림이 둘이면 어느 것 (번갈아)
         self.x = x
         self.count = count       # 붙어 나온 개수 (새는 늘 1)
@@ -634,7 +634,7 @@ class Obstacle:
             yield art, self.x + i * self.one_w, self.y, i % 2 == 1
 
     def look(self) -> tuple[tuple[str, ...], tuple]:
-        """보이는 그림과 칸 색들 — 단계 그림이다(판정은 `parts` 의 선인장·새 칸으로 본다)."""
+        """보이는 그림과 칸 색들: 단계 그림이다(판정은 `parts` 의 선인장·새 칸으로 본다)."""
         st = STAGES[self.stage]
         if self.kind == "bird":
             frames, colors = st["fly"][1], st["fly"][2]
@@ -644,7 +644,7 @@ class Obstacle:
         return st["big"]
 
     def look_parts(self):
-        """그릴 조각들 — `(그림 표, x, y, 뒤집기)`. `parts` 와 자리·뒤집기가 같다."""
+        """그릴 조각들: `(그림 표, x, y, 뒤집기)`. `parts` 와 자리·뒤집기가 같다."""
         rows, _ = self.look()
         for i in range(self.count):
             yield rows, self.x + i * self.one_w, self.y, i % 2 == 1
@@ -710,10 +710,10 @@ class Game:
         self.next_blink = self.rng.randint(*BLINK_EVERY)
         self.new_best = False
         self.hit_xy = (0.0, 0.0)   # 마지막으로 부딪힌 자리 (판 좌표)
-        self.stage = 0             # 지금 단계 (`STAGES` 자리) — 그림만 바뀐다
+        self.stage = 0             # 지금 단계 (`STAGES` 자리): 그림만 바뀐다
         self.stage_from = 0        # 넘어오기 전 단계 (섞는 동안 뒤에 그린다)
         self.stage_k = STAGE_FADE  # 단계가 바뀌고 흐른 프레임
-        self.stage_edge = 0.0      # 새 땅이 시작되는 x — 오른쪽 끝에서 달리는 속도로 들어온다
+        self.stage_edge = 0.0      # 새 땅이 시작되는 x: 오른쪽 끝에서 달리는 속도로 들어온다
         self.made = 0              # 지금까지 나온 장애물 수 (작은 그림 번갈아 쓰기, 난수를 안 쓴다)
         self.clouds: list[list[float]] = [[self.rng.uniform(self.w * 0.3, self.w), self.rng.uniform(*CLOUD_SKY)]]
         self.cloud_gap = self.rng.uniform(*CLOUD_GAP)
@@ -806,7 +806,7 @@ class Game:
             self._say("crash", hit, *self.hit_xy)
 
     def _step_stage(self) -> None:
-        """단계 넘어가기 — 장애물보다 먼저 봐서, 바뀐 걸음에 나오는 장애물부터 새 그림이다."""
+        """단계 넘어가기: 장애물보다 먼저 봐서, 바뀐 걸음에 나오는 장애물부터 새 그림이다."""
         if self.stage_edge > 0:
             self.stage_edge = max(0.0, self.stage_edge - self.speed)
         if self.stage_k < STAGE_FADE:
