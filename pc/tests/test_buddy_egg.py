@@ -1,4 +1,4 @@
-"""바 캐릭터 공룡알(12-18): 포기·기절 → 알 → 두드려 깨기 → 공룡 → 판(`on_morph`) → 닫으면 캐릭터로 돌아옴.
+"""바 캐릭터 공룡알(12-18): 기절 → 알 → 두드려 깨기 → 공룡 → 판(`on_morph`) → 닫으면 캐릭터로 돌아옴.
 
 그리고 공룡 점프 규칙에서 보호막·날개 아이템이 빠졌는지(v0.71). tk 창은 띄우지 않는다(withdraw).
 """
@@ -27,14 +27,11 @@ def tap(b, clock, x, y):
     b.step()
 
 
-def laid(tkroot, packdir, how="giveup"):
+def laid(tkroot, packdir):
     b, clock = make_buddy(tkroot, packdir)
     opened = []
     b.on_morph = lambda: opened.append(clock.t)
-    if how == "giveup":
-        b._give_up()
-    else:
-        b._faint("기절")
+    b._faint("기절")
     run(b, clock, bmod.EGG_AFTER - 0.2)
     assert b._egg is None                       # 1초 전에는 아직
     run(b, clock, 0.4)
@@ -42,7 +39,7 @@ def laid(tkroot, packdir, how="giveup"):
     return b, clock, opened
 
 
-def test_give_up_lays_egg_and_hatching_opens_board(tkroot, packdir):
+def test_shake_faint_lays_egg_and_hatching_opens_board(tkroot, packdir):
     b, clock, opened = laid(tkroot, packdir)
     run(b, clock, bmod.EGG_ROLL)
     x0, _y0, x1, _y1 = b._egg_box()
@@ -69,8 +66,13 @@ def test_give_up_lays_egg_and_hatching_opens_board(tkroot, packdir):
     assert not b.c.find_withtag(bmod.EGG_TAG)
 
 
-def test_shake_faint_also_lays_egg(tkroot, packdir):
-    laid(tkroot, packdir, how="faint")
+def test_give_up_lays_no_egg(tkroot, packdir):
+    b, clock = make_buddy(tkroot, packdir)
+    b.on_morph = lambda: None
+    b._give_up()
+    assert b.mode == "포기" and b.motion == "포기"   # 반응은 그대로
+    run(b, clock, bmod.GIVEUP_SEC - 0.5)
+    assert b.mode == "포기" and b._egg is None and b._egg_due is None
 
 
 def test_unhatched_egg_goes_away(tkroot, packdir):
@@ -81,7 +83,7 @@ def test_unhatched_egg_goes_away(tkroot, packdir):
 
 def test_no_egg_without_board(tkroot, packdir):
     b, clock = make_buddy(tkroot, packdir)
-    b._give_up()                                 # 앱이 on_morph 를 안 걸었다 (미리보기·시험)
+    b._faint("기절")                             # 앱이 on_morph 를 안 걸었다 (미리보기·시험)
     run(b, clock, 3.0)
     assert b._egg is None
 

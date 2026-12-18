@@ -1043,8 +1043,8 @@ class App:
         self.skin.build(self.body)
         if hasattr(self.skin, "set_scoped_every"):
             self.skin.set_scoped_every(self._scoped_every())
-        # 클로디를 아주 오래 꾹 누르면 공룡으로 변신하고, 바 캐릭터는 포기·기절 뒤 나온 공룡알을
-        # 깨면 공룡이 된다(12-18): 그때 공룡 점프 판을 띄운다
+        # 클로디를 아주 오래 꾹 누르면 공룡으로 변신하고, 바 캐릭터는 5초 꾹 누르거나 기절 뒤
+        # 나온 공룡알을 깨면 공룡이 된다(12-18): 그때 공룡 점프 판을 띄운다
         claudi = getattr(self.skin, "claudi", None)
         if claudi is not None:
             claudi.on_morph = self.open_dino
@@ -1416,8 +1416,14 @@ class App:
             except Exception:  # noqa: BLE001
                 pass
 
+    def _morph_press(self) -> bool:
+        """지금 누르고 있는 손이 바 캐릭터를 공룡으로 바꾼 그 누르기인가 (`Buddy.morph_press`, 다음 누름까지 참)."""
+        return bool(getattr(getattr(self.skin, "claudi", None), "morph_press", False))
+
     def _drag(self, e):
         if self._dino_board is not None:   # 변신하고도 손을 안 뗐다 — 판을 끌고 다니지 않는다
+            return
+        if self._morph_press():   # 판이 뜨기 직전이거나, 누른 채 판을 닫았다
             return
         # 끌기 시작한 순간 꾹 누름은 접는다 (옮기려던 것이지 놀려던 게 아니다)
         start = getattr(self, "_from", (e.x_root, e.y_root))
@@ -1440,6 +1446,10 @@ class App:
         self.root.geometry(f"+{e.x_root - self._dx}+{e.y_root - self._dy}")
 
     def _release(self, e):
+        if self._morph_press():  # 꾹 눌러 변신시킨 손을 뗐다: 클릭도 끌기도 아니다
+            self._cancel_hold()
+            self._dragging = self._on_char = self._char_drag = False
+            return
         if self._char_drag:  # 캐릭터를 끌다 놓았다 — 제자리로 돌아간다. 클릭도 창 옮기기도 아니다
             self._char_drag = self._on_char = False
             self._dragging = False
@@ -3890,6 +3900,9 @@ class App:
         닫으면(✕ · Esc · 20초 그대로) 원래 모양·자리로 돌아가고 클로디가 펑 하고 돌아온다."""
         if self._dino_board is not None:
             return
+        if self._morph_press():   # 누른 채 변신했다: 뗀 것을 판이 받아 갈 수 있으니 누르기를 여기서 끝낸다
+            self._cancel_hold()
+            self._dragging = self._on_char = False
         self._close_panels()
         r = self.root
         x, y, h0 = r.winfo_x(), r.winfo_y(), r.winfo_height()

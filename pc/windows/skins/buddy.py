@@ -24,6 +24,9 @@
   (`base.Annoy`, 내려가지 않는다). 짜증·화남은 이어 두고 처음부터 다시 틀지 않는다.
   포기하면 `GIVEUP_SEC` 동안 축 처져 아무 반응 안 하다 회복.
 - 길게 누르기: 눌림이 이어지다(`HOLD_WAIT` 더 누르고 있어야 보인다) 놓으면 눌림 그대로 튕겨 오른다.
+  ★ 누른 순간부터 `MORPH_HOLD`(5초) 안 움직이고 누르고 있으면 펑 하고 작은 공룡이 된 뒤(`MORPH_OPEN`) 앱이 바를
+  공룡 점프 판으로 바꾼다(`on_morph`, 12-18 사용자: 마구 누르기는 너무 많이 눌러야 한다). 마지막
+  `MORPH_SHAKE_SEC` 동안 점점 세게 떤다. 떼거나 끌면 접힌다. 변신에 쓴 누르기는 뗄 때 앱이 버린다(`morph_press`).
 - 끌기: 캐릭터 위에서 눌러 끌면 **창이 아니라 캐릭터가** 마우스를 따라간다. 판정되는 순간 곧바로 끌림.
   끄는 동안은 투명한 맨 위 작은 창(`carry.Carry`)에 타서 화면 어디로든 가고(조금 크게, `CARRY_K`).
   놓으면 뛰기 그림으로, 처음엔 천천히 나중엔 빠르게 곧은 줄로 제자리에 온다(`carry.return_time`).
@@ -58,7 +61,7 @@
   누르기는 깸 > 포기 > 짜증·화남 > 깡충 > 놀람.
 - 움직이는 그림은 파일에 든 장면 길이 그대로 넘긴다(`pack.read_frames`). 틱(`TICK_MS`)이 장면보다 길면
   사이 장면을 건너뛸 뿐 시간은 맞는다(`_advance`).
-- 공룡알(12-18 사용자: 캐릭터 팩에서도 공룡 점프로 이어지게): 마구 눌러 포기하거나 흔들어 기절하면
+- 공룡알(12-18 사용자: 캐릭터 팩에서도 공룡 점프로 이어지게): 흔들어 기절하면(포기로는 안 나온다)
   `EGG_AFTER` 뒤 캐릭터 곁(넓은 쪽)에 알이 굴러 나온다. 알을 두드리면 금이 두 번 번지고 한 번 더에 깨져
   뚜껑이 튀고(`HATCH_SEC`) 그 자리에 작은 공룡이 선 뒤(`MORPH_OPEN`) 앱이 바를 공룡 점프 판으로 바꾼다
   (`on_morph`). 판을 닫으면 `unmorph` 로 펑 하고 캐릭터가 돌아온다. 아무도 안 깨면 `EGG_LIFE` 뒤 깜빡이다
@@ -175,7 +178,7 @@ TAG = "buddy"
 FX_TAG = "buddy_fx"
 EGG_TAG = "buddy_egg"
 # 공룡알 (12-18): 포기·기절이 공룡 점프로 들어가는 문
-EGG_AFTER = 1.0     # 포기·기절한 뒤 이만큼 지나 알이 굴러 나온다 (폰 `EGG_AFTER_FAINT` 와 같은 1초)
+EGG_AFTER = 1.0     # 기절한 뒤 이만큼 지나 알이 굴러 나온다 (폰 `EGG_AFTER_FAINT` 와 같은 1초)
 EGG_LIFE = 12.0     # 아무도 안 깨면 이만큼 뒤 사라진다 (폰과 같다)
 EGG_FADE = 1.5      # 사라지기 전 이만큼 깜빡인다
 EGG_ROLL = 0.35     # 굴러 나오는 시간 (캐릭터 발치에서 제자리까지)
@@ -183,6 +186,11 @@ EGG_GAP = 6         # 캐릭터 그림 끝과 알 사이 (px)
 EGG_HIT = 6         # 알 둘레 누르는 여유 (px)
 EGG_WOBBLE = 0.25   # 두드리면 이만큼 흔들린다
 HATCH_SEC = 0.5     # 깨질 때 뚜껑이 튀고 공룡이 올라오는 시간
+MORPH_HOLD = 5.0    # 누른 순간부터 이만큼 안 움직이고 누르고 있으면 공룡으로 변신
+MORPH_SHAKE_SEC = 1.0  # 변신 전 이만큼 동안 점점 세게 떤다
+MORPH_SHAKE = 3.0   # 변신 직전 좌우로 떠는 폭 (px)
+PUFF_SEC = 0.32     # 펑 하고 조각이 퍼지는 시간 (`MORPH_OPEN` 보다 짧게)
+PUFF_N = 10         # 퍼지는 조각 수
 MORPH_OPEN = 0.4    # 공룡이 선 뒤 이만큼 있다 판이 된다 (클로디 `MORPH_OPEN` 과 같은 결)
 DINO_CELL = 1       # 바에 선 공룡의 도트 한 칸 (px): 클로디 `MORPH_U` 와 같다
 EGG_SHELL = "#f4ead8"  # 알 껍데기 (밝게·어둡게 같은 색, 테두리가 바 바탕과 가른다)
@@ -205,7 +213,7 @@ class Buddy:
         self.height = max(16, int(self.y1 - self.y0) - 2)
         self.max_w = max_w or int(self.height * 1.4)
         self.right = pack.faces_right(name, root)
-        self.on_morph = None  # 앱이 건다: 알이 깨지면 불러 바를 공룡 점프 판으로 (`open_dino`)
+        self.on_morph = None  # 앱이 건다: 5초 꾹 누르거나 알이 깨지면 불러 바를 공룡 점프 판으로 (`open_dino`)
         self.mirror: tk.Canvas | None = None  # 알림 칸: 같은 그림을 겹쳐 그린다
         self.home_x = (self.x0 + self.x1) / 2
         self.x = self.home_x
@@ -291,8 +299,12 @@ class Buddy:
         # 공룡알 (12-18): 낳을 때 · 놓인 알 · 공룡으로 서 있음 · 판을 열 때
         self._egg_due: float | None = None
         self._egg: dict | None = None  # {"x": 가운데, "from": 굴러 나온 자리, "born", "hits", "tap", "hatch"}
-        self._dino_at: float | None = None  # 알에서 깬 공룡이 선 자리 (x). 있으면 캐릭터 대신 공룡을 그린다
+        self._dino_at: float | None = None  # 변신했거나 알에서 깬 공룡이 선 자리 (x). 있으면 캐릭터 대신 공룡을 그린다
         self._open_at: float | None = None
+        # 꾹 눌러 변신 (12-18)
+        self._press_at: float | None = None  # 캐릭터를 누른 때 (떼거나 끌면 없앤다)
+        self._puff_at: float | None = None  # 펑 한 때
+        self.morph_press = False  # 지금 누른 손이 변신에 쓰였다: 뗄 때 앱이 클릭으로 안 친다 (다음 누름까지)
         self._egg_dirty = False  # 알을 다시 그릴 것 (알이 없어진 틱에 한 번 더 지운다)
 
     # -------------------------------------------------- 약속
@@ -335,12 +347,13 @@ class Buddy:
         self._played = True
         self._touched = now
         self._watch_armed = False
-        self._pending = now
+        self._pending = self._press_at = now
 
     def tap_up(self) -> None:
         """누른 손을 끌지 않고 뗐다: 받아 둔 누르기를 이제 정한다."""
         self._grabbed = False
         self._pad_from = None
+        self._press_at = None
         if self._out_press:  # 바 밖에서 눌렀다 그냥 뗐다: 하던 일을 잇는다. 앉은 중이면 내려온다
             self._out_press = False
             if self.mode == "앉음":
@@ -446,7 +459,6 @@ class Buddy:
         self._tap_motion = ""
         self._hop_at = None
         self._play("포기", GIVEUP_SEC, busy=True)
-        self._egg_soon()
 
     def hold(self, x: float, y: float) -> None:
         """꾹 누르고 있다 (앱이 HOLD_MS 뒤 한 번). 곧 끌 수도 있으니 HOLD_WAIT 더 지나야 눌림 그림."""
@@ -472,7 +484,37 @@ class Buddy:
         self._play("눌림", 3600, busy=True)
         return True
 
+    def _shaking(self, now: float) -> float:
+        """곧 변신한다: 떠는 세기 0~1 (`MORPH_SHAKE_SEC` 동안 점점 세진다)."""
+        if self._press_at is None or self.on_morph is None:
+            return 0.0
+        left = self._press_at + MORPH_HOLD - now
+        return min(1.0, max(0.0, 1.0 - left / MORPH_SHAKE_SEC))
+
+    def _hold_morph(self, now: float) -> bool:
+        """`MORPH_HOLD` 를 다 눌렀다: 알 없이 바로 펑 하고 공룡이 된다. 변신했으면 참."""
+        if self._press_at is None or self.on_morph is None or now - self._press_at < MORPH_HOLD:
+            return False
+        if not carry.button_down():  # 뗀 것을 앱이 못 받았다: 판을 열지 않는다
+            self.let_go()
+            self._press_at = None
+            return False
+        self._press_at = self._pending = self._hold_show = self._hop_at = None
+        self._end_look()
+        self._clear_yum()
+        self.held = self.busy = self._grabbed = self._then_home = False
+        self.mode = ""
+        self.target = self._ret = None
+        self._egg = self._egg_due = None  # 기절해 나온 알이 있었으면 거둔다
+        self.morph_press = True
+        self._dino_at = self.x
+        self._puff_at = now
+        self._open_at = now + MORPH_OPEN
+        self._egg_dirty = True
+        return True
+
     def let_go(self) -> None:
+        self._press_at = None
         if not self.held:
             return
         self.held = False
@@ -487,7 +529,7 @@ class Buddy:
         """공룡 점프 판이 닫혔다: 공룡이 펑 사라지고 캐릭터가 제자리로 돌아와 폴짝."""
         if self._dino_at is None and self._open_at is None:
             return
-        self._dino_at = self._open_at = None
+        self._dino_at = self._open_at = self._puff_at = None
         self._egg = None
         self._egg_due = None
         self._clear_egg()
@@ -500,7 +542,7 @@ class Buddy:
 
     # -------------------------------------------------- 공룡알 (12-18)
     def _egg_soon(self) -> None:
-        """포기·기절했다: `EGG_AFTER` 뒤에 알을 낳는다 (판을 열 곳이 있을 때만, 알이 이미 있으면 안 낳는다)."""
+        """기절했다: `EGG_AFTER` 뒤에 알을 낳는다 (판을 열 곳이 있을 때만, 알이 이미 있으면 안 낳는다)."""
         if self.on_morph is None or self._egg is not None or self._dino_at is not None:
             return
         self._egg_due = self.now() + EGG_AFTER
@@ -607,6 +649,15 @@ class Buddy:
                 cells.append((x0 + rx * k, y0 + ry * k, x0 + (rx + rw) * k, y0 + (ry + rh) * k, P.mascot))
             for col, row in dino.DINO_EYE["open"]:
                 cells.append((x0 + col * u, y0 + row * u, x0 + (col + 1) * u, y0 + (row + 1) * u, "bg"))
+            k = 1.0 if self._puff_at is None else (now - self._puff_at) / PUFF_SEC
+            if k < 1.0:  # 펑: 조각이 사방으로 퍼지며 작아진다
+                r, half = self.height * (0.35 + 0.45 * k), 2.5 * (1 - k) + 0.5
+                for i in range(PUFF_N):
+                    a = 2 * math.pi * i / PUFF_N
+                    cx = self._dino_at + r * 1.3 * math.cos(a)
+                    cy = self.y1 - self.height / 2 + r * 0.6 * math.sin(a)
+                    cells.append((round(cx - half), round(cy - half), round(cx + half), round(cy + half),
+                                  P.label if i % 2 else P.mascot))
         else:
             e, box = self._egg, self._egg_box()
             if e is None or box is None:
@@ -655,6 +706,7 @@ class Buddy:
     def catch(self, x: float | None, y: float | None) -> bool:
         """누른 자리가 캐릭터 위인가. 끌기를 시작하면 이 자리를 잡은 채로 따라간다."""
         self._grabbed = False
+        self.morph_press = False  # 새로 누른 손이다
         if self._carry is not None:
             return self._catch_out(x, y)
         if self._dino_at is not None or self._egg_hit(x, y) or not self._hit(x, y):
@@ -740,7 +792,7 @@ class Buddy:
             self._out_press = False
             self._squash_at = None
             self._toss = self._flight = self._perch = self._kapow = None  # 날거나 쉬던 것을 다시 잡았다
-            self._pending = self._hold_show = self._hop_at = None
+            self._pending = self._hold_show = self._hop_at = self._press_at = None
             self._taps = 0
             self._tap_motion = ""
             self._watch_armed = False
@@ -1814,7 +1866,9 @@ class Buddy:
                 self._egg_dirty = True
             if self._dino_at is not None:  # 공룡으로 서 있다: 캐릭터는 숨어 쉰다
                 return True
-        dirty = self._advance(dt * self._pace)
+        if self._hold_morph(now):
+            return True
+        dirty = self._advance(dt * self._pace) or self._shaking(now) > 0
         if self._out_press and self._wait_held(dt / 1000):
             return dirty
         if self.mode == "끌림" and self._carry is not None and not carry.button_down():
@@ -1960,7 +2014,10 @@ class Buddy:
             return
         img = self.frames[self.fi % len(self.frames)][0]
         x, y = self.x, self.y1 + self.y + (2 if self.held else 0)
-        hide = self._dino_at is not None  # 알에서 깬 공룡이 서 있는 동안 캐릭터는 숨는다
+        shake = self._shaking(self.now())
+        if shake > 0:  # 곧 변신한다: 틱마다 좌우로
+            x += max(1.0, MORPH_SHAKE * shake) * (1 if self._ticks % 2 else -1)
+        hide = self._dino_at is not None  # 공룡이 서 있는 동안 캐릭터는 숨는다
         for canvas, dx, dy in self._views():
             under = canvas is not self.c
             try:
