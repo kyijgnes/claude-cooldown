@@ -52,6 +52,10 @@ from skins.base import DARK, KR, LIGHT, NUM, P  # noqa: E402
 
 STEP = 1.0 / dino.FPS
 MAX_CATCH_UP = 5      # 한 번에 밟는 걸음의 상한 — 창을 끌던 사이 몇 초가 흘러도 순간이동하지 않게
+# 안내 글자 자리 (y). 해·달·행성은 판 너비 0.6 자리 y 32~74 에 있어 가운데 글자와 겹친다: 그 위아래로 비킨다 (12-18)
+MSG_Y = 85              # 첫 화면 안내 · 멈춤 (해 아래, 공룡·먼 산 위)
+OVER_Y = 19             # 끝난 화면 글자 (해 위)
+RESTART_Y = 38          # 다시 하기 단추 위끝 (글자 바로 아래, 해 왼쪽)
 HINT = "스페이스 · 클릭 점프    ↓ 숙이기"
 PAUSED = "일시 정지 · 눌러서 이어 하기"
 
@@ -679,9 +683,9 @@ class DinoBoard:
                           fill=pal.amber if g.new_best and g.state == "over" else pal.label,
                           font=(NUM, 11, "bold" if g.new_best and g.state == "over" else "normal"), tags="txt")
         if self.paused:
-            c.create_text(w / 2, 56, text=PAUSED, fill=pal.title, font=(KR, 10, "bold"), tags="txt")
+            c.create_text(w / 2, MSG_Y, text=PAUSED, fill=pal.title, font=(KR, 10, "bold"), tags="txt")
         elif g.state == "ready":
-            c.create_text(w / 2, 56, text=HINT, fill=pal.label, font=(KR, 9), tags="txt")
+            c.create_text(w / 2, MSG_Y, text=HINT, fill=pal.label, font=(KR, 9), tags="txt")
         elif g.state == "over" and self._freeze <= 0:
             # 글자가 하나씩 떨어져 내려앉고, 다시 누를 수 있게 되면 화살표가 켜진다
             k = self._over_k
@@ -692,12 +696,12 @@ class DinoBoard:
                 if ch == " " or at < 0:
                     continue
                 drop = -16 * (1 - min(1.0, at / 6)) ** 2 + (2 if 6 <= at < 9 else 0)
-                c.create_text(x0 + i * step_x, 50 + round(drop), text=ch, fill=pal.title,
+                c.create_text(x0 + i * step_x, OVER_Y + round(drop), text=ch, fill=pal.title,
                               font=(NUM, 12, "bold"), tags="txt")
             rw, _ = dino.size(dino.RESTART)
             ready = g.over_t >= dino.OVER_WAIT
             lift = 2 if ready and g.over_t < dino.OVER_WAIT + 5 else 0
-            self._art(dino.RESTART, w / 2 - rw / 2, 68 - lift, pal.title if ready else pal.line)
+            self._art(dino.RESTART, w / 2 - rw / 2, RESTART_Y - lift, pal.title if ready else pal.line)
         self._photo.paste(self._img)   # 그린 한 장을 캔버스에 (글자만 그 위의 캔버스 도형)
 
     def _fill(self, x0, y0, x1, y1, color) -> None:

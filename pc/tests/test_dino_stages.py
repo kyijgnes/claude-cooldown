@@ -149,3 +149,55 @@ def test_board_draws_every_stage(tkroot, theme):
         b.draw()
     b.close()
     set_palette("dark")
+
+
+def _hits(a, b):
+    return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
+
+
+@pytest.mark.parametrize("theme", ["light", "dark"])
+@pytest.mark.parametrize("width", [dino.MIN_W, 720])
+def test_words_do_not_touch_sun_or_moon(tkroot, theme, width):
+    """첫 화면·멈춤·끝난 화면의 글자·점수·단추가 해·달·행성과도, 서로도 안 겹친다 (여섯 단계, 낮과 밤)."""
+    set_palette(theme)
+    import cooldown_dino_view as V
+
+    b = V.DinoBoard(tkroot, width=width, seed=3, best=99999)
+    b._alive = False
+    g, u = b.game, dino.U
+    orbs, marks = [], []
+    disc, art = b._disc, b._art
+
+    def see_disc(cx, cy, r, *a, **k):
+        rx = 15 if r == 9 else r                         # 행성은 고리까지 (위아래로는 행성 안쪽 높이)
+        orbs.append(((cx - rx) * u, (cy - r) * u, (cx + rx + 1) * u, (cy + r + 1) * u))
+        disc(cx, cy, r, *a, **k)
+
+    def see_art(rows, x, y, *a, **k):
+        if rows is dino.RESTART or rows is dino.CLOSE:
+            w, h = dino.size(rows)
+            marks.append((round(x), round(y), round(x) + w, round(y) + h))
+        art(rows, x, y, *a, **k)
+
+    b._disc, b._art = see_disc, see_art
+    for stage, st in enumerate(dino.STAGES):
+        for night in (0, dino.NIGHT_FRAMES - dino.STAGE_FADE * 2):
+            for state in ("ready", "run", "over"):       # run 은 멈춤 화면
+                g.stage = g.stage_from = stage
+                g.night, g.state = night, state
+                b.paused = state == "run"
+                g.over_t, b._over_k, b._freeze, b._flash = dino.OVER_WAIT + 9, 99, 0, 0
+                orbs.clear()
+                marks.clear()
+                b.draw()
+                boxes = marks + [b.c.bbox(i) for i in b.c.find_withtag("txt") if b.c.itemcget(i, "text").strip()]
+                assert len(marks) == (2 if state == "over" else 1)
+                assert bool(orbs) == (st["key"] not in ("cave", "sea"))
+                for i, box in enumerate(boxes):
+                    assert box[0] >= 0 and box[1] >= 0 and box[2] <= width
+                    where = (st["key"], state, box)
+                    assert not any(_hits(box, o) for o in orbs), where
+                    if state != "over":                   # 끝난 화면 글자는 한 자씩이라 옆 글자 여백이 닿는다
+                        assert not any(_hits(box, o) for o in boxes[i + 1:]), where
+    b.close()
+    set_palette("dark")
