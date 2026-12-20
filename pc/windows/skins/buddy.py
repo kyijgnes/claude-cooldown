@@ -212,6 +212,7 @@ class Buddy:
         self.x0, self.y0, self.x1, self.y1 = box
         self.height = max(16, int(self.y1 - self.y0) - 2)
         self.max_w = max_w or int(self.height * 1.4)
+        self.fenced = False  # 상자 밖에 글자가 있다: 바 안에서는 그림이 상자를 안 넘는다 (`room_for` 폭)
         self.right = pack.faces_right(name, root)
         self.on_morph = None  # 앱이 건다: 5초 꾹 누르거나 알이 깨지면 불러 바를 공룡 점프 판으로 (`open_dino`)
         self.mirror: tk.Canvas | None = None  # 알림 칸: 같은 그림을 겹쳐 그린다
@@ -306,6 +307,27 @@ class Buddy:
         self._puff_at: float | None = None  # 펑 한 때
         self.morph_press = False  # 지금 누른 손이 변신에 쓰였다: 뗄 때 앱이 클릭으로 안 친다 (다음 누름까지)
         self._egg_dirty = False  # 알을 다시 그릴 것 (알이 없어진 틱에 한 번 더 지운다)
+
+    @staticmethod
+    def room_for(bar_h: int) -> int:
+        """바 높이가 이만큼일 때 보통 그림이 다 들어가는 상자 폭 (어두운 바의 밝은 테두리까지)."""
+        return int(max(16, bar_h - 2) * 1.4) + 2
+
+    def _wide(self, k: float = 1.0) -> int:
+        """눕거나 도는 그림의 폭 한도. 상자를 못 넘을 때는 보통 그림만큼 (바 밖에 나가 있으면 그대로)."""
+        return int(self.max_w * k * (1 if self.fenced and self._carry is None else WIDE_K))
+
+    def _fence(self) -> None:
+        """그림이 상자를 못 넘을 때: 넘친 만큼 안으로 당긴다 (끝에 선 채 더 넓은 그림으로 바뀌었을 때).
+        사용자가 상자 밖에 놓아 제자리로 뛰어오는 동안은 그대로 둔다."""
+        lo, hi = self._bounds()
+        if not self.fenced or self._carry is not None or not self.x0 <= self.x <= self.x1 or lo > hi:
+            return
+        if self.mode == "복귀" and self._ret is not None and not self.x0 <= self._ret[0] <= self.x1:
+            return
+        self.x = min(max(self.x, lo), hi)
+        if self.target is not None:
+            self.target = min(max(self.target, lo), hi)  # 못 닿을 곳으로 제자리걸음하지 않게
 
     # -------------------------------------------------- 약속
     def home(self, cx: float, cy: float | None = None) -> None:
@@ -1216,7 +1238,7 @@ class Buddy:
                 raw = self._raw_for(rest, self._flip())[0]
                 if raw:
                     baked, _ = pack.bake([raw[0][0]], "쭈그러짐", 3)
-                    fitted = pack.fit_frames(baked, self.height, 1.0, int(self.max_w * WIDE_K))
+                    fitted = pack.fit_frames(baked, self.height, 1.0, self._wide())
                     out = [(ImageTk.PhotoImage(im, master=self.c), int(ms * 0.6)) for im, ms in fitted]
             except Exception:  # noqa: BLE001 — 꾸밈일 뿐이다
                 out = []
@@ -1328,7 +1350,7 @@ class Buddy:
                     baked = baked[:-1]  # 끝의 쉬는 장면은 빼고 계속 돈다
                     if ccw:
                         baked = [(im.transpose(Image.FLIP_LEFT_RIGHT), ms) for im, ms in baked]
-                    fitted = pack.fit_frames(baked, self.height, 1.0, int(self.max_w * WIDE_K))
+                    fitted = pack.fit_frames(baked, self.height, 1.0, self._wide())
                     out = [(ImageTk.PhotoImage(im, master=self.c), ms) for im, ms in fitted]
             except Exception:  # noqa: BLE001
                 out = []
@@ -1347,6 +1369,7 @@ class Buddy:
         self.left_ms = self.frames[0][1] if self.frames else 200
         if self.frames:
             self.w = self.frames[0][0].width()
+            self._fence()
         self.until = self.now() + seconds
         self.busy = True
         self._dirty = True
@@ -1525,11 +1548,12 @@ class Buddy:
     def _raw_for(self, clip: pack.Clip, flip: bool, big: float = 1.0) -> tuple[list, int]:
         """후보 → ([(PIL RGBA, ms)], 되감을 자리), 바 높이에 맞춘 것 (굽기는 한 번만).
         `big` 은 떠 있는 창에 크게 태울 배수 (`_want_k`)."""
-        key = ("raw", clip.key, flip, big)
+        wide = clip.effect in (*WIDE_FX, "헤롱")
+        key = ("raw", clip.key, flip, big, wide and self._wide())
         if key not in self._cache:
             from PIL import Image
             k = float(big or 1.0)
-            width = int(self.max_w * k * (WIDE_K if clip.effect in (*WIDE_FX, "헤롱") else 1))
+            width = self._wide(k) if wide else int(self.max_w * k)
             try:
                 raw, loop_from = pack.load_clip(clip, int(self.height * k), width)
                 if self._halo:
@@ -1544,7 +1568,7 @@ class Buddy:
     def _frames_for(self, clip: pack.Clip, flip: bool, solid: bool = False,
                     big: float = 1.0) -> tuple[list, int]:
         """후보 → ([(PhotoImage, ms)], 되감을 자리). `solid` 는 떠 있는 창에 태울 그림(알파 반 자름)."""
-        key = (clip.key, flip, solid, big)
+        key = (clip.key, flip, solid, big, self._wide())
         if key not in self._cache:
             from PIL import ImageTk
             raw, loop_from = self._raw_for(clip, flip, big)
@@ -1560,6 +1584,7 @@ class Buddy:
             self.frames, self.loop_from = self._frames_for(self.clip, self._flip())
             if self.frames:
                 self.w = self.frames[0][0].width()
+                self._fence()
             if self.loop_from >= len(self.frames):
                 self.loop_from = 0
             # 꽈당의 일어나는 장면은 일어날 때까지 안 튼다. 한 번만 틀 것·다 일어난 것은 마지막 장면에 멈춘다
@@ -1974,6 +1999,7 @@ class Buddy:
             self.busy = False
             self._choose(now)
             dirty = True
+        self._fence()
         if self.mode in ("", "봄") and not self.held and self._pending is None:
             before = self.motion
             self._watch(now)  # 커서 자리 읽기는 가볍다 (쓰다듬기를 놓치지 않게 틱마다)

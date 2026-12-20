@@ -74,6 +74,7 @@ DOT_INSET = 12
 # 넓은 바에 바 캐릭터가 서면 집 자리를 이만큼(바 높이의 몫) 오른쪽으로 (12-16 사용자: 왼쪽에 붙어 보인다).
 # 글자 칸도 똑같이 밀어 둘이 더 겹치지 않게 한다. 그래서 글자가 바 끝에서 EDGE_R 남기는 데까지만 민다.
 CHAR_SHIFT = 1 / 6
+SLOT_GAP = 2      # 제 자리가 있는 캐릭터와 글자 칸 사이 (5시간 한도 없는 넓은 바)
 EDGE_R = 2
 MIN_SLOT = 52  # 번갈아 칸이 아무리 좁아도 이만큼은 준다 (그 아래는 훑어도 못 읽는다)
 GAP = 16  # 칸 사이
@@ -349,16 +350,28 @@ class SlimSkin(Skin):
             cell_1 = cell_2 = (avail - self.right_w) // 2
             x1 = PAD_L
             x2 = PAD_L + cell_1 + GAP
-            if self.no_five:  # 5시간 칸과 그 틈만큼 바를 줄인다. 나머지 자리는 그대로
-                self.width -= x2 - x1
+            if self.no_five:
+                # 5시간 칸과 그 틈만큼 줄인 바. 남는 폭으로 글자 칸을 가장 긴 글자가 다 들어가게 넓히고,
+                # 바 캐릭터는 글자 칸 앞 제 자리에서만 논다 (글자와 안 겹친다).
                 x2 = x1
+                self.right_w = want_right + 1  # 왼쪽 테두리 1px
             week_end = x2 + cell_2
-            self.dot_spot = (self.width - DOT_INSET, DOT_INSET)
             mascot_cx = (week_end + 7 + week_end + MGAP) // 2
+            if self.no_five:
+                if self.buddy_name:
+                    left = week_end + 8  # 구분선 바로 뒤
+                    self.buddy_box = (left, 0, left + Buddy.room_for(self.h), self.h)
+                    mascot_cx = (self.buddy_box[0] + self.buddy_box[2]) / 2
+                    self.width = self.buddy_box[2] + SLOT_GAP + self.right_w + EDGE_R
+                else:
+                    self.width = week_end + MGAP + self.right_w + PAD_R
+            self.dot_spot = (self.width - DOT_INSET, DOT_INSET)
 
         shift = (min(round(self.h * CHAR_SHIFT), PAD_R - EDGE_R)
                  if self.buddy_name and not self.compact else 0)
-        mascot_cx += shift
+        own_room = bool(self.buddy_name) and (self.compact or self.no_five)  # 캐릭터 제 자리가 따로 있다
+        if not own_room:
+            mascot_cx += shift
 
         self.content_w = self.width
 
@@ -425,10 +438,11 @@ class SlimSkin(Skin):
         # 바 캐릭터를 골라 뒀으면 클로디 대신 그 캐릭터가 선다. 이름은 그대로 `self.claudi` —
         # 앱·아래 메서드가 같은 약속으로 부른다(buddy.py 머리).
         # 넓은 바: 클로디 틈부터 오른쪽 끝까지(모델별·알림 칸 위)를 거닌다. 알림 칸에도 겹쳐 그린다.
-        # 좁은 바: 주간 칸 오른쪽 제 자리(`buddy_box`)에 선다.
+        # 좁은 바: 주간 칸 오른쪽 제 자리(`buddy_box`)에 선다. 5시간 한도가 없는 넓은 바도 제 자리가 따로 있다.
         if self.buddy_name:
-            box = self.buddy_box if self.compact else (week_end + 7, 0, self.content_w - PAD_R, self.h)
+            box = self.buddy_box if own_room else (week_end + 7, 0, self.content_w - PAD_R, self.h)
             self.claudi = Buddy(self.c, box, self.buddy_name)
+            self.claudi.fenced = own_room and not self.compact
             if not self.compact:
                 self.claudi.mirror = self.slot
         else:
