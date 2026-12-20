@@ -132,7 +132,7 @@ data class Snapshot(
     fun due(limit: Limit, now: Long): Float? =
         limit.dueFraction(now, if (limit === week) Limit.WEEK_SPAN_MS else Limit.FIVE_SPAN_MS)
 
-    /** 더 급한 쪽 — 작은 위젯처럼 하나만 보여 줄 때. */
+    /** 더 급한 쪽. 작은 위젯처럼 하나만 보여 줄 때. */
     fun worst(): Limit = if ((week.pct ?: -1f) > (main.pct ?: -1f)) week else main
 
     /**

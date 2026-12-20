@@ -189,7 +189,7 @@ object WallpaperArt {
             )
         }
 
-        // 5시간 한도가 없으면 **같은 판 자리를 주간 하나가 다 쓴다** — 사용자가 맞춰 둔 자리·크기가 안 움직인다
+        // 5시간 한도가 없으면 **같은 판 자리를 주간 하나가 다 쓴다**. 사용자가 맞춰 둔 자리·크기가 안 움직인다
         val only = snap.limits.singleOrNull()
         if (only != null) {
             val due = snap.due(only, now)
@@ -271,7 +271,7 @@ object WallpaperArt {
         }
     }
 
-    // 한도가 하나뿐일 때 — 판 크기(`blockHeight`)는 둘일 때와 같고, 하나가 그만큼 커진다
+    // 한도가 하나뿐일 때. 판 크기(`blockHeight`)는 둘일 때와 같고, 하나가 그만큼 커진다
 
     /** 막대 하나. 두 줄 자리를 큰 숫자와 굵은 막대로 채운다. */
     private fun drawOneBar(c: Canvas, r: RectF, limit: Limit, due: Float?, now: Long, p: Palette) {

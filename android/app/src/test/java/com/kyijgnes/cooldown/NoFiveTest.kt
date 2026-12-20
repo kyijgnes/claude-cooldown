@@ -26,7 +26,7 @@ import org.robolectric.annotation.GraphicsMode
 import java.io.File
 
 /**
- * 5시간 한도가 없는 계정(확인이 끝난 Ultra) — PC 가 5시간 %·초기화 시각을 둘 다 null 로 올린다.
+ * 5시간 한도가 없는 계정(확인이 끝난 Ultra). PC 가 5시간 %·초기화 시각을 둘 다 null 로 올린다.
  * 값 규칙을 확인하고, 화면마다 그림을 `app/build/미리보기/한도없음_*.png` 로 남긴다.
  */
 @RunWith(RobolectricTestRunner::class)
