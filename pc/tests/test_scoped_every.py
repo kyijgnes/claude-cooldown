@@ -61,7 +61,7 @@ def test_row_only_where_used(app, tkroot, packdir, monkeypatch, key, name, shown
     app.skin = skins.make(key)
     assert app.skin.key == key
     app.skin.build(tk.Frame(tkroot))
-    app._themed_button = lambda parent, text, fn, width=0: tk.Label(parent, text=text)
+    app._themed_button = lambda parent, text, fn, width=0, primary=False: tk.Button(parent, text=text)
     main = cooldown_main.MainScreen(app, SimpleNamespace(Label=Label))
     wrap = tk.Frame(tkroot)
     main._tab_look(wrap)

@@ -35,6 +35,7 @@ import queue  # noqa: E402
 import threading  # noqa: E402
 import time  # noqa: E402
 import tkinter as tk  # noqa: E402
+import tkinter.font as tkfont  # noqa: E402
 import traceback  # noqa: E402
 from datetime import datetime  # noqa: E402
 from tkinter import filedialog, messagebox  # noqa: E402
@@ -218,7 +219,9 @@ CLI_EVERY = 1800
 CLI_FIRST = 90  # 켜고 나서 처음 묻기까지 (초). 조회·원격 대기가 먼저 자리 잡게.
 CLI_TRIES = 3  # 한 버전을 몇 번까지 깔아 볼지. 안 되는 것을 30분마다 영영 되풀이하지 않는다.
 PANEL_PAD = 18  # 팝업창 좌우 여백 (px). 카드 스킨의 PAD 와 맞춰 위젯과 같은 결로.
-STATS_TABS = ("일별", "주별", "달별", "요일·시간대", "전체")  # 메인 화면 `사용 기록` 의 기간. 첫 것이 기본
+STATS_TABS = ("일별", "주별", "달별", "요일·시간대", "5시간", "전체")  # 메인 화면 `사용 기록` 의 안쪽 탭. 첫 것이 기본
+API_TABS = ("요금", "쓴 곳")  # 메인 화면 `API 사용 요금` 의 안쪽 탭. 첫 것이 기본
+API_ROWS = 11  # 쓴 곳을 한 번에 보이는 줄 수. 더 많으면 창을 키우지 않고 그 안에서 넘긴다
 THEME_TICK = 4  # 윈도우 테마가 바뀌었는지 보는 주기 (초). 'auto' 일 때만 쓴다.
 THEMES = (("auto", "윈도우 설정 따라가기"), ("light", "늘 밝게"), ("dark", "늘 어둡게"))
 
@@ -230,7 +233,7 @@ class Label:
     MAIN = "메인 화면 열기"
     UPDATE = "클로드 새 버전으로 다시 켜기"
     NEWVER = "쿨다운 새 버전으로 업데이트"
-    SELF_UPDATE = "새 버전 나오면 자동으로 업데이트"
+    SELF_UPDATE = "자리 비면 쿨다운 업데이트 자동 적용"
     RELOGIN = "클로드 다시 로그인"
     USAGE = "사용량"
     PACE = "이번 주 사용 속도…"
@@ -254,7 +257,7 @@ class Label:
     AUTOSTART = "윈도우 켤 때 자동 실행"
     DOCK = "작업표시줄에 고정"
     MAIN_CLICK_AWAY = "메인 화면 밖을 누르면 닫기"
-    SCOPED_EVERY = "모델별 글자"
+    SCOPED_EVERY = "모델별 한도"
     WIDGET_CLICK = "위젯을 누르면"
     WIDGET_CLICK_MAIN = "메인 화면 열기"
     WIDGET_CLICK_REFRESH = "새로고침만"
@@ -915,6 +918,7 @@ class App:
         self.main = MainScreen(self, sys.modules[__name__])
         self._autostart_locked = False  # 시작 폴더에 못 쓰는 PC — 메인 화면이 스위치를 잠근다
         self._stats_period = STATS_TABS[0]  # 사용 기록에서 보던 기간 (메인 화면을 새로 열면 일별로)
+        self._api_view = API_TABS[0]  # API 사용 요금에서 보던 안쪽 탭 (새로 열면 요금부터)
 
         # 자동 핑(모닝 스타터) 상태 — _build_menu 가 참조하므로 그 전에 잡아 둔다
         self.ping_cfg = cooldown_ping.load_cfg()
@@ -4071,20 +4075,9 @@ class App:
         더할 수가 없고, 주간 퍼센트가 오른 만큼이 곧 그 사이에 쓴 양이다.
         셈은 전부 `cooldown_stats` 가 하고, 여기서는 그리기만 한다.
 
-        위쪽 기간 줄(일별·주별·달별·요일·시간대·전체)로 갈아 가며 본다. 고른 기간은
+        위쪽 안쪽 탭(일별·주별·달별·요일·시간대·5시간·전체)로 갈아 가며 본다. 고른 기간은
         `self._stats_period` 에 남아 탭을 오가도 그대로다(메인 화면을 새로 열면 일별). 갈아 낀 뒤 `refit()`.
         """
-        rep = self._stats_report(wrap)
-        if rep is None:
-            return
-        bar = tk.Frame(wrap, bg=P.bg)
-        bar.pack(fill="x", pady=(0, 8))
-        content = tk.Frame(wrap, bg=P.bg)
-        content.pack(fill="both", expand=True)
-        self._build_stats_tabs(bar, content, rep, inner, refit)
-
-    def _stats_report(self, wrap: tk.Misc):
-        """기록을 셈하고 맨 위 단위 줄을 단다. 기록이 모자라면 빈 안내만 달고 None."""
         rep = cooldown_stats.analyze(cooldown_stats.read_samples())
         if rep.samples < 2:
             tk.Label(
@@ -4094,42 +4087,60 @@ class App:
                 wrap, text="위젯이 떠 있는 동안 5분마다 쌓임",
                 bg=P.bg, fg=P.faint, font=(KR, 9),
             ).pack(anchor="w", pady=(0, 10))
-            return None
+            return
 
-        # ★ 여기 한 줄이 화면 전체의 단위를 말한다 — 없으면 '오늘 7%' 가 무엇의
-        #   7% 인지 알 길이 없다(쓰는 사람이 실제로 물었다, 2026-08-20).
-        head = f"기록 {rep.span_days:.0f}일"
-        if rep.first is not None:
-            head += f" ({rep.first:%m/%d} 부터)"
-        head += " · 모든 % 는 주간 한도 기준"
-        tk.Label(
-            wrap, text=head, bg=P.bg, fg=P.faint, font=(KR, 8), anchor="w",
-        ).pack(fill="x", pady=(0, 6))
-        return rep
+        def draw(content, period):
+            # ★ 여기 한 줄이 화면 전체의 단위를 말한다. 없으면 '오늘 7%' 가 무엇의
+            #   7% 인지 알 길이 없다(쓰는 사람이 실제로 물었다, 2026-08-20).
+            head = f"기록 {rep.span_days:.0f}일"
+            if rep.first is not None:
+                head += f" ({rep.first:%m/%d} 부터)"
+            self._unit_line(content, f"{head} · 모든 % 는 {'5시간' if period == '5시간' else '주간'} 한도 기준")
+            self._draw_stats(content, rep, inner, period)
+
+        # 5시간 한도가 없는 계정은 지난 기록도 없으면 그 탭을 아예 안 세운다
+        names = [n for n in STATS_TABS if n != "5시간" or rep.windows]
+        self._inner_tabs(wrap, names, self._stats_period,
+                         lambda n: setattr(self, "_stats_period", n), draw, refit)
+
+    @staticmethod
+    def _unit_line(wrap: tk.Misc, text: str) -> None:
+        """안쪽 탭 바로 밑 한 줄: 이 화면의 숫자가 언제부터 쌓인 무엇인지."""
+        tk.Label(wrap, text=text, bg=P.bg, fg=P.faint, font=(KR, 8), anchor="w").pack(
+            fill="x", pady=(0, 6))
 
     # -------------------------------------------------- API 사용량
-    def _api_body(self, wrap: tk.Misc, inner: int) -> None:
+    def _api_body(self, wrap: tk.Misc, inner: int, refit) -> None:
         """API 키로 부른 것이 얼마 들었나(메인 화면 `API 사용 요금`). 구독 한도와는 따로 내는 돈이다.
 
         재료는 API 를 부르는 프로그램이 남긴 기록(`cooldown_api.sources`). 셈은 전부
         `cooldown_api.analyze` 가 하고, 여기서는 그리기만 한다.
+
+        안쪽 탭 둘(요금·쓴 곳, 12-20). 쓴 곳은 부르는 프로그램 수만큼 길어져 창 전체를 키웠다.
         """
         rep = cooldown_api.analyze(cooldown_api.read_rows())
-        usd = cooldown_api.usd_text
         if not rep.rows:
             tk.Label(
                 wrap, text="쌓인 기록 없음", bg=P.bg, fg=P.title, font=(KR, 12, "bold")
             ).pack(anchor="w", pady=(6, 10))
             return
 
-        # 맨 위 한 줄이 단위를 말한다(사용량 통계와 같은 결)
-        span = (datetime.now().date() - rep.first.date()).days + 1
-        tk.Label(
-            wrap, text=f"기록 {span}일 ({rep.first:%m/%d} 부터) · 응답 토큰으로 센 달러",
-            bg=P.bg, fg=P.faint, font=(KR, 8), anchor="w",
-        ).pack(fill="x", pady=(0, 8))
+        def draw(content, view):
+            if view == "쓴 곳":
+                self._api_who(content, rep, inner)
+            else:
+                self._api_money(content, rep, inner)
 
+        self._inner_tabs(wrap, API_TABS, self._api_view,
+                         lambda n: setattr(self, "_api_view", n), draw, refit)
+
+    def _api_money(self, wrap: tk.Misc, rep, inner: int) -> None:
+        """이번 달 쓴 돈과 날마다 쓴 돈."""
+        usd = cooldown_api.usd_text
         now = datetime.now()
+        # 맨 위 한 줄이 단위를 말한다(사용 기록과 같은 결)
+        span = (now.date() - rep.first.date()).days + 1
+        self._unit_line(wrap, f"기록 {span}일 ({rep.first:%m/%d} 부터) · 응답 토큰으로 센 달러")
         self._section(wrap, "이번 달", f"{now.month}월 · {rep.month_count}건")
         self._pair(wrap, "쓴 돈", usd(rep.month_usd), P.title)
         self._pair(wrap, "오늘", f"{usd(rep.today_usd)} · {rep.today_count}건", P.sub)
@@ -4146,11 +4157,60 @@ class App:
             self._pair(wrap, "가장 많이 쓴 날",
                        f"{self._day_text(busiest[0])} {usd(busiest[1])}", P.sub)
 
-        if rep.by_who:
-            self._rule(wrap)
-            self._section(wrap, "쓴 곳", "이번 달")
-            for name, n, value in rep.by_who:
-                self._pair(wrap, f"{name} · {n}건", usd(value), P.sub)
+    def _api_who(self, wrap: tk.Misc, rep, inner: int) -> None:
+        """이번 달 돈을 쓴 프로그램들, 많이 쓴 차례. `API_ROWS` 줄이 넘으면 이 목록 안에서만 휠로 넘긴다."""
+        total = len(rep.by_who)
+        self._unit_line(wrap, f"이번 달 · 많이 쓴 차례 · {total}곳" if total else "이번 달 기록 없음")
+        area = tk.Frame(wrap, bg=P.bg)
+        area.pack(fill="x")
+        cv = tk.Canvas(area, width=inner, height=1, bg=P.bg, highlightthickness=0, bd=0)
+        cv.pack(fill="x")
+        rows = tk.Frame(cv, bg=P.bg)
+        long = total > API_ROWS
+        width = inner - (12 if long else 0)  # 넘길 게 있으면 오른쪽에 바가 설 자리
+        cv.create_window((0, 0), window=rows, anchor="nw", width=width)
+        name_font, num_font = tkfont.Font(font=(KR, 9)), tkfont.Font(font=(KR, 9, "bold"))
+        for name, n, value in rep.by_who:
+            money, count = cooldown_api.usd_text(value), f" · {n:,}건"
+            room = width - num_font.measure(money) - name_font.measure(count) - 24
+            self._pair(rows, self._cut(name, name_font, room) + count, money, P.sub)
+        rows.update_idletasks()
+        full = rows.winfo_reqheight()
+        if not long:
+            cv.configure(height=max(1, full))
+            return
+        step = full / total
+        height = int(step * API_ROWS)
+        cv.configure(height=height, scrollregion=(0, 0, width, full), yscrollincrement=max(1, round(step)))
+        bar = tk.Frame(area, bg=P.faint, width=4)
+        tk.Frame(area, bg=P.track, width=4).place(relx=1.0, rely=0, relheight=1, anchor="ne")
+
+        def paint():
+            lo, hi = cv.yview()
+            bar.place(relx=1.0, rely=lo, relheight=hi - lo, anchor="ne")
+            bar.lift()
+
+        def wheel(e):
+            cv.yview_scroll(-2 if e.delta > 0 else 2, "units")
+            paint()
+            return "break"  # 본문까지 같이 넘어가지 않게
+
+        def bind(w):
+            w.bind("<MouseWheel>", wheel)
+            for c in w.winfo_children():
+                bind(c)
+
+        bind(area)
+        cv.bind("<Configure>", lambda _e: paint())  # 자리가 잡힌 뒤에야 yview 가 맞는다
+
+    @staticmethod
+    def _cut(text: str, font, room: int) -> str:
+        """`room` px 에 안 들어가면 뒤를 줄여 `…` 로 맺는다."""
+        if font.measure(text) <= room:
+            return text
+        while text and font.measure(text + "…") > room:
+            text = text[:-1]
+        return text.rstrip() + "…"
 
     @staticmethod
     def _chart_usd_days(parent: tk.Misc, days: list, width: int, height: int = 52) -> None:
@@ -4180,38 +4240,47 @@ class App:
                 font=(KR, 7), fill=P.title if day == today else P.faint,
             )
 
-    def _build_stats_tabs(self, bar, content, rep, inner: int, refit) -> None:
-        """기간 고르는 줄. 고른 것만 밝고 밑에 초록 밑줄이 선다 (툴팁 없이 지금 상태를 보임)."""
+    @staticmethod
+    def _inner_tabs(wrap, names, now: str, keep, draw, refit) -> None:
+        """안쪽 탭 줄(사용 기록·API 사용 요금 같이 씀). 고른 것만 밝고 밑에 초록 밑줄이 선다.
+        `keep(이름)` 은 고른 것을 남기고, `draw(틀, 이름)` 이 그 밑을 그린다. 갈아 낀 뒤 `refit()`."""
+        bar = tk.Frame(wrap, bg=P.bg)
+        bar.pack(fill="x", pady=(0, 6))
+        content = tk.Frame(wrap, bg=P.bg)
+        content.pack(fill="both", expand=True)
         tabs: dict[str, tk.Label] = {}
+        picked = [now if now in names else names[0]]
+
+        def paint(name: str, inside: bool = False) -> None:
+            on, lb = name == picked[0], tabs[name]
+            lb.config(fg=P.title if on or inside else P.label,
+                      font=(KR, 9, "bold") if on else (KR, 9))
+            lb.rule.config(bg=P.green if on else P.line)
 
         def show(name: str) -> None:
-            self._stats_period = name
-            for key, lb in tabs.items():
-                on = key == name
-                lb.config(fg=P.title if on else P.faint,
-                          font=(KR, 9, "bold") if on else (KR, 9))
-                lb.rule.config(bg=P.green if on else P.line)
+            picked[0] = name
+            keep(name)
+            for key in tabs:
+                paint(key)
             for w in content.winfo_children():
                 w.destroy()
-            self._draw_stats(content, rep, inner, name)
+            draw(content, name)
             refit()
 
-        for name in STATS_TABS:
+        for name in names:
             cell = tk.Frame(bar, bg=P.bg)
             cell.pack(side="left", expand=True, fill="x")
-            lb = tk.Label(cell, text=name, bg=P.bg, fg=P.faint, font=(KR, 9),
+            lb = tk.Label(cell, text=name, bg=P.bg, fg=P.label, font=(KR, 9),
                           cursor="hand2", pady=3)
             lb.pack(fill="x")
             lb.rule = tk.Frame(cell, bg=P.line, height=2)
             lb.rule.pack(fill="x")
             lb.bind("<Button-1>", lambda _e, n=name: show(n))
-            lb.bind("<Enter>", lambda _e, n=name, w=lb:
-                    w.config(fg=P.sub) if self._stats_period != n else None)
-            lb.bind("<Leave>", lambda _e, n=name, w=lb:
-                    w.config(fg=P.faint) if self._stats_period != n else None)
+            lb.bind("<Enter>", lambda _e, n=name: paint(n, True))
+            lb.bind("<Leave>", lambda _e, n=name: paint(n))
             tabs[name] = lb
 
-        show(self._stats_period if self._stats_period in tabs else STATS_TABS[0])
+        show(picked[0])
 
     def _draw_stats(self, wrap, rep, inner: int, period: str) -> None:
         """고른 기간 하나를 그린다. 셈은 이미 `analyze` 가 다 해 뒀다."""
@@ -4223,6 +4292,8 @@ class App:
             self._stats_monthly(wrap, rep, inner)
         elif period == "요일·시간대":
             self._stats_when(wrap, rep, inner)
+        elif period == "5시간":
+            self._stats_five(wrap, rep, inner)
         else:
             self._stats_total(wrap, rep, inner)
 
@@ -4243,16 +4314,15 @@ class App:
             cells.append(("가장 많이 쓴 날", f"{self._day_text(day)} {value:.0f}%", P.sub))
         self._grid(wrap, cells)
 
-        if rep.windows:
-            self._rule(wrap)
-            # 5시간 한도가 없어진 계정에는 더 안 쌓인다. 남아 있는 지난 기록만 보인다
-            self._section(wrap, "5시간 창 최고",
-                          f"{'지난 기록' if self.no_five else '최근'} {len(rep.windows)}개")
-            self._chart_windows(wrap, rep.windows, inner)
-            self._grid(wrap, [
-                ("평균 최고", f"{rep.win_avg:.0f}%", tone(rep.win_avg)),
-                ("90% 넘긴 창", f"{rep.win_full}개", P.red if rep.win_full else P.sub),
-            ])
+    # ---- 5시간 ----
+    def _stats_five(self, wrap, rep, inner: int) -> None:
+        """5시간 창마다 어디까지 찼나. 일별 밑에 같이 있던 것을 12-20 에 제 탭으로 나눴다(창 높이)."""
+        # 5시간 한도가 없어진 계정에는 더 안 쌓인다. 남아 있는 지난 기록만 보인다
+        self._section(wrap, "5시간 창 최고",
+                      f"{'지난 기록' if self.no_five else '최근'} {len(rep.windows)}개 · 시작한 시")
+        self._chart_windows(wrap, rep.windows, inner)
+        self._pair(wrap, "평균 최고", f"{rep.win_avg:.0f}%", tone(rep.win_avg))
+        self._pair(wrap, "90% 넘긴 창", f"{rep.win_full}개", P.red if rep.win_full else P.sub)
 
     # ---- 주별 ----
     def _stats_weekly(self, wrap, rep, inner: int) -> None:
@@ -4433,7 +4503,7 @@ class App:
 
     @staticmethod
     def _chart_windows(parent: tk.Misc, windows: list, width: int,
-                       height: int = 40) -> None:
+                       height: int = 62) -> None:
         """5시간 창마다 '어디까지 찼나' — 0~100% 고정 눈금이라 창끼리 바로 견준다."""
         c = tk.Canvas(
             parent, width=width, height=height + 13, bg=P.bg, highlightthickness=0, bd=0
