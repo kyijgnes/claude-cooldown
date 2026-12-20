@@ -229,11 +229,12 @@ class ArcSkin(Skin):
     key = "arc"
     name = "아크형"
     width = 280
+    WIDTH_ONE = 220  # 게이지가 주간 하나일 때 (5시간 한도 없음)
     _ok_stamp = ""  # 마지막으로 값을 받은 시각
 
     def build(self, parent: tk.Misc) -> None:
         _rescale()
-        self.width = z(type(self).width)
+        self.width = z(self.WIDTH_ONE if self.no_five else type(self).width)
         self.f_num = tkfont.Font(root=parent, font=F_NUM)
         self.f_sig = tkfont.Font(root=parent, font=F_SIG)
         self.f_err = tkfont.Font(root=parent, font=F_ERR)
@@ -246,8 +247,15 @@ class ArcSkin(Skin):
 
         mid = self.width // 2
         fonts = (self.f_num, self.f_sig)
-        self.five = Gauge(c, mid - GAP_X, "5시간", fonts)
-        self.week = Gauge(c, mid + GAP_X, "주간", fonts)
+        if self.no_five:  # 게이지 하나와 클로디를 나란히 가운데에
+            week_x = MARGIN + R_OUT + z(10)
+            self.five = None
+            gap = week_x + R_OUT + z(6), self.width - MARGIN - z(4)
+        else:
+            week_x = mid + GAP_X
+            self.five = Gauge(c, mid - GAP_X, "5시간", fonts)
+            gap = mid - GAP_X + R_OUT, mid + GAP_X - R_OUT  # 링 사이 빈 가로 범위
+        self.week = Gauge(c, week_x, "주간", fonts)
 
         x0, x1 = MARGIN, self.width - MARGIN
         self.line = c.create_line(x0, Y_LINE, x1, Y_LINE, fill=P.line)
@@ -281,9 +289,8 @@ class ArcSkin(Skin):
             font=F_SMALL, state="hidden",
         )
 
-        # 클로디 — 두 링 사이 빈 틈에서 논다(집은 좁아도 **축하 폭죽은 위젯 전체**에).
+        # 클로디 — 두 링 사이 빈 틈(게이지가 하나면 그 오른쪽)에서 논다(집은 좁아도 **축하 폭죽은 위젯 전체**에).
         # 맨 마지막에 켠다: 매 프레임 다시 그리므로 늘 링 위에 온다.
-        gap = mid - GAP_X + R_OUT, mid + GAP_X - R_OUT      # 링 사이 빈 가로 범위
         self.claudi = Claudi(
             c, (gap[0] + z(2), CY - z(28), gap[1] - z(2), CY + z(28)),
             party=(MARGIN, z(10), self.width - MARGIN, Y_LINE - z(10)), leave=False,
@@ -309,7 +316,8 @@ class ArcSkin(Skin):
         self.feel(usage)  # 사용량 → 클로디 기분 (base.feel)
         self._ok_stamp = stamp  # 값이 언제 것인지 — 오류 띠에서도 이걸 쓴다
         m = marks(usage)
-        self.five.set(usage.five.pct, usage.five.left, m.five)
+        if self.five is not None:
+            self.five.set(usage.five.pct, usage.five.left, m.five)
         self.week.set(usage.week.pct, usage.week.left, m.week_due)
         self._error(None, stamp)
         self._foot(stamp, usage)
@@ -317,7 +325,8 @@ class ArcSkin(Skin):
     def show_error(self, text: str, keep_values: bool, stamp: str) -> None:
         self.feel_error()
         if not keep_values:
-            self.five.set(None, "")
+            if self.five is not None:
+                self.five.set(None, "")
             self.week.set(None, "")
             self._foot(stamp, None)
             self._ok_stamp = ""

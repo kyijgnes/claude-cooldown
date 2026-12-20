@@ -18,6 +18,7 @@ from cooldown_app import App, Label  # noqa: E402
 def app(tmp_path, monkeypatch):
     monkeypatch.setattr(cooldown_app, "STATE_PATH", str(tmp_path / "state.json"))
     a = App.__new__(App)                                   # 창·스레드 없이 설정만
+    a.last_usage = None
     a.state = cooldown_app.load_state()
     a.replayed = 0
     a._replay = lambda: setattr(a, "replayed", a.replayed + 1)

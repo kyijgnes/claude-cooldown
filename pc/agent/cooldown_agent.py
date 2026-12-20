@@ -26,7 +26,7 @@ from datetime import datetime
 import requests
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from cooldown_core import MIN_INTERVAL, LoginRequired, UsageError, fetch  # noqa: E402
+from cooldown_core import MIN_INTERVAL, LoginRequired, UsageError, fetch, settle  # noqa: E402
 
 # ─── 배포 시 여기만 본인 서버 주소로 바꿔서 나눠주면 됩니다 ───
 PUSH_URL = os.environ.get("CU_PUSH_URL", "https://내앱.vercel.app/api/cooldown")
@@ -65,16 +65,20 @@ def main() -> None:
     print("위젯 주소:", widget_url)
     print("이 주소를 KWGT 수식에 넣으세요. (키는 남에게 공유하지 마세요)")
 
+    last = None  # 직전 값. 5시간 한도가 없어진 것인지 잠깐 빠진 것인지 이어서 가린다
     while True:
         stamp = datetime.now().strftime("%H:%M")
         try:
-            data = fetch().as_dict()
+            last = settle(fetch(), last)
+            data = last.as_dict()
             with open(LOCAL_PATH, "w", encoding="utf-8") as f:
                 json.dump(data, f, ensure_ascii=False)
-            requests.post(
-                PUSH_URL, json={**data, "key": conf["key"]}, timeout=15
-            )
-            print(stamp, f"5시간 {data['five_hour_pct']}%  주간 {data['seven_day_pct']}%")
+            if not last.unsure:
+                requests.post(
+                    PUSH_URL, json={**data, "key": conf["key"]}, timeout=15
+                )
+            five = "" if last.no_five else f"5시간 {data['five_hour_pct']}%  "
+            print(stamp, f"{five}주간 {data['seven_day_pct']}%")
         except LoginRequired as e:
             print(stamp, "로그인 막힘:", e)
         except (UsageError, requests.RequestException) as e:

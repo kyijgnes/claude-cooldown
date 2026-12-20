@@ -8,6 +8,7 @@
      "seven_day": {"utilization": 55.0, "resets_at": "..."},
      "limits": [{"kind": "weekly_scoped", "percent": 7,
                  "scope": {"model": {"display_name": "Fable"}}}, ...]}
+Ultra 계정은 5시간 한도가 없다: `Usage.no_five`, 판정은 `settle`.
 
 utilization 은 0~100 스케일이다. 100 을 곱하지 말 것.
 공식 문서화되지 않은 엔드포인트라 예고 없이 바뀔 수 있다.
@@ -17,7 +18,7 @@ from __future__ import annotations
 
 import json
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 
 import requests
@@ -77,7 +78,7 @@ class ConnectionFailed(UsageError):
 
 @dataclass
 class Limit:
-    """한도 하나. pct 가 None 이면 이 계정에 해당 한도가 없다는 뜻."""
+    """한도 하나. pct 가 None 이면 값을 못 받았다는 뜻(한도가 없는지는 `Usage.no_five`)."""
 
     label: str
     pct: float | None = None
@@ -113,6 +114,21 @@ class Usage:
     scoped: list[Limit] = field(default_factory=list)  # 모델별 주간 한도
     fetched_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     raw: dict = field(default_factory=dict)
+    # 이 계정에 5시간 한도가 없다(Ultra). **화면·동작은 전부 이 값만 본다**(판정은 `settle`).
+    # 참이면 `five` 는 늘 빈 값이고, 한도는 주간과 모델별 주간뿐이다.
+    no_five: bool = False
+    # 5시간 값이 안 오기 시작한 때. 값이 오면 None. 한도 없음인지 잠깐 빠진 것인지 가리는 데만 쓴다.
+    missing_since: datetime | None = None
+
+    @property
+    def main(self) -> Limit:
+        """주인공 한도. 한 개짜리 표시(트레이 숫자·캐릭터 기분)가 보는 값."""
+        return self.week if self.no_five else self.five
+
+    @property
+    def unsure(self) -> bool:
+        """5시간 값이 없는데 한도 없음인지도 아직 모른다. 폰에는 둘 다 null 이 한도 없음이라 안 올린다."""
+        return self.five.pct is None and not self.no_five
 
     def as_dict(self) -> dict:
         """에이전트가 서버로 올리거나 파일로 저장할 때 쓰는 평평한 형태.
@@ -158,12 +174,18 @@ def _dt(node) -> datetime | None:
         return None
 
 
+def _items(raw: dict) -> list[dict]:
+    """`limits[]` 에서 모양이 맞는 것만. 목록이 아니거나 없으면 빈 목록."""
+    items = raw.get("limits")
+    return [i for i in items if isinstance(i, dict)] if isinstance(items, list) else []
+
+
 def _scoped(raw: dict) -> list[Limit]:
     """limits[] 에서 모델별 주간 한도만 골라낸다.
     (seven_day_opus / seven_day_sonnet 최상위 필드는 이제 항상 null 이다)"""
     out: list[Limit] = []
-    for item in raw.get("limits") or []:
-        if not isinstance(item, dict) or item.get("kind") != "weekly_scoped":
+    for item in _items(raw):
+        if item.get("kind") != "weekly_scoped":
             continue
         model = (item.get("scope") or {}).get("model") or {}
         name = model.get("display_name") or model.get("id") or "모델별"
@@ -171,10 +193,26 @@ def _scoped(raw: dict) -> list[Limit]:
     return out
 
 
+def _limit(raw: dict, label: str, key: str, kind: str) -> Limit:
+    """최상위 필드(`key`)에서 읽고, 거기 값이 없으면 같은 한도의 `limits[]` 줄(`kind`)에서 읽는다."""
+    node = raw.get(key)
+    if _pct(node) is None:
+        node = next((i for i in _items(raw) if i.get("kind") == kind and _pct(i) is not None), node)
+    return Limit(label, _pct(node), _dt(node))
+
+
+def _only_weekly(raw: dict) -> bool:
+    """한도 목록이 제대로 왔는데 주간 것뿐인가. 5시간 한도가 없다는 확실한 증거다.
+    목록이 비었거나 모르는 종류가 섞였으면(이름만 바뀐 것일 수 있다) 확실하지 않다."""
+    kinds = [str(i.get("kind") or "") for i in _items(raw)]
+    return "weekly_all" in kinds and all(k.startswith("weekly") for k in kinds)
+
+
 def parse(raw: dict) -> Usage:
+    """응답 하나를 읽는다. 계속 떠 있는 프로그램은 이어서 `settle` 을 부른다."""
     try:
-        five = Limit("5시간", _pct(raw.get("five_hour")), _dt(raw.get("five_hour")))
-        week = Limit("주간", _pct(raw.get("seven_day")), _dt(raw.get("seven_day")))
+        five = _limit(raw, "5시간", "five_hour", "session")
+        week = _limit(raw, "주간", "seven_day", "weekly_all")
         scoped = _scoped(raw)
     except (AttributeError, TypeError) as e:  # 응답 구조 자체가 달라졌다
         raise UsageError("형식 변경") from e
@@ -184,7 +222,58 @@ def parse(raw: dict) -> Usage:
     if five.pct is None and week.pct is None:
         raise UsageError("형식 변경")
 
-    return Usage(five=five, week=week, scoped=scoped, raw=raw)
+    usage = Usage(five=five, week=week, scoped=scoped, raw=raw)
+    if five.pct is None:
+        usage.missing_since = usage.fetched_at
+        if _only_weekly(raw):
+            _drop_five(usage)
+    return usage
+
+
+# ---------------------------------------------------------------- 5시간 한도 없음 (Ultra)
+# 확인이 끝난 Ultra 계정은 5시간 한도가 없고 주간만 남는다(2026-12-20 공식 안내). 그 응답은 아직
+# 본 적이 없어, `five_hour` 가 비고 `limits[]` 에 `session` 이 없을 것으로 짐작하고 짰다.
+# 다른 모양이면 고칠 곳은 `_only_weekly` 와 여기뿐이다.
+MISSING_LONG = timedelta(hours=1)  # 확실한 증거가 없어도 이만큼 내내 안 오면 없는 것으로 본다
+
+
+def _drop_five(usage: Usage) -> None:
+    usage.no_five = True
+    usage.five = Limit("5시간")
+
+
+def settle(usage: Usage, prev: Usage | None, had_none: bool = False) -> Usage:
+    """새로 받은 값을 직전 값에 이어 5시간 한도가 있는지 정한다. 판정은 여기 한 곳뿐이다.
+
+    - 5시간 값이 왔으면 한도가 있다(없다가 다시 와도 바로 돌아온다).
+    - 없다고 정한 뒤에는 값이 다시 올 때까지 그대로다.
+    - 있던 값이 사라졌으면: 목록에 주간만 있는 응답이 **두 번 이어져야** 없는 것으로 본다. 확실한
+      증거가 없으면 `MISSING_LONG` 을 기다린다. 그동안은 직전 값을 이어 쓰고, 그 창이 끝났으면 0% 다.
+
+    `prev` 는 직전에 이 함수가 돌려준 값, `had_none` 은 `prev` 가 없을 때(막 켰을 때) 지난번 판정.
+    """
+    if usage.five.pct is not None:
+        return usage
+    sure, usage = usage.no_five, replace(usage)
+    if prev is None:
+        if had_none:
+            _drop_five(usage)
+        return usage
+    usage.missing_since = prev.missing_since or usage.fetched_at
+    if (
+        prev.no_five
+        or (sure and prev.missing_since is not None)
+        or usage.fetched_at - usage.missing_since >= MISSING_LONG
+    ):
+        _drop_five(usage)
+        return usage
+    usage.no_five = False
+    end = prev.five.resets_at
+    if end is not None and end.tzinfo is None:
+        end = end.replace(tzinfo=timezone.utc)
+    over = prev.five.pct is not None and end is not None and end <= usage.fetched_at
+    usage.five = Limit("5시간", 0.0) if over else replace(prev.five)
+    return usage
 
 
 # ---------------------------------------------------------------- 속도 분석

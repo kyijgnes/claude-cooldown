@@ -140,8 +140,10 @@ class CardSkin(Skin):
         self.claudi = Claudi(self.pet, (0, 0, CLAUDI_W, CLAUDI_H), leave=False, unit=dot_unit())
         self.claudi.start()
 
-        self.five = Section(parent, "5시간 한도", inner)
-        tk.Frame(parent, bg=P.bg, height=z(14)).pack()
+        self.five = None
+        if not self.no_five:
+            self.five = Section(parent, "5시간 한도", inner)
+            tk.Frame(parent, bg=P.bg, height=z(14)).pack()
         self.week = Section(parent, "주간 한도", inner, hint=True)
 
         tk.Frame(parent, bg=P.line, height=1).pack(fill="x", padx=PAD, pady=(z(18), 0))
@@ -189,7 +191,8 @@ class CardSkin(Skin):
         self.feel(usage)  # 사용량 → 클로디 기분 (base.feel)
         self._head_normal()
         m = marks(usage)
-        self.five.set(usage.five.pct, usage.five.left, due=m.five)
+        if self.five is not None:
+            self.five.set(usage.five.pct, usage.five.left, due=m.five)
         self.week.set(usage.week.pct, usage.week.left, m.week)
         self.stamp.config(text=f"{stamp} 기준")
 
@@ -203,7 +206,8 @@ class CardSkin(Skin):
         self._head_error(text)
         if not keep_values:
             self.stamp.config(text=f"{stamp} 기준")
-            self.five.set(None, "")
+            if self.five is not None:
+                self.five.set(None, "")
             self.week.set(None, "")
             self.foot_label.config(text="")
             self.foot_value.config(text="")

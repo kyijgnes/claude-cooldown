@@ -227,6 +227,9 @@ class Skin:
     name = ""  # 우클릭 메뉴에 뜨는 이름
     width = 260  # 창 가로 폭(px). 세로는 내용에서 계산된다.
     dockable = False  # 작업표시줄에 붙일 수 있는가 (그 높이에 맞게 그리는 스킨만 참)
+    # 5시간 한도가 없는 계정인가(`Usage.no_five`). 앱이 `build()` 전에 정해 준다. 참이면 5시간 칸을
+    # 아예 안 짓고 그만큼 창을 줄인다. 값이 바뀌면 앱이 본체를 다시 짓는다.
+    no_five = False
 
     def build(self, parent: tk.Misc) -> None:
         """`parent` 안에 위젯을 구성한다. 스킨 하나당 한 번만 불린다."""
@@ -327,15 +330,19 @@ class Skin:
             ch.set_away(away)
 
     def feel(self, usage: Usage) -> None:
-        """사용량을 캐릭터 기분으로 넘긴다(스킨의 `show` 가 부른다). 5시간 한도가 풀렸으면 축하."""
+        """사용량을 캐릭터 기분으로 넘긴다(스킨의 `show` 가 부른다). 주인공 한도(5시간, 없으면 주간)가
+        풀렸으면 축하."""
         ch = self._char()
         if ch is None or not hasattr(ch, "set_mood"):
             return
-        ch.set_mood(char_mood(usage.five.pct, usage.week.pct))
-        before = getattr(self, "_feel_five", None)
-        if cooldown_pack.was_reset(before, usage.five.pct) and hasattr(ch, "celebrate"):
+        now = usage.main.pct
+        ch.set_mood(char_mood(now, usage.week.pct))
+        # 주인공이 5시간에서 주간으로 바뀐 것은 풀린 게 아니다. 같은 한도끼리만 대조한다
+        kind, before = getattr(self, "_feel_main", (usage.no_five, None))
+        if (kind == usage.no_five and cooldown_pack.was_reset(before, now)
+                and hasattr(ch, "celebrate")):
             ch.celebrate()
-        self._feel_five = usage.five.pct
+        self._feel_main = (usage.no_five, now)
 
     def feel_error(self) -> None:
         """조회 오류를 캐릭터 기분으로(스킨의 `show_error` 가 부른다)."""
@@ -374,7 +381,7 @@ def inside(widget: tk.Misc, x: float, y: float, pad: int = 4) -> bool:
 
 
 # ---------------------------------------------------------------- 캐릭터 공용 셈
-CALM_AT = 50.0      # 5시간이 이보다 낮으면 「여유」, 넘으면 「보통」 (80 넘으면 허둥, 한도면 잠)
+CALM_AT = 50.0      # 주인공 한도(5시간, 없으면 주간)가 이보다 낮으면 「여유」, 넘으면 「보통」 (80 넘으면 허둥, 한도면 잠)
 AWAY_AFTER = 300.0  # PC 입력이 이만큼(초) 없으면 자리비움
 # 자꾸 누르기(11-20 둘째): 누를 때마다 1 씩 쌓이고 초마다 ANNOY_COOL 만큼 식는다.
 # 쌓인 만큼 짜증 → 화남 → 포기. 2초에 한 번 꼴로 누르는 것(새로고침)은 안 쌓인다.
@@ -392,11 +399,11 @@ SHAKE_SPEED = 380.0
 SHAKE_KEEP = 3.0  # 다 흔든 뒤 이만큼 안에 놓아야 기절 (가만 들고 있으면 정신 차린다)
 
 
-def char_mood(five: float | None, week: float | None) -> str:
+def char_mood(main: float | None, week: float | None) -> str:
     """사용량 → 캐릭터 기분 네 단계: 여유 · 보통 · 허둥 · 잠.
-    주간은 한도에 닿았는지(잠)만 본다."""
-    m = cooldown_pack.mood(five, week)
-    if m == "여유" and five is not None and five >= CALM_AT:
+    `main` 은 주인공 한도(`Usage.main`). 주간은 한도에 닿았는지(잠)만 본다."""
+    m = cooldown_pack.mood(main, week)
+    if m == "여유" and main is not None and main >= CALM_AT:
         return "보통"
     return m
 

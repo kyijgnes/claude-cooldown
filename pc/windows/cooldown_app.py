@@ -52,6 +52,7 @@ from cooldown_core import (  # noqa: E402
     UsageError,
     fetch,
     marks,
+    settle,
     token_expiry,
     token_stale,
 )
@@ -1031,6 +1032,44 @@ class App:
         self.root.after(1500, self._remote_tick)
         self.root.after(AWAY_TICK, self._away_tick)
 
+    # -------------------------------------------------- 5시간 한도가 없는 계정 (Ultra)
+    @property
+    def no_five(self) -> bool:
+        """5시간 한도가 없는 계정인가. 판정은 `cooldown_core.settle` 한 곳이고, 아직 값을 못 받았으면
+        지난번 판정(설정 파일의 `no_five`)을 쓴다. 켜자마자 5시간 칸이 떴다 사라지지 않게."""
+        u = self.last_usage
+        return u.no_five if u is not None else bool(self.state.get("no_five"))
+
+    def _ping_on(self) -> bool:
+        """자동 시작이 지금 도는가. 켜 뒀어도 5시간 한도가 없으면 열 창이 없어 쉰다(설정은 그대로)."""
+        return bool(self.ping_cfg.get("enabled")) and not self.no_five
+
+    def _five_changed(self, gone: bool) -> None:
+        """5시간 한도가 없어졌거나(참) 다시 생겼다(거짓)."""
+        applog("5시간 한도 없음: 주간 기준으로 바꿈" if gone else "5시간 한도 다시 생김")
+        self.state["no_five"] = gone
+        save_state(self.state)
+        self.warned["five"] = False
+        if not gone and self.ping_cfg.get("enabled"):
+            # 한도가 없던 동안 지나간 시각을 놓친 것으로 잡지 않게 기준점을 지금에 맞춘다
+            self._ping_from_now()
+            self._ping_fail = None
+            self._missed_dt = None
+            self.ping_cfg["last_missed"] = None
+            cooldown_ping.save_cfg(self.ping_cfg)
+
+    def _sync_layout(self) -> None:
+        """본체가 지금 판정과 다른 모양이면 다시 짓는다(5시간 칸을 넣거나 빼고 창 크기를 다시 잰다).
+        공룡 점프 중이거나 끌고 있으면 미룬다. 판을 닫을 때와 1분마다 다시 본다."""
+        if (self.skin.no_five == self.no_five or self._dino_board is not None
+                or self._dragging or self._char_drag):
+            return
+        self._build_body()
+        self.height = 0
+        self._replay()
+        self._apply_notice()
+        self.show_window()
+
     # -------------------------------------------------- 본체(스킨) 그리기
     def _build_body(self) -> None:
         self.close_dino(restore=False)   # 놀던 판은 접는다 (새 본체로 다시 짓는다)
@@ -1040,6 +1079,7 @@ class App:
         self.body.pack(fill="both", expand=True)
         # 크기 배율 — 작업표시줄 바는 띠 높이를 따르므로 늘 100%
         set_zoom(1.0 if self.skin.dockable else self._zoom())
+        self.skin.no_five = self.no_five
         self.skin.build(self.body)
         if hasattr(self.skin, "set_scoped_every"):
             self.skin.set_scoped_every(self._scoped_every())
@@ -1190,7 +1230,7 @@ class App:
         self._replay()
         self.show_window()
         if self.last_usage is not None:
-            self.tray.icon = draw_icon(self.last_usage.five.pct)
+            self.tray.icon = draw_icon(self.last_usage.main.pct)
 
     def _alpha(self) -> float:
         """위젯 창 불투명도. 설정 `alpha`, 이상한 값이면 기본(ALPHA)."""
@@ -2035,6 +2075,7 @@ class App:
         고쳐 놓은 뒤에도 위젯만 한참 멎어 있었다.
         """
         try:
+            self._sync_layout()
             if isinstance(self.last_error, LoginRequired) and token_stale() is False:
                 self.poller.refresh_now()
             elif isinstance(self.last_error, LoginRequired) and self.last_usage is None:
@@ -2907,7 +2948,7 @@ class App:
         login = self._login_short()
         if login and self._login_gone():
             return login
-        if self.ping_cfg.get("enabled"):
+        if self._ping_on():
             if self._ping_fail is not None:  # 실패가 놓침보다 급하다 (지금 안 열린 것)
                 return f"{self._ping_fail[0]:%H:%M} 시작 실패"
             if self._missed_dt is not None:
@@ -2967,14 +3008,19 @@ class App:
             pass
 
     def _show(self, usage: Usage):
+        had_none = self.no_five
+        usage = settle(usage, self.last_usage, had_none)
         self.last_usage = usage
         self.last_error = None
+        if usage.no_five != had_none:
+            self._five_changed(usage.no_five)
         # 조회가 됐다 = 로그인이 멀쩡하다. 되살리기 예산을 되돌려 놓는다 —
         # 안 그러면 며칠에 걸쳐 실패가 쌓여 자동 되살리기가 영영 멈춘다.
         self._revive_fails = 0
         self._revive_at = 0.0
         self._login_state = ""
         self._clear_busy()
+        self._sync_layout()
         self.skin.show(usage, self._stamp(usage))
         self._apply_notice()
         self._sync_status()  # 상태 점을 초록으로 (바탕색도 정상으로 돌아왔다)
@@ -2983,7 +3029,7 @@ class App:
         cooldown_stats.record(usage)  # 통계용 기록 (값이 그대로면 안 쌓인다)
         self._start_push(usage)
 
-        self.tray.icon = draw_icon(usage.five.pct)
+        self.tray.icon = draw_icon(usage.main.pct)
         self.tray.title = self._tray_text(usage)[:127]
 
         # 5시간·주간을 따로 본다. 주간이 차면 며칠을 묶이므로 이쪽이 오히려 아프다.
@@ -3014,7 +3060,7 @@ class App:
         login = self._login_line()
         if login:
             parts.append(login)
-        if self.ping_cfg.get("enabled"):
+        if self._ping_on():
             if self._missed_dt is not None:
                 parts.append(f"자동 시작 놓침 {self._missed_dt:%H:%M} (컴퓨터 꺼짐 등)")
             times = cooldown_ping.parse_times(self.ping_cfg["times"])
@@ -3064,7 +3110,10 @@ class App:
     # 위젯만 멎는다. 위젯이 직접 재발급하지 않는 까닭은 cooldown_login 머리말 참고.
     def _five_open(self) -> bool:
         """지금 5시간 창이 열려 있나 (마지막으로 받은 값 기준).
-        열려 있으면 핑을 보내도 경계가 안 밀리므로, 되살리기에 써도 잃는 게 없다."""
+        열려 있으면 핑을 보내도 경계가 안 밀리므로, 되살리기에 써도 잃는 게 없다.
+        5시간 한도가 없는 계정도 새로 열 창이 없으니 같다."""
+        if self.no_five:
+            return True
         when = self._five_resets_local()
         return when is not None and when > datetime.now()
 
@@ -3177,7 +3226,7 @@ class App:
         try:
             cfg = self.ping_cfg
             if (
-                cfg.get("enabled")
+                self._ping_on()
                 and self.last_usage is not None  # 창 상태를 모르면 함부로 쏘지 않는다
             ):
                 now = datetime.now()
@@ -3238,7 +3287,7 @@ class App:
 
     def _start_ping(self, anchor_now: datetime | None = None, manual: bool = False):
         """핑 전송을 백그라운드 스레드에서 시작한다. Tk 스레드를 막지 않게."""
-        if self._ping_busy:
+        if self._ping_busy or self.no_five:
             return
         self._ping_busy = True
         # 자동 핑은 같은 앵커에 두 번 쏘지 않도록 낙관적으로 지금을 마지막으로 세운다.
@@ -3278,16 +3327,19 @@ class App:
             except Exception:  # noqa: BLE001
                 pass
 
+    def _ping_from_now(self) -> None:
+        """이미 지나간 시작 시각은 처리한 것으로 친다 (저장은 부르는 쪽이 한다)."""
+        base = cooldown_ping.last_due_anchor(
+            datetime.now(), cooldown_ping.parse_times(self.ping_cfg["times"]))
+        if base is not None:
+            self._last_anchor_dt = base
+            self.ping_cfg["last_anchor"] = base.isoformat()
+
     def toggle_ping(self):
         self.ping_cfg["enabled"] = not self.ping_cfg.get("enabled")
         if self.ping_cfg["enabled"]:
             # 켠 순간 이전에 지나간 앵커를 놓친 걸로 잘못 잡지 않게 기준점을 지금에 맞춘다
-            now = datetime.now()
-            times = cooldown_ping.parse_times(self.ping_cfg["times"])
-            base = cooldown_ping.last_due_anchor(now, times)
-            if base is not None:
-                self._last_anchor_dt = base
-                self.ping_cfg["last_anchor"] = base.isoformat()
+            self._ping_from_now()
         else:
             # 껐으면 실패·놓침 표시도 지운다 (더는 지킬 게 없다)
             self._missed_dt = None
@@ -3593,8 +3645,9 @@ class App:
             self._start_push(self.last_usage)  # 켜자마자 한 번 올려 폰이 바로 받게
 
     def _start_push(self, usage: Usage) -> None:
-        """퍼센트만 릴레이 서버로. 네트워크는 별도 스레드 — Tk 를 붙잡으면 위젯이 언다."""
-        if self._push_busy or not cooldown_push.ready(self.push_cfg):
+        """퍼센트만 릴레이 서버로. 네트워크는 별도 스레드 — Tk 를 붙잡으면 위젯이 언다.
+        폰은 5시간 값이 둘 다 비면 한도 없음으로 읽으므로, 아직 모를 때는 올리지 않는다."""
+        if usage.unsure or self._push_busy or not cooldown_push.ready(self.push_cfg):
             return
         self._push_busy = True
 
@@ -3942,6 +3995,7 @@ class App:
         self._sync_status()
         if claudi is not None:
             claudi.unmorph()
+        self._sync_layout()  # 노는 사이 5시간 한도가 없어졌거나 다시 생겼으면 이제 바꾼다
 
     def _dino_best(self, score: int) -> None:
         """최고 기록 — 위젯 설정 파일에 같이 둔다(판을 닫았다 열어도, 다시 켜도 남게)."""
@@ -4191,7 +4245,9 @@ class App:
 
         if rep.windows:
             self._rule(wrap)
-            self._section(wrap, "5시간 창 최고", f"최근 {len(rep.windows)}개")
+            # 5시간 한도가 없어진 계정에는 더 안 쌓인다. 남아 있는 지난 기록만 보인다
+            self._section(wrap, "5시간 창 최고",
+                          f"{'지난 기록' if self.no_five else '최근'} {len(rep.windows)}개")
             self._chart_windows(wrap, rep.windows, inner)
             self._grid(wrap, [
                 ("평균 최고", f"{rep.win_avg:.0f}%", tone(rep.win_avg)),

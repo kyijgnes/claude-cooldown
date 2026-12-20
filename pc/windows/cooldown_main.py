@@ -306,12 +306,10 @@ class MainScreen:
         out = [("usage", "사용량"), ("pace", "이번 주 사용 속도"), ("stats", "사용 기록")]
         if cooldown_api.available():
             out.append(("api", "API 사용 요금"))
-        out += [
-            ("look", Label.LOOK),
-            ("ping", Label.PING),
-            ("phone", "폰·원격"),
-            ("conf", Label.CONF),
-        ]
+        out.append(("look", Label.LOOK))
+        if not self.app.no_five:  # 5시간 한도가 없으면 미리 열어 둘 창도 없다
+            out.append(("ping", Label.PING))
+        out += [("phone", "폰·원격"), ("conf", Label.CONF)]
         return out
 
     def _build(self, spot: tuple[int, int] | None) -> None:
@@ -546,7 +544,7 @@ class MainScreen:
         u = a.last_usage
         usage = None
         if u is not None:
-            usage = (u.five.pct, u.five.resets_at, u.week.pct, u.week.resets_at,
+            usage = (u.no_five, u.five.pct, u.five.resets_at, u.week.pct, u.week.resets_at,
                      tuple((s.label, s.pct, s.resets_at) for s in u.scoped))
         minute = datetime.now().strftime("%H:%M") if self.tab in ("usage", "pace", "ping") else ""
         return (
@@ -582,8 +580,10 @@ class MainScreen:
         if not self.is_open():
             return
         try:
-            if self.app.applied_theme != self._theme:
-                # 색은 만들 때 박히므로 통째로 다시 짓는다 (자리는 그대로)
+            tabs_moved = ("ping" in self._nav) == self.app.no_five  # 5시간 한도가 없어졌거나 다시 생김
+            if self.app.applied_theme != self._theme or (
+                    tabs_moved and not getattr(self, "_dialog_open", False)):
+                # 색·탭 줄은 만들 때 박히므로 통째로 다시 짓는다 (자리는 그대로)
                 spot = (self.top.winfo_x(), self.top.winfo_y())
                 self.close()
                 self._build(spot)
@@ -686,7 +686,8 @@ class MainScreen:
         tk.Label(wrap, text=f"기준 {stamp}", bg=P.bg, fg=P.faint, font=(KR, 8),
                  anchor="w").pack(fill="x", pady=(0, 4))
         m = marks(u)  # 위젯과 같은 셈(cooldown_core.marks) — 눈금이 서로 어긋나지 않는다
-        self._limit(wrap, "5시간 한도", u.five, m.five)
+        if not u.no_five:
+            self._limit(wrap, "5시간 한도", u.five, m.five)
         self._limit(wrap, "주간 한도", u.week, m.week_due)
         if u.scoped:
             self._section(wrap, "모델별 주간 한도")
@@ -936,7 +937,7 @@ class MainScreen:
         c = tk.Canvas(card, width=w - 4, height=self.THUMB_H, bg=P.track,
                       highlightthickness=0, bd=0, cursor="hand2")
         c.pack()
-        thumbs.draw(c, cls.key, w - 4, self.THUMB_H)
+        thumbs.draw(c, cls.key, w - 4, self.THUMB_H, one=self.app.no_five)
         lbl = tk.Label(card, text=thumbs.short_name(cls), bg=P.bg, fg=P.title if on else P.sub,
                        font=(KR, 9, "bold") if on else (KR, 9), pady=2, cursor="hand2")
         lbl.pack(fill="x")

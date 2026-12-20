@@ -24,6 +24,8 @@
   ★ 점 자체는 **앱이 그린다**(`status_spot()` 으로 자리만 알려 준다) — 새로고침 스피너가
     같은 자리에서 그 둘레를 도는 링이라, 둘을 한 캔버스에 두어야 겹쳐도 조화롭다.
 
+5시간 한도가 없는 계정(`no_five`)이면 주간 칸 하나만 두고 그만큼 폭을 줄인다.
+
 폭은 "100%" · "6일 23시간 후" 같은 최대 길이 문자열을 실제 글꼴로 재서 칸을 나눈다.
 두 한도 칸이 제 몫을 먼저 가져가고, 번갈아 칸은 남는 만큼만 쓴다(모자라면 훑는다).
 """
@@ -304,9 +306,11 @@ class SlimSkin(Skin):
             # 좁은 바: 남은 시간·모델별 칸을 들어내고 두 숫자 줄과 게이지만 남긴다.
             # 칸 폭 = 그 칸의 숫자 줄 폭 (게이지가 숫자 끝에 맞춰 끝난다).
             x1, cell_1, cell_2 = PAD_L_C, five_w, week_w
+            mid_gap = GAP_C if self.buddy_name else MGAP_C
             # 바 캐릭터가 있으면 클로디 틈(MGAP_C)이 빈다 — 두 칸을 GAP_C 로 붙이고
             # 캐릭터는 주간 칸 **오른쪽**에 제 자리(CHAR_C)를 받는다(11-20 「불필요하게 넓다」).
-            x2 = x1 + cell_1 + (GAP_C if self.buddy_name else MGAP_C)
+            # 5시간 한도가 없으면 주간 칸이 맨 앞이고, 클로디는 그 오른쪽에 앉는다.
+            x2 = x1 if self.no_five else x1 + cell_1 + mid_gap
             week_end = x2 + cell_2
             # 문구는 자리를 따로 안 쓰고 **숫자 줄 위를 덮는다** — 그래서 가로 전체가 칸이다.
             self.right_w = week_end - x1
@@ -315,6 +319,10 @@ class SlimSkin(Skin):
                 self.buddy_box = (week_end + DOT_GAP_C, 0, week_end + DOT_GAP_C + char_w, self.h)
                 self.width = self.buddy_box[2] + DOT_GAP_C + DOT_BOX
                 mascot_cx = (self.buddy_box[0] + self.buddy_box[2]) // 2
+            elif self.no_five:
+                self.right_w += MGAP_C  # 문구는 클로디 자리까지 덮는다 (칸 하나로는 좁다)
+                self.width = week_end + MGAP_C + DOT_BOX
+                mascot_cx = week_end + MGAP_C // 2
             else:
                 self.width = week_end + DOT_GAP_C + DOT_BOX
                 mascot_cx = (x1 + cell_1 + x2) // 2
@@ -341,6 +349,9 @@ class SlimSkin(Skin):
             cell_1 = cell_2 = (avail - self.right_w) // 2
             x1 = PAD_L
             x2 = PAD_L + cell_1 + GAP
+            if self.no_five:  # 5시간 칸과 그 틈만큼 바를 줄인다. 나머지 자리는 그대로
+                self.width -= x2 - x1
+                x2 = x1
             week_end = x2 + cell_2
             self.dot_spot = (self.width - DOT_INSET, DOT_INSET)
             mascot_cx = (week_end + 7 + week_end + MGAP) // 2
@@ -359,12 +370,12 @@ class SlimSkin(Skin):
 
         self.accent = self.c.create_rectangle(0, 0, ACC, self.h, fill=P.track, width=0)
 
-        self.five = Cell(self, x1, cell_1, "5시간")
+        self.five = None if self.no_five else Cell(self, x1, cell_1, "5시간")
         self.week = Cell(self, x2, cell_2, "주간")
         if not self.compact:
             # 구분선: 5시간|주간, 그리고 주간|마스코트틈 (오른쪽은 마스코트가 가른다)
             # 좁은 바에는 안 긋는다 — 틈과 클로디가 이미 가른다.
-            for dx in (x1 + cell_1 + GAP // 2, week_end + 7):
+            for dx in (week_end + 7,) if self.no_five else (x1 + cell_1 + GAP // 2, week_end + 7):
                 self.c.create_line(
                     dx, self.div_top, dx, self.div_bot, fill=P.line, width=1
                 )
@@ -409,6 +420,8 @@ class SlimSkin(Skin):
         # 그 자리에 뛰어들면 앱이 얹은 네모에 가려 사라진 것처럼 보인다.
         # **맨 마지막에 켠다** — 매 프레임 다시 그리므로 늘 맨 위에 온다.
         box_r = week_end if self.compact else self.content_w - PAD_R
+        if self.compact and self.no_five:
+            box_r = week_end + MGAP_C
         # 바 캐릭터를 골라 뒀으면 클로디 대신 그 캐릭터가 선다. 이름은 그대로 `self.claudi` —
         # 앱·아래 메서드가 같은 약속으로 부른다(buddy.py 머리).
         # 넓은 바: 클로디 틈부터 오른쪽 끝까지(모델별·알림 칸 위)를 거닌다. 알림 칸에도 겹쳐 그린다.
@@ -424,7 +437,8 @@ class SlimSkin(Skin):
         self._slot_init()
         self.claudi.start()  # 코랄 도트 마스코트 — 통통 튀고 눌리면 폴짝
 
-        self.five.set(None, "")
+        if self.five is not None:
+            self.five.set(None, "")
         self.week.set(None, "")
 
     # -------------------------------------------------- 번갈아 뜨는 오른쪽 칸
@@ -671,9 +685,9 @@ class SlimSkin(Skin):
         m = marks(usage)
         # 좁은 바는 남은 시간을 안 적는다 — 게이지의 '지금쯤' 눈금(┃)이 그 자리를 맡고,
         # 숫자로 보려면 메인 화면 > 이번 주 사용 속도 가 있다.
-        five_left = "" if self.compact else usage.five.left
+        if self.five is not None:
+            self.five.set(usage.five.pct, "" if self.compact else usage.five.left, m.five)
         week_left = "" if self.compact else usage.week.left
-        self.five.set(usage.five.pct, five_left, m.five)
         self.week.set(usage.week.pct, week_left, m.week_due)
 
         # 번갈아 칸에 띄울 것들 — 모델별 한도(Fable 7%)와 알림. **적정선은 넣지 않는다**:
@@ -707,7 +721,8 @@ class SlimSkin(Skin):
         self._slot_gen += 1
         self._slot_enter(self._slot_gen, SLOT_FRAMES)
         if not keep_values:
-            self.five.set(None, "")
+            if self.five is not None:
+                self.five.set(None, "")
             self.week.set(None, "")
 
     def notice(self, text: str) -> None:
