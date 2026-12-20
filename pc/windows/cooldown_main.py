@@ -8,7 +8,7 @@
 안쪽은 **왼쪽 탭 줄**(고른 탭은 바탕이 본문과 이어지고 초록 막대가 선다) + 오른쪽 본문.
 
 - 셈은 하지 않는다. 사용량은 `cooldown_core`, 기록은 `cooldown_stats`, 요금은 `cooldown_api`,
-  그리기 몸통은 앱의 `_pace_body`·`_stats_body`·`_api_body` 를 그대로 부른다.
+  그리기 몸통은 앱의 `_pace_lines`·`_stats_body`·`_api_body` 를 그대로 부른다.
 - 설정을 바꾸는 것도 앱의 메서드(`toggle_ping`·`switch_skin`·…)를 부를 뿐이다. 여기서 설정 파일을
   직접 쓰지 않는다.
 - **팝업과 따로 센다.** `App._close_panels` 는 팝업만 닫으므로 메인 화면에서 폰 연결·
@@ -140,9 +140,8 @@ def work_area_at(x: int, y: int):
     return None
 
 # (키, 이름). 이름은 메뉴와 같은 말(`Label`)을 쓴다. API 는 기록이 있는 PC 에서만 보인다.
-USAGE_TABS = ("usage", "pace", "stats", "api")
-# 옛 탭 키 → 지금 탭 (11-13: `일별 사용 기록` 은 `사용 기록` 의 일별로 들어갔다)
-OLD_TABS = {"daily": "stats"}
+# 옛 탭 키 → 지금 탭 (11-13: `일별 사용 기록` 은 `사용 기록` 의 일별로, 12-20: `이번 주 사용 속도` 는 `사용량` 의 주간 한도 밑으로 들어갔다)
+OLD_TABS = {"daily": "stats", "pace": "usage"}
 
 
 class MainScreen:
@@ -308,7 +307,7 @@ class MainScreen:
 
     def _tabs(self) -> list[tuple[str, str]]:
         Label = self.m.Label
-        out = [("usage", "사용량"), ("pace", "이번 주 사용 속도"), ("stats", "사용 기록")]
+        out = [("usage", "사용량"), ("stats", "사용 기록")]
         if cooldown_api.available():
             out.append(("api", "API 사용 요금"))
         out.append(("look", Label.LOOK))
@@ -563,7 +562,7 @@ class MainScreen:
         if u is not None:
             usage = (u.no_five, u.five.pct, u.five.resets_at, u.week.pct, u.week.resets_at,
                      tuple((s.label, s.pct, s.resets_at) for s in u.scoped))
-        minute = datetime.now().strftime("%H:%M") if self.tab in ("usage", "pace", "ping") else ""
+        minute = datetime.now().strftime("%H:%M") if self.tab in ("usage", "ping") else ""
         return (
             self.tab, usage, minute, type(a.last_error).__name__, str(a.last_error or ""),
             a.skin.key, a.state.get("theme"), a.state.get("topmost"), a.state.get("dock"),
@@ -639,7 +638,6 @@ class MainScreen:
         try:
             {
                 "usage": self._tab_usage,
-                "pace": lambda w: self.app._pace_body(w, INNER),
                 "stats": lambda w: self.app._stats_body(w, INNER, self._fit),
                 "api": lambda w: self.app._api_body(w, INNER, self._fit),
                 "look": self._tab_look,
@@ -699,7 +697,10 @@ class MainScreen:
         m = marks(u)  # 위젯과 같은 셈(cooldown_core.marks) — 눈금이 서로 어긋나지 않는다
         if not u.no_five:
             self._limit(wrap, "5시간 한도", u.five, m.five)
-        self._limit(wrap, "주간 한도", u.week, m.week_due)
+        self._limit(wrap, "주간 한도", u.week, m.week_due, after=m.week is not None)
+        if m.week is not None:
+            a._pace_lines(wrap, m.week)
+            tk.Frame(wrap, bg=P.bg, height=8).pack()
         if u.scoped:
             self._section(wrap, "모델별 주간 한도")
             for s in u.scoped:
@@ -708,9 +709,9 @@ class MainScreen:
                     (s.resets_at - u.week.resets_at).total_seconds()) < 120)
                 self._limit(wrap, s.label, s, None, small=True, when=not same)
 
-    def _limit(self, wrap, name, limit, due, small=False, when=True) -> None:
+    def _limit(self, wrap, name, limit, due, small=False, when=True, after=False) -> None:
         box = tk.Frame(wrap, bg=P.bg)
-        box.pack(fill="x", pady=(0, 6 if small else 10))
+        box.pack(fill="x", pady=(0, 2 if after else 6 if small else 10))  # `after`: 바로 밑에 딸린 줄이 온다
         top = tk.Frame(box, bg=P.bg)
         top.pack(fill="x")
         tk.Label(top, text=name, bg=P.bg, fg=P.title,
@@ -740,9 +741,8 @@ class MainScreen:
                  font=(KR, 9), anchor="w").pack(fill="x")
 
     # ---- 위젯 모양
-    # 모양은 작은 그림 카드 한 줄, 나머지(밝기·크기·불투명도)는 이름 + 고르기 한 줄씩.
+    # 모양은 작은 그림 카드 한 줄, 나머지(밝기·크기)는 이름 + 고르기 한 줄씩.
     LOOK_THEMES = (("auto", "윈도우 설정 따름"), ("light", "밝게"), ("dark", "어둡게"))
-    LOOK_ALPHAS = ((1.0, "100%"), (0.96, "96%"), (0.88, "88%"), (0.75, "75%"))
     LOOK_ZOOMS = ((0.9, "90%"), (1.0, "100%"), (1.25, "125%"), (1.5, "150%"))
     LOOK_SCOPED = ((0, "늘"), (30, "30초마다"), (60, "1분마다"), (300, "5분마다"), (-1, "안 띄움"))
     LOOK_COLS = 5  # 카드 한 줄에 몇 개 (넘으면 다음 줄)
@@ -773,9 +773,6 @@ class MainScreen:
         if not a.skin.dockable:
             self._look_row(rows, 1, "크기", lambda box: self._segments(box, [
                 (text, abs(zoom - v) < 0.005, lambda v=v: a.set_zoom(v)) for v, text in self.LOOK_ZOOMS]))
-        alpha = a._alpha()
-        self._look_row(rows, 2, "불투명도", lambda box: self._segments(box, [
-            (text, abs(alpha - v) < 0.005, lambda v=v: a.set_alpha(v)) for v, text in self.LOOK_ALPHAS]))
 
         tk.Frame(wrap, bg=P.line, height=1).pack(fill="x", pady=(4, 2))
         self._switch(wrap, Label.TOPMOST, bool(a.state["topmost"]), a.toggle_topmost)
