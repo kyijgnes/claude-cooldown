@@ -136,3 +136,33 @@ def test_buddy_row(app, tkroot, chars, shown, hidden):  # noqa: F811
     assert shown in got and hidden not in got
     tkroot.update_idletasks()
     assert box.winfo_reqwidth() <= cooldown_main.INNER - 60
+
+
+def test_button_shows_hover_unless_disabled(app, tkroot):  # noqa: F811
+    top = tk.Toplevel(tkroot)  # 숨긴 창에는 이벤트가 안 간다. 거의 투명하게 띄운다
+    top.overrideredirect(True)
+    top.attributes("-alpha", 0.01)
+    b = app._themed_button(top, "저장", lambda: None)
+    b.pack()
+    top.update()
+    plain = b.cget("bg")
+    b.event_generate("<Enter>")
+    assert b.cget("bg") != plain
+    b.event_generate("<Leave>")
+    assert b.cget("bg") == plain
+    b.config(state="disabled")
+    b.event_generate("<Enter>")
+    assert b.cget("bg") == plain
+    top.destroy()
+
+
+def test_values_start_on_one_line(app, tkroot):  # noqa: F811
+    scr = cooldown_main.MainScreen(app, m)
+    box = tk.Frame(tkroot, width=cooldown_main.INNER)
+    box.pack()
+    xs = []
+    for name in ("폰 앱", "최신 버전", "클로드 로그인"):
+        row = scr._value(box, name, "값")
+        tkroot.update_idletasks()
+        xs.append(row.winfo_children()[1].winfo_x())
+    assert max(xs) - min(xs) <= 4  # 시험 창의 Label 은 숨은 여백이 남아 있어 조금 어긋날 수 있다

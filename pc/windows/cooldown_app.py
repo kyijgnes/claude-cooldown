@@ -4036,7 +4036,7 @@ class App:
             wrap, width=inner, height=10, bg=P.bg, highlightthickness=0, bd=0
         )
         bar.pack(fill="x", pady=(12, 12))
-        bar.create_rectangle(0, 0, inner, 10, fill=P.track, width=0)
+        bar.create_rectangle(0, 0, inner, 10, fill=P.gauge, width=0)
         bar.create_rectangle(0, 0, fill_w(p.used, inner), 10, fill=tone(p.used), width=0)
         x = mark_x(p.due, inner)
         bar.create_rectangle(x, 0, x + MARK_W, 10, fill=P.title, width=0)
@@ -4183,7 +4183,7 @@ class App:
         height = int(step * API_ROWS)
         cv.configure(height=height, scrollregion=(0, 0, width, full), yscrollincrement=max(1, round(step)))
         bar = tk.Frame(area, bg=P.faint, width=4)
-        tk.Frame(area, bg=P.track, width=4).place(relx=1.0, rely=0, relheight=1, anchor="ne")
+        tk.Frame(area, bg=P.gauge, width=4).place(relx=1.0, rely=0, relheight=1, anchor="ne")
 
         def paint():
             lo, hi = cv.yview()
@@ -4227,7 +4227,7 @@ class App:
         for i, (day, value) in enumerate(days):
             x = i * pitch + (pitch - bar_w) / 2
             if value <= 0:  # 안 쓴 날도 자리는 남긴다
-                c.create_rectangle(x, height - 2, x + bar_w, height, fill=P.track, width=0)
+                c.create_rectangle(x, height - 2, x + bar_w, height, fill=P.gauge, width=0)
             else:
                 h = value / top_v * height
                 c.create_rectangle(
@@ -4271,7 +4271,7 @@ class App:
             cell = tk.Frame(bar, bg=P.bg)
             cell.pack(side="left", expand=True, fill="x")
             lb = tk.Label(cell, text=name, bg=P.bg, fg=P.label, font=(KR, 9),
-                          cursor="hand2", pady=3)
+                          cursor="hand2", pady=5)
             lb.pack(fill="x")
             lb.rule = tk.Frame(cell, bg=P.line, height=2)
             lb.rule.pack(fill="x")
@@ -4461,7 +4461,7 @@ class App:
             h = value / top_v * height if top_v > 0 else 0
             if value <= 0:  # 안 쓴 날도 자리는 남긴다 (기록이 없는 것과 구분)
                 c.create_rectangle(
-                    x, height - 2, x + bar_w, height, fill=P.track, width=0
+                    x, height - 2, x + bar_w, height, fill=P.gauge, width=0
                 )
             else:
                 c.create_rectangle(
@@ -4493,7 +4493,7 @@ class App:
             c.create_rectangle(
                 x, height - max(2.0, bar_h), x + bar_w, height,
                 fill=(P.title if h == peak and hours[h] > 0 else P.label)
-                if hours[h] > 0 else P.track,
+                if hours[h] > 0 else P.gauge,
                 width=0,
             )
             if h % 6 == 0:
@@ -4514,7 +4514,7 @@ class App:
         bar_w = max(4.0, pitch - 5)
         for i, w in enumerate(windows):
             x = i * pitch + (pitch - bar_w) / 2
-            c.create_rectangle(x, 0, x + bar_w, height, fill=P.track, width=0)
+            c.create_rectangle(x, 0, x + bar_w, height, fill=P.gauge, width=0)
             filled = w.peak / 100 * height
             c.create_rectangle(
                 x, height - max(2.0, filled), x + bar_w, height,
@@ -4539,7 +4539,7 @@ class App:
         bar_w = max(6.0, min(38.0, pitch - 6))
         for i, w in enumerate(weeks):
             x = i * pitch + (pitch - bar_w) / 2
-            c.create_rectangle(x, 0, x + bar_w, height, fill=P.track, width=0)
+            c.create_rectangle(x, 0, x + bar_w, height, fill=P.gauge, width=0)
             filled = min(100.0, w.used) / 100 * height
             c.create_rectangle(
                 x, height - max(2.0, filled), x + bar_w, height, fill=tone(w.used),
@@ -4565,7 +4565,7 @@ class App:
         for i, (when, value, span) in enumerate(months):
             x = i * pitch + (pitch - bar_w) / 2
             if value <= 0:  # 기록이 없던 달도 자리는 남긴다
-                c.create_rectangle(x, height - 2, x + bar_w, height, fill=P.track, width=0)
+                c.create_rectangle(x, height - 2, x + bar_w, height, fill=P.gauge, width=0)
             else:
                 h = value / top_v * height
                 c.create_rectangle(
@@ -4590,7 +4590,7 @@ class App:
         for i, value in enumerate(values):
             x = i * pitch + (pitch - bar_w) / 2
             if value <= 0:
-                c.create_rectangle(x, height - 2, x + bar_w, height, fill=P.track, width=0)
+                c.create_rectangle(x, height - 2, x + bar_w, height, fill=P.gauge, width=0)
             else:
                 h = value / top_v * height
                 c.create_rectangle(
@@ -4791,7 +4791,8 @@ class App:
             bg, fg, active = P.green, P.bg, P.green
         else:
             bg, fg, active = P.track, P.title, P.line
-        return tk.Button(
+        hover = App._mix(bg, P.title, 0.1)
+        b = tk.Button(
             parent,
             text=text,
             command=command,
@@ -4808,6 +4809,16 @@ class App:
             pady=5,
             font=(KR, 9, "bold") if primary else (KR, 9),
         )
+        # 윈도우의 tk 단추는 올려도 티가 안 난다. 눌리는 것임을 바탕색으로 보인다
+        b.bind("<Enter>", lambda _e: b.config(bg=hover) if str(b["state"]) != "disabled" else None)
+        b.bind("<Leave>", lambda _e: b.config(bg=bg))
+        return b
+
+    @staticmethod
+    def _mix(a: str, b: str, k: float) -> str:
+        """`#rrggbb` 두 색을 섞는다 (`k` 만큼 `b` 쪽으로)."""
+        return "#" + "".join(
+            f"{round(int(a[i:i + 2], 16) * (1 - k) + int(b[i:i + 2], 16) * k):02x}" for i in (1, 3, 5))
 
     @staticmethod
     def _friendly_time(when: datetime) -> str:

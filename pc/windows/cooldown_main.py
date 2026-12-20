@@ -320,7 +320,11 @@ class MainScreen:
     def _build(self, spot: tuple[int, int] | None) -> None:
         """창을 새로 짓는다. `spot` 이 있으면 그 자리에(밝기를 바꿔 다시 지을 때)."""
         app = self.app
-        top = tk.Toplevel(app.root)
+        # Label 은 글자 양옆에 3px 이 숨어 있어 막대·단추와 줄이 어긋난다. 이 창의 것만 걷고
+        # 줄 높이는 그대로 두려고 위아래로 옮긴다
+        for name, v in (("borderWidth", 0), ("padX", 0), ("padY", 3)):
+            app.root.option_add(f"*CooldownMain*Label.{name}", v)
+        top = tk.Toplevel(app.root, class_="CooldownMain")
         top.withdraw()
         top.overrideredirect(True)
         top.configure(bg=P.bg)
@@ -376,7 +380,7 @@ class MainScreen:
         tk.Frame(nav, bg=P.track, height=6).pack(fill="x")
         for key, name in self._tabs():
             if key == "look":  # 읽는 쪽(사용량)과 바꾸는 쪽(설정) 사이 한 줄
-                tk.Frame(nav, bg=P.line, height=1).pack(fill="x", padx=14, pady=6)
+                tk.Frame(nav, bg=P.gauge, height=1).pack(fill="x", padx=14, pady=6)
             self._nav_item(nav, key, name)
 
         top.bind("<Escape>", lambda _e: self.close())
@@ -514,7 +518,7 @@ class MainScreen:
         bar.pack(side="left", fill="y")
         lbl = tk.Label(
             row, text=name, bg=P.track, fg=P.label, font=(KR, 10), anchor="w",
-            padx=12, pady=6, cursor="hand2",
+            padx=13, pady=8, cursor="hand2",
         )
         lbl.pack(side="left", fill="x", expand=True)
         for w in (row, lbl):
@@ -674,7 +678,7 @@ class MainScreen:
             box.pack(fill="x", pady=(0, 6))
             tk.Frame(box, bg=color, width=3).pack(side="left", fill="y")
             tk.Label(box, text=text, bg=P.track, fg=P.title, font=(KR, 10), anchor="w",
-                     padx=12, pady=6).pack(side="left", fill="x", expand=True)
+                     padx=12, pady=8).pack(side="left", fill="x", expand=True)
             b = self._button(box, btn, fn, primary=True)
             b.pack(side="right", padx=8, pady=4)
 
@@ -717,7 +721,7 @@ class MainScreen:
         h = 6 if small else 10
         c = tk.Canvas(box, width=INNER, height=h + 4, bg=P.bg, highlightthickness=0, bd=0)
         c.pack(fill="x", pady=(2, 2))
-        c.create_rectangle(0, 2, INNER, 2 + h, fill=P.track, width=0)
+        c.create_rectangle(0, 2, INNER, 2 + h, fill=P.gauge, width=0)
         if pct:
             c.create_rectangle(0, 2, fill_w(pct, INNER), 2 + h, fill=tone(pct), width=0)
         if due is not None:
@@ -751,9 +755,9 @@ class MainScreen:
         grid.pack(fill="x")
         gap = 6
         cols = self.LOOK_COLS
-        cw = (INNER - gap * (cols - 1)) // cols
+        cw, rest = divmod(INNER - gap * (cols - 1), cols)  # 나머지는 앞 카드부터 1px 씩 (오른쪽 끝을 맞춘다)
         for i, cls in enumerate(skins.SKINS):
-            card = self._look_card(grid, cls, a.skin.key == cls.key, cw,
+            card = self._look_card(grid, cls, a.skin.key == cls.key, cw + (i % cols < rest),
                                    lambda k=cls.key: a.switch_skin(k))
             card.grid(row=i // cols, column=i % cols, padx=(0 if i % cols == 0 else gap, 0),
                       pady=(0 if i < cols else gap, 0))
@@ -803,11 +807,11 @@ class MainScreen:
             self._button(box, "캐릭터팩 넣기", self._pack_in).pack(side="right")
             return
         more = self._button(box, "⋯", lambda: self._drop(more, self._pack_menu(chars)))
-        more.config(pady=3)
-        more.pack(side="right", padx=(6, 0))
+        more.config(pady=2)
+        more.pack(side="right", fill="y", padx=(6, 0))
         names, cur = [cooldown_pack.CLAUDI, *chars], now or cooldown_pack.CLAUDI
         bold = tkfont.Font(font=(KR, 9, "bold"))
-        if sum(bold.measure(n) + 21 for n in names) <= self.BUDDY_W:
+        if sum(bold.measure(n) + 25 for n in names) <= self.BUDDY_W:
             self._segments(box, [(n, cur == n, lambda n=n: self._set_buddy(n)) for n in names])
             return
         # 다 늘어놓을 수 없을 만큼 많으면 지금 것만 보이고 눌러서 고른다
@@ -821,7 +825,7 @@ class MainScreen:
         pick.config(pady=3)
         pick.pack(side="right")
 
-    BUDDY_W = 290  # 바 캐릭터 이름들을 한 줄에 늘어놓을 수 있는 폭
+    BUDDY_W = 300  # 바 캐릭터 이름들을 한 줄에 늘어놓을 수 있는 폭
 
     def _short_name(self, name: str, font) -> str:
         return self.app._cut(name, font, self.BUDDY_W - 50)
@@ -970,7 +974,7 @@ class MainScreen:
         c.pack()
         thumbs.draw(c, cls.key, w - 4, self.THUMB_H, one=self.app.no_five)
         lbl = tk.Label(card, text=thumbs.short_name(cls), bg=P.bg, fg=P.title if on else P.sub,
-                       font=(KR, 9, "bold") if on else (KR, 9), pady=2, cursor="hand2")
+                       font=(KR, 9, "bold") if on else (KR, 9), pady=4, cursor="hand2")
         lbl.pack(fill="x")
 
         def go(_e=None):
@@ -993,11 +997,12 @@ class MainScreen:
 
     def _segments(self, box: tk.Frame, options) -> None:
         """붙은 단추 여럿 중 하나 고르기. `options` = ((이름, 골랐나, 할 일), …)."""
-        frame = tk.Frame(box, bg=P.line, padx=1, pady=1)
+        frame = tk.Frame(box, bg=P.gauge, padx=1, pady=1)
         frame.pack(side="right")
         for i, (text, on, pick) in enumerate(options):
             lbl = tk.Label(frame, text=text, bg=P.green if on else P.track, fg=P.bg if on else P.sub,
-                           font=(KR, 9, "bold") if on else (KR, 9), padx=10, pady=3, cursor="hand2")
+                           font=(KR, 9, "bold") if on else (KR, 9), padx=12, pady=5,
+                           cursor="" if on else "hand2")
             lbl.pack(side="left", padx=(0 if i == 0 else 1, 0))
 
             def go(_e=None, on=on, pick=pick):
@@ -1006,6 +1011,9 @@ class MainScreen:
                     self._render()
 
             lbl.bind("<Button-1>", go)
+            if not on:
+                lbl.bind("<Enter>", lambda _e, w=lbl: w.config(bg=self.app._mix(P.track, P.title, 0.1)))
+                lbl.bind("<Leave>", lambda _e, w=lbl: w.config(bg=P.track))
 
     # ---- 클로드 모닝 스타터
     # 한 장에 위에서 아래로: 켜기 · 다음 시작(+지금 시작) · 시작 시각(바로 고침) · 최근 시작.
@@ -1167,7 +1175,7 @@ class MainScreen:
             arrows.pack(side="left", padx=(1, 0))
             for text, d in (("▲", 1), ("▼", -1)):
                 arr = tk.Label(arrows, text=text, bg=P.track, fg=P.faint, font=(KR, 7),
-                               cursor="hand2", padx=2, pady=0)
+                               cursor="hand2", padx=4, pady=2)
                 arr.pack()
                 arr.bind("<ButtonPress-1>", lambda _e, d=d: hold(d))
                 arr.bind("<ButtonRelease-1>", release)
@@ -1179,7 +1187,7 @@ class MainScreen:
 
         field(0, 23).pack(side="left", padx=(10, 0), pady=4)
         tk.Label(cell, text=":", bg=P.track, fg=P.faint, font=(NUM, 13, "bold")).pack(
-            side="left", padx=2)
+            side="left", padx=5)
         field(1, 59).pack(side="left", pady=4)
         if drop is not None:  # 하나만 남으면 못 지운다
             x = tk.Label(cell, text="✕", bg=P.track, fg=P.faint, font=(KR, 10), cursor="hand2")
@@ -1364,6 +1372,8 @@ class MainScreen:
     def _button(self, parent, text, command, primary=False) -> tk.Button:
         return self.app._themed_button(parent, text, command, primary=primary, width=0)
 
+    VALUE_X = 96  # 값이 시작하는 자리 (가장 긴 이름 `클로드 로그인` 다음)
+
     def _value(self, wrap, label: str, value: str, color: str | None = None,
                button: tuple | None = None) -> tk.Frame:
         """이름 · 값 한 줄. `button=(이름, 할 일[, primary])` 이면 오른쪽에 단추.
@@ -1375,9 +1385,12 @@ class MainScreen:
             text, fn, *rest = button
             self._button(row, text, fn, primary=bool(rest and rest[0])).pack(
                 side="right", padx=(10, 0))
-        tk.Label(row, text=label, bg=P.bg, fg=P.title, font=(KR, 10)).pack(side="left")
+        name = tk.Label(row, text=label, bg=P.bg, fg=P.title, font=(KR, 10))
+        name.pack(side="left")
+        # 이름 길이가 달라도 값은 한 줄로 선다
+        gap = max(12, self.VALUE_X - name.winfo_reqwidth())
         tk.Label(row, text=value, bg=P.bg, fg=color or P.sub, font=(KR, 10, "bold"),
-                 anchor="w").pack(side="left", padx=(12, 0), fill="x", expand=True)
+                 anchor="w").pack(side="left", padx=(gap, 0), fill="x", expand=True)
         return row
 
     def _switch(self, wrap, label: str, on: bool, toggle, locked: bool = False) -> None:
@@ -1392,15 +1405,15 @@ class MainScreen:
         edge = P.green if on else P.faint
         if locked:
             fill, edge = P.track, P.line
-        sw.create_oval(2, 3, 18, 19, fill=fill, outline=edge)
-        sw.create_oval(20, 3, 36, 19, fill=fill, outline=edge)
-        sw.create_rectangle(10, 3, 28, 19, fill=fill, outline="")
-        sw.create_line(10, 3, 28, 3, fill=edge)
-        sw.create_line(10, 19, 28, 19, fill=edge)
-        kx = 22 if on else 6
-        sw.create_oval(kx, 7, kx + 10, 15, fill=P.bg if on else P.faint, outline="")
+        sw.create_oval(4, 3, 20, 19, fill=fill, outline=edge)
+        sw.create_oval(22, 3, 38, 19, fill=fill, outline=edge)
+        sw.create_rectangle(12, 3, 30, 19, fill=fill, outline="")
+        sw.create_line(12, 3, 30, 3, fill=edge)
+        sw.create_line(12, 19, 30, 19, fill=edge)
+        kx = 25 if on else 7
+        sw.create_oval(kx, 6, kx + 10, 16, fill=P.bg if on else P.faint, outline="")
         lbl = tk.Label(row, text=label, bg=P.bg, fg=P.faint if locked else P.title,
-                       font=(KR, 10), anchor="w", pady=5)
+                       font=(KR, 10), anchor="w", pady=7)
         lbl.pack(side="left", fill="x", expand=True)
         if locked:
             tk.Label(row, text="이 PC 에선 못 바꿈", bg=P.bg, fg=P.faint,
