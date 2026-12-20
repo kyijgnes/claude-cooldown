@@ -237,7 +237,7 @@ def app(monkeypatch):
     a.tray = SimpleNamespace(icon=None, title="", notify=lambda t, _n: said.append(t))
     a.said, a.built, a.pushed, a.icons = said, [], [], []
     monkeypatch.setattr(m, "draw_icon", lambda p: a.icons.append(p))
-    a.skin = SimpleNamespace(no_five=False, show=lambda *x: None, notice=lambda t: None)
+    a.skin = SimpleNamespace(no_five=False, fit=lambda u: False, show=lambda *x: None, notice=lambda t: None)
     a._dino_board, a._dragging, a._char_drag = None, False, False
     a.ping_cfg = {"enabled": True, "times": ["00:00", "12:00"], "last_anchor": None, "last_missed": None}
     a._last_ping_dt = a._last_anchor_dt = a._ping_fail = None
@@ -304,6 +304,19 @@ def test_layout_waits_for_dino_and_drag(app):
     app._dino_board = None
     app._sync_layout()
     assert app.built == [True]
+
+
+def test_long_model_name_rebuilds_the_bar(app):
+    app.skin.fit = lambda u: u is not None and any(len(s.label) > 8 for s in u.scoped)
+    app._show(parse(raw(five=10.0)))
+    assert app.built == []
+    app.last_usage.scoped = [Limit("Claude Opus", 5.0, None)]
+    app._dragging = True
+    app._sync_layout()
+    assert app.built == []                                   # 끄는 동안은 미룬다
+    app._dragging = False
+    app._sync_layout()
+    assert app.built == [False]
 
 
 def test_unsure_is_not_pushed(app):

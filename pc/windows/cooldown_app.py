@@ -1063,9 +1063,10 @@ class App:
             cooldown_ping.save_cfg(self.ping_cfg)
 
     def _sync_layout(self) -> None:
-        """본체가 지금 판정과 다른 모양이면 다시 짓는다(5시간 칸을 넣거나 빼고 창 크기를 다시 잰다).
+        """본체가 지금 값과 다른 모양이면 다시 짓는다(5시간 칸을 넣거나 빼고, 긴 모델 이름에 글자 칸을 맞춘다).
         공룡 점프 중이거나 끌고 있으면 미룬다. 판을 닫을 때와 1분마다 다시 본다."""
-        if (self.skin.no_five == self.no_five or self._dino_board is not None
+        same = self.skin.no_five == self.no_five and not self.skin.fit(self.last_usage)
+        if (same or self._dino_board is not None
                 or self._dragging or self._char_drag):
             return
         self._build_body()
@@ -1084,9 +1085,10 @@ class App:
         # 크기 배율 — 작업표시줄 바는 띠 높이를 따르므로 늘 100%
         set_zoom(1.0 if self.skin.dockable else self._zoom())
         self.skin.no_five = self.no_five
-        self.skin.build(self.body)
         if hasattr(self.skin, "set_scoped_every"):
-            self.skin.set_scoped_every(self._scoped_every())
+            self.skin.scoped_every = self._scoped_every()  # 글자 칸 폭이 이 값에 달려 있어 짓기 전에 넣는다
+        self.skin.fit(self.last_usage)
+        self.skin.build(self.body)
         # 클로디를 아주 오래 꾹 누르면 공룡으로 변신하고, 바 캐릭터는 5초 꾹 누르거나 기절 뒤
         # 나온 공룡알을 깨면 공룡이 된다(12-18): 그때 공룡 점프 판을 띄운다
         claudi = getattr(self.skin, "claudi", None)
@@ -1275,6 +1277,7 @@ class App:
         if hasattr(self.skin, "set_scoped_every"):
             self.skin.set_scoped_every(self._scoped_every())
             self._replay()
+            self._sync_layout()   # 글자를 켜고 끄면 글자 칸 폭도 달라질 수 있다
 
     def _theme_watch(self) -> None:
         """윈도우의 밝기 설정을 따라간다 ('윈도우 설정 따름' 일 때만)."""

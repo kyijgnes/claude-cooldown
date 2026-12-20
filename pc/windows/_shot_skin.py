@@ -51,9 +51,9 @@ def demo(extreme: bool = False, no_five: bool = False) -> Usage:
         return u
     if extreme:
         return Usage(
-            five=Limit("5시간", 100.0, now + timedelta(hours=4, minutes=59)),
-            week=Limit("주간", 100.0, now + timedelta(days=6, hours=23)),
-            scoped=[Limit("Claude Opus", 99.0, None)],
+            five=Limit("5시간", 100.0, now + timedelta(hours=4, minutes=59, seconds=50)),
+            week=Limit("주간", 100.0, now + timedelta(hours=23, minutes=59, seconds=50)),
+            scoped=[Limit("Claude Opus", 100.0, None)],
             fetched_at=now,
         )
     return Usage(
@@ -114,6 +114,7 @@ def main() -> None:
     root.configure(bg=P.bg)
     body = tk.Frame(root, bg=P.bg)
     body.pack(fill="both", expand=True)
+    skin.fit(demo(mode == "max", none))  # 앱처럼 값에 맞춰 짓는다
     skin.build(body)
 
     if mode == "ok":

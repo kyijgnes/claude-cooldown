@@ -74,9 +74,11 @@ DOT_INSET = 12
 # 넓은 바에 바 캐릭터가 서면 집 자리를 이만큼(바 높이의 몫) 오른쪽으로 (12-16 사용자: 왼쪽에 붙어 보인다).
 # 글자 칸도 똑같이 밀어 둘이 더 겹치지 않게 한다. 그래서 글자가 바 끝에서 EDGE_R 남기는 데까지만 민다.
 CHAR_SHIFT = 1 / 6
-SLOT_GAP = 2      # 제 자리가 있는 캐릭터와 글자 칸 사이 (5시간 한도 없는 넓은 바)
+SLOT_GAP = 2      # 제 자리가 있는 캐릭터와 글자 칸 사이 (넓은 바)
+MIN_LEFT = 12     # 글자 칸과 자리를 나눠 쓰는 캐릭터는 주간 칸 끝에서 이만큼 떨어져 논다 (걷는 그림이 남은 시간을 안 덮게)
 EDGE_R = 2
 MIN_SLOT = 52  # 번갈아 칸이 아무리 좁아도 이만큼은 준다 (그 아래는 훑어도 못 읽는다)
+MAX_SLOT = 160  # 긴 모델 이름에 맞춰 글자 칸을 넓히는 한도. 이보다 길면 훑는다
 GAP = 16  # 칸 사이
 SEG_GAP = 2  # 눈금 사이
 MARK_OUT = 2  # '지금쯤' 눈금이 게이지 위아래로 삐져나오는 길이
@@ -273,6 +275,25 @@ class SlimSkin(Skin):
     # 좁은 바(`MiniSkin`)는 참이다. 아래 build·show·번갈아 칸이 이 값으로 갈린다.
     compact = False
     scoped_every = SCOPED_DEFAULT  # 모델별 글자를 띄우는 주기 (앱 설정, 다시 지어도 남는다)
+    _scoped: tuple = ()  # 모델별 한도 (이름, %). 글자 칸 폭을 이것으로 정한다 (`fit`)
+    _need_built: int | None = None  # 지금 본체를 지을 때 쓴 `_slot_need`
+
+    def fit(self, usage: Usage | None) -> bool:
+        if usage is not None:
+            self._scoped = tuple((s.label, s.pct) for s in usage.scoped if s.pct is not None)
+        return self._need_built is not None and self._slot_need() != self._need_built
+
+    def _slot_need(self) -> int:
+        """모델별 글자가 기본 칸(MIN_SLOT)에 안 들어갈 때 필요한 폭. 다 들어가면 0.
+        넘치는 이름은 100% 일 때로 재서, 숫자가 오르내려도 바 폭이 흔들리지 않게 한다."""
+        if self.compact:
+            return 0
+        hot = any(pct >= SCOPED_HOT for _, pct in self._scoped)
+        if self.scoped_tunable() and self.scoped_every < 0 and not hot:
+            return 0  # 글자를 안 띄운다
+        long = [self.f_small.measure(f"{name} {MAX_VALUE}") for name, pct in self._scoped[:MAX_SLOTS]
+                if self.f_small.measure(f"{name} {pct:.0f}%") > MIN_SLOT]
+        return min(MAX_SLOT, max(long, default=0))
 
     def build(self, parent: tk.Misc) -> None:
         # ★ 같은 스킨을 다시 지을 때(캐릭터·밝기 바꾸기) 지난번에 정한 폭이 남아 있다.
@@ -284,6 +305,9 @@ class SlimSkin(Skin):
         self.f_value = tkfont.Font(parent, family=NUM, size=13, weight="bold")
         self.f_small = tkfont.Font(parent, family=KR, size=8)
         self.f_msg = tkfont.Font(parent, family=KR, size=9, weight="bold")
+
+        need = self._need_built = self._slot_need()
+        roomy = bool(self.no_five or need) and not self.compact  # 캐릭터와 글자 칸이 따로인 넓은 바
 
         # 창 높이를 작업표시줄에 맞추고, 그 안에서 세로 배치를 나눈다.
         # 작은 작업표시줄(40px)이든 고배율(60px 이상)이든 같은 비율로 앉는다.
@@ -350,14 +374,17 @@ class SlimSkin(Skin):
             cell_1 = cell_2 = (avail - self.right_w) // 2
             x1 = PAD_L
             x2 = PAD_L + cell_1 + GAP
+            # 5시간 한도가 없거나(5시간 칸과 그 틈만큼 줄인 바) 모델 이름이 길면 글자 칸을 가장 긴 글자가
+            # 다 들어가게 넓히고, 바 캐릭터는 글자 칸 앞 제 자리에서만 논다 (글자와 안 겹친다).
+            # 이름이 짧은 보통 때는 클래스에 적힌 폭 그대로다.
             if self.no_five:
-                # 5시간 칸과 그 틈만큼 줄인 바. 남는 폭으로 글자 칸을 가장 긴 글자가 다 들어가게 넓히고,
-                # 바 캐릭터는 글자 칸 앞 제 자리에서만 논다 (글자와 안 겹친다).
                 x2 = x1
-                self.right_w = want_right + 1  # 왼쪽 테두리 1px
+                self.right_w = max(want_right, need) + 1  # 왼쪽 테두리 1px
+            elif need:
+                self.right_w = need + 1
             week_end = x2 + cell_2
             mascot_cx = (week_end + 7 + week_end + MGAP) // 2
-            if self.no_five:
+            if roomy:
                 if self.buddy_name:
                     left = week_end + 8  # 구분선 바로 뒤
                     self.buddy_box = (left, 0, left + Buddy.room_for(self.h), self.h)
@@ -369,7 +396,7 @@ class SlimSkin(Skin):
 
         shift = (min(round(self.h * CHAR_SHIFT), PAD_R - EDGE_R)
                  if self.buddy_name and not self.compact else 0)
-        own_room = bool(self.buddy_name) and (self.compact or self.no_five)  # 캐릭터 제 자리가 따로 있다
+        own_room = bool(self.buddy_name) and (self.compact or roomy)  # 캐릭터 제 자리가 따로 있다
         if not own_room:
             mascot_cx += shift
 
@@ -438,11 +465,14 @@ class SlimSkin(Skin):
         # 바 캐릭터를 골라 뒀으면 클로디 대신 그 캐릭터가 선다. 이름은 그대로 `self.claudi` —
         # 앱·아래 메서드가 같은 약속으로 부른다(buddy.py 머리).
         # 넓은 바: 클로디 틈부터 오른쪽 끝까지(모델별·알림 칸 위)를 거닌다. 알림 칸에도 겹쳐 그린다.
-        # 좁은 바: 주간 칸 오른쪽 제 자리(`buddy_box`)에 선다. 5시간 한도가 없는 넓은 바도 제 자리가 따로 있다.
+        # 좁은 바: 주간 칸 오른쪽 제 자리(`buddy_box`)에 선다. 5시간 한도가 없거나 모델 이름이 긴 넓은 바도 제 자리가 따로 있다.
+        # 제 자리가 있으면 그림이 그 밖의 숫자·글자를 덮지 않는다(`fenced`). 좁은 바는 자리가 좁아 넓은 그림을 거기에 맞춘다.
         if self.buddy_name:
-            box = self.buddy_box if own_room else (week_end + 7, 0, self.content_w - PAD_R, self.h)
+            box = self.buddy_box if own_room else (week_end + MIN_LEFT, 0, self.content_w - PAD_R, self.h)
             self.claudi = Buddy(self.c, box, self.buddy_name)
-            self.claudi.fenced = own_room and not self.compact
+            if self.compact:
+                self.claudi.max_w = min(self.claudi.max_w, int(box[2] - box[0]) - 2)  # 테두리 1px 씩
+            self.claudi.fenced = own_room
             if not self.compact:
                 self.claudi.mirror = self.slot
         else:
