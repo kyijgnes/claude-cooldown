@@ -85,6 +85,12 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    // 시험 코드(src/test)는 lint 로 안 본다. 보려면 시험용 부품(robolectric, 큰 jar)까지 받아야 하는데
+    // Maven Central 이 그것을 429 로 막아 릴리스 빌드가 거듭 멈췄다. 앱 코드 검사는 그대로다.
+    lint {
+        ignoreTestSources = true
+    }
+
     testOptions {
         unitTests {
             isIncludeAndroidResources = true

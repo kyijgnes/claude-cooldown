@@ -231,6 +231,11 @@ class Skin:
     # 아예 안 짓고 그만큼 창을 줄인다. 값이 바뀌면 앱이 본체를 다시 짓는다.
     no_five = False
 
+    def fit(self, usage) -> bool:
+        """값에 따라 폭이 달라지는 스킨이 이 값을 기억한다. 앱이 `build()` 전과 새 값이 올 때 부른다.
+        참이면 지금 본체가 이 값에 안 맞으니 다시 지어야 한다 (보통 스킨은 늘 거짓)."""
+        return False
+
     def build(self, parent: tk.Misc) -> None:
         """`parent` 안에 위젯을 구성한다. 스킨 하나당 한 번만 불린다."""
         raise NotImplementedError

@@ -213,3 +213,98 @@ def test_short_press_still_clicks(wired):
     hold_down(a, b, clock, 3.0)
     a._release(at(a, b))
     assert a.clicks == ["새로고침"] and a._dino_board is None   # 지금까지와 같다
+
+
+# ------------------------------------------------------------------ 도트 클로디 (12-21)
+@pytest.fixture
+def dot(tkroot, monkeypatch):  # noqa: F811
+    """앱에 이은 도트 클로디. 프레임은 `_animate` 를 손으로 돌린다."""
+    from skins import claudi as cmod
+    c = tk.Canvas(tkroot, width=120, height=48)
+    b = cmod.Claudi(c, (0, 0, 120, 48))
+    b.home(60)
+    b.start()
+    b._anim_gen += 1                     # 저절로 도는 루프는 은퇴
+    monkeypatch.setattr(b.c, "after", lambda *_a: None)
+    b.to_local = lambda _w, x, y: (x, y)
+    a = object.__new__(app.App)
+    a.last_usage = None
+    a.root = tk.Toplevel(tkroot)
+    a.root.withdraw()
+    a.body = tk.Frame(a.root)
+    a.body.pack()
+    a.skin = OneSkin(b)
+    a.state = {"dock": False}
+    a._dino_board = a._dino_frame = a._status = a._hold_job = None
+    a._holding = a._dragging = a._char_drag = a._on_char = False
+    a.last_error = None
+    a.clicks = []
+    a.main = SimpleNamespace(is_open=lambda: False, just_closed=lambda: False)
+    a.refresh_now = lambda: a.clicks.append("새로고침")
+    a.open_main = lambda: a.clicks.append("메인 화면")
+    a._login_gone = a._notice_is_update = a._on_taskbar = lambda: False
+    a._close_panels = a.show_window = a._sync_status = lambda: None
+    b.on_morph = a.open_dino
+    yield a, b, cmod
+    a.close_dino(restore=False)
+    a.root.destroy()
+
+
+def dot_at(a, dx=0):
+    return SimpleNamespace(x_root=a.root.winfo_x() + 60 + dx, y_root=a.root.winfo_y() + 24)
+
+
+def dot_press(a, b, until, limit=400):
+    """누르고 `until()` 이 참이 될 때까지 프레임을 돌린다."""
+    a._press(dot_at(a))
+    a.root.after_cancel(a._hold_job)
+    a._begin_hold(a._dx, a._dy)
+    for _ in range(limit):
+        if until():
+            return
+        b._animate(b.c, b._anim_gen)
+    raise AssertionError("안 바뀌었다")
+
+
+def test_dot_release_before_board_is_not_a_click(dot):
+    a, b, cmod = dot
+    dot_press(a, b, lambda: b._dino)
+    assert a._dino_board is None
+    where = a.root.geometry()
+    a._drag(dot_at(a, 80))
+    a._release(dot_at(a, 80))
+    assert a.clicks == [] and a.root.geometry() == where and not a._dragging and not a._holding
+    for _ in range(cmod.MORPH_OPEN + 1):
+        b._animate(b.c, b._anim_gen)
+    assert a._dino_board is not None     # 판은 그대로 열린다
+
+
+def test_dot_release_after_board_is_not_a_click_and_next_one_is(dot):
+    a, b, _ = dot
+    for _ in range(2):
+        dot_press(a, b, lambda: a._dino_board is not None)
+        a._release(dot_at(a))
+        assert a.clicks == [] and a._dino_board is not None
+        a.close_dino()
+        assert not b._dino
+    a._press(dot_at(a))                  # 그다음 평소 누름
+    a._release(dot_at(a))
+    assert a.clicks == ["새로고침"]
+
+
+def test_dot_board_closed_while_still_holding(dot):
+    a, b, _ = dot
+    dot_press(a, b, lambda: a._dino_board is not None)
+    a.close_dino()
+    a._release(dot_at(a))
+    assert a.clicks == []
+
+
+def test_dot_normal_presses_still_refresh(dot):
+    a, b, _ = dot
+    a._press(dot_at(a))
+    a._release(dot_at(a))
+    assert a.clicks == ["새로고침"]
+    dot_press(a, b, lambda: b._press >= 0.9)      # 꾹 눌렀다가 변신 전에 뗌
+    a._release(dot_at(a))
+    assert a.clicks == ["새로고침"] * 2 and not b._dino

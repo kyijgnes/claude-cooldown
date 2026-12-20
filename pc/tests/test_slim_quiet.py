@@ -241,7 +241,7 @@ def test_home_moves_right_without_more_overlap(tkroot, packdir, monkeypatch, h):
     b = new.claudi
     assert home < (b.x0 + b.x1) / 2                       # 가운데까지는 안 간다
     if h == 48:                                           # 가장 넓은 그림도 왼쪽 막대를 안 덮고 오른쪽에 남는다
-        assert home - b.max_w / 2 >= b.x0 - 7 and home + b.max_w / 2 <= b.x1
+        assert home - b.max_w / 2 >= new.week.x + new.week.w and home + b.max_w / 2 <= b.x1
 
 
 @pytest.mark.parametrize("sec", [60, 0])

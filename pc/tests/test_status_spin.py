@@ -25,6 +25,9 @@ class FakeSkin:
     key = "slim"
     dockable = True
 
+    def fit(self, usage):
+        return False
+
     def build(self, parent):
         self.c = tk.Canvas(parent, width=200, height=30, bg="#f3f5f7")
         self.c.pack()
