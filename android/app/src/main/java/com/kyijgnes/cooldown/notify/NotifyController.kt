@@ -48,8 +48,7 @@ object NotifyController {
         val now = System.currentTimeMillis()
         val snap = Store.snapshot(ctx).settled(now)
         val p = Palette(ctx)
-        val five = snap.five
-        val week = snap.week
+        val main = snap.main   // 5시간 한도가 없으면 주간이 제목·색·막대·남은 시간을 다 맡는다
 
         val open = PendingIntent.getActivity(
             ctx, 0,
@@ -59,10 +58,10 @@ object NotifyController {
         )
 
         val b = Notification.Builder(ctx, CHANNEL)
-            .setSmallIcon(Icon.createWithBitmap(GaugeRenderer.statusIcon(five.pct)))
+            .setSmallIcon(Icon.createWithBitmap(GaugeRenderer.statusIcon(main.pct)))
             // 상태바에는 숫자만 들어가지만, **알림을 내리면 여기 클로디가 보인다**
             .setLargeIcon(Icon.createWithBitmap(GaugeRenderer.mascotIcon(ctx)))
-            .setContentTitle("5시간 ${five.pctText()}   주간 ${week.pctText()}")
+            .setContentTitle(snap.limits.joinToString("   ") { "${it.label} ${it.pctText()}" })
             .setContentText(bodyText(snap, now))
             .setContentIntent(open)
             .setOngoing(true)
@@ -70,25 +69,25 @@ object NotifyController {
             .setOnlyAlertOnce(true)
             .setCategory(Notification.CATEGORY_PROGRESS)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
-            .setColor(p.tone(five.pct))
+            .setColor(p.tone(main.pct))
 
         // 초기화까지 남은 시간은 시스템이 세게 한다 (창이 있을 때만)
-        five.resetAt?.let {
+        main.resetAt?.let {
             b.setWhen(it).setShowWhen(true).setUsesChronometer(true).setChronometerCountDown(true)
         }
 
-        val pct = five.pct?.let { Math.round(it) } ?: 0
+        val pct = main.pct?.let { Math.round(it) } ?: 0
         if (Build.VERSION.SDK_INT >= 36) {
             // 안드로이드 16 라이브 업데이트 — 진행바가 있어야 상태바 칩·AOD·Now Bar 로 승격된다
             b.setStyle(
                 Notification.ProgressStyle()
                     .setProgress(pct)
                     .setProgressSegments(
-                        listOf(Notification.ProgressStyle.Segment(100).setColor(p.tone(five.pct)))
+                        listOf(Notification.ProgressStyle.Segment(100).setColor(p.tone(main.pct)))
                     )
             )
             // 상태바 칩에 들어가는 짧은 글 — 좁으니 숫자만
-            b.setShortCriticalText(five.pctText())
+            b.setShortCriticalText(main.pctText())
             requestPromotion(b)
         } else {
             // 그 아래 버전엔 승격이 없다. 상태바는 숫자 아이콘, 알림은 옛 진행바로.
@@ -113,7 +112,8 @@ object NotifyController {
 
     private fun bodyText(snap: Snapshot, now: Long): String {
         if (snap.updatedAt == 0L) return "PC 연결 필요"
-        val base = "주간 ${snap.week.whenText(now)}"
+        val at = snap.week.whenText(now)
+        val base = if (snap.noFive) at else "주간 $at"   // 제목이 이미 주간이면 되풀이하지 않는다
         val age = snap.ageText(now)
         return if (age.isEmpty()) base else "$base · $age"
     }

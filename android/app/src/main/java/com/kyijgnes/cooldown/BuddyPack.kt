@@ -117,19 +117,21 @@ object BuddyPack {
     /**
      * 사용량 → 기분 네 단계(+ 축하, 설계 3-5): 한도 다 참(5시간·주간) `잠` · 5시간 80% 이상 `허둥` ·
      * 5시간 50% 이상 `보통` · 그 밖 `여유` · 5시간 한도가 막 풀림 `풀림:<시각>`. 주간은 「잠」에만 쓴다(v0.64).
+     * 5시간 한도가 없는 계정은 주간이 그 자리를 다 맡는다(`Snapshot.main`). 한도가 사라진 것은 풀린 게
+     * 아니라 축하하지 않는다(초기화 시각이 같이 없어진다).
      */
     fun moodOf(raw: Snapshot, now: Long): String {
-        val five = raw.five.resetAt
+        val reset = raw.main.resetAt
         // 폰은 PC 가 새 값을 보낼 때까지 지난 창의 값을 들고 있다. 그 창이 끝난 지 10분 안이면 막 풀린 것
-        if (five != null && now >= five && now - five <= JUST_RESET_MS && (raw.five.pct ?: 0f) > 0f) {
-            return "풀림:$five"
+        if (reset != null && now >= reset && now - reset <= JUST_RESET_MS && (raw.main.pct ?: 0f) > 0f) {
+            return "풀림:$reset"
         }
         val s = raw.settled(now)
-        val worst = listOfNotNull(s.five.pct, s.week.pct).maxOrNull() ?: 0f
+        val worst = s.limits.mapNotNull { it.pct }.maxOrNull() ?: 0f
         return when {
             worst >= 99.5f -> "잠"
-            (s.five.pct ?: 0f) >= 80f -> "허둥"          // 주간은 높아도 뛰지 않는다
-            (s.five.pct ?: 0f) >= 50f -> "보통"
+            (s.main.pct ?: 0f) >= 80f -> "허둥"          // 5시간 한도가 있으면 주간은 높아도 뛰지 않는다
+            (s.main.pct ?: 0f) >= 50f -> "보통"
             else -> "여유"
         }
     }

@@ -9,7 +9,7 @@ import com.kyijgnes.cooldown.R
 import com.kyijgnes.cooldown.Snapshot
 
 /**
- * 5시간·주간 두 줄 게이지 + 오른쪽 끝 클로디 칸.
+ * 5시간·주간 두 줄 게이지(5시간 한도가 없으면 주간 하나) + 오른쪽 끝 클로디 칸.
  * 클로디를 톡톡 하면 뻗고 곁에 공룡알 → 알을 깨면 위젯 자리가 공룡 점프 판이 된다(`WidgetClaudi`).
  */
 class WideWidget : BaseWidget() {

@@ -114,8 +114,26 @@ data class Snapshot(
     /** 지금 시각 기준으로 초기화를 반영한 값. 화면은 반드시 이걸 그린다. */
     fun settled(now: Long) = copy(five = five.settled(now), week = week.settled(now))
 
-    /** 둘 중 더 급한 쪽 — 상태바 아이콘 숫자처럼 하나만 보여 줄 때. */
-    fun worst(): Limit = if ((week.pct ?: -1f) > (five.pct ?: -1f)) week else five
+    /**
+     * **5시간 한도가 없는 계정인가** (확인이 끝난 Ultra). 판정은 여기 한 곳뿐이고 화면은 전부 이것만 본다.
+     *
+     * PC 는 그럴 때 5시간 %·초기화 시각을 둘 다 null 로 올린다. 주간까지 없으면 아직 값을 한 번도 못
+     * 받은 것(`EMPTY`)이라 다르다. 값에서 바로 나오므로 5시간 값이 다시 오면 저절로 돌아온다.
+     */
+    val noFive: Boolean get() = five.pct == null && five.resetAt == null && week.pct != null
+
+    /** 화면에 그릴 한도들, 위에서 아래로. 5시간 한도가 없으면 주간 하나다. */
+    val limits: List<Limit> get() = if (noFive) listOf(week) else listOf(five, week)
+
+    /** 주인공 한도: 상태바 숫자·알림 색·진행 막대·캐릭터 기분이 본다. 5시간, 없으면 주간. */
+    val main: Limit get() = if (noFive) week else five
+
+    /** 그 한도의 적정선(`Limit.dueFraction`). 창 길이는 5시간·주간이 다르다. */
+    fun due(limit: Limit, now: Long): Float? =
+        limit.dueFraction(now, if (limit === week) Limit.WEEK_SPAN_MS else Limit.FIVE_SPAN_MS)
+
+    /** 더 급한 쪽. 작은 위젯처럼 하나만 보여 줄 때. */
+    fun worst(): Limit = if ((week.pct ?: -1f) > (main.pct ?: -1f)) week else main
 
     /**
      * 값이 오래됐으면 '얼마나 오래됐는지'. 안 오래됐으면 빈 문자열.
