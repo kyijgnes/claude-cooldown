@@ -1454,7 +1454,7 @@ class App:
                 pass
 
     def _morph_press(self) -> bool:
-        """지금 누르고 있는 손이 바 캐릭터를 공룡으로 바꾼 그 누르기인가 (`Buddy.morph_press`, 다음 누름까지 참)."""
+        """지금 누르고 있는 손이 클로디·바 캐릭터를 공룡으로 바꾼 그 누르기인가 (`morph_press`, 다음 누름까지 참)."""
         return bool(getattr(getattr(self.skin, "claudi", None), "morph_press", False))
 
     def _drag(self, e):

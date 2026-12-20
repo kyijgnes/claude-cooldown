@@ -429,6 +429,7 @@ class Claudi:
         self._flip_n = self._spin_n = 0  # 세로·가로 회전 바퀴 수
         self._launch = 0              # 이 동안은 창 밖까지 날아가도 안 가둔다
         self._morph_hold = 0          # 끝까지 눌린 채 더 누르고 있는 프레임 (변신까지)
+        self.morph_press = False      # 지금 누른 손이 변신에 쓰였다: 뗄 때 앱이 클릭으로 안 친다 (다음 누름까지)
         self._dino = False            # 공룡으로 변신해 있다 (위젯이 공룡 점프 판인 동안)
         self._morph_open = 0          # 판을 띄우기까지 남은 프레임
         self._next_gesture = random.randint(20, 60)
@@ -458,6 +459,7 @@ class Claudi:
         직접 찌르면 크게 놀라 펄쩍(눈 동그래짐)·많이 찌르면 기절.
         **딴 데 클릭은 잔잔히 통통만 하고 기절엔 안 쌓인다.**
         딴짓 중이었으면 그만두고 돌아온다."""
+        self.morph_press = False  # 새로 누른 손이다
         self._quiet = 0
         self._pc_away = False  # 누른 사람이 곧 돌아온 사람이다
         self._end_act()  # 하던 딴짓은 곧바로 지우지 않고 접는다 (한 프레임에 안 갈리게)
@@ -719,6 +721,7 @@ class Claudi:
         self._press = 0.0
         self._morph_hold = 0
         self._dino = True
+        self.morph_press = True
         self._morph_open = MORPH_OPEN
         self._vy = self._yoff = 0.0
         self._poof()
