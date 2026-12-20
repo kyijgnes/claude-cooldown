@@ -189,6 +189,18 @@ object WallpaperArt {
             )
         }
 
+        // 5시간 한도가 없으면 **같은 판 자리를 주간 하나가 다 쓴다** — 사용자가 맞춰 둔 자리·크기가 안 움직인다
+        val only = snap.limits.singleOrNull()
+        if (only != null) {
+            val due = snap.due(only, now)
+            when (look.meter) {
+                Look.RINGS -> drawOneRing(c, r, only, due, now, p)
+                Look.NUMBERS -> drawOneNumber(c, r, only, now, p)
+                else -> drawOneBar(c, r, only, due, now, p)
+            }
+            return
+        }
+
         when (look.meter) {
             Look.RINGS -> drawRings(c, r, snap, now, p)
             Look.NUMBERS -> drawNumbers(c, r, snap, now, p)
@@ -215,10 +227,9 @@ object WallpaperArt {
             c.drawText(left, r.right - leftPt.measureText(left), pctBase, leftPt)
 
             val barTop = pctBase + u * 0.0366f
-            val span = if (i == 0) Limit.FIVE_SPAN_MS else Limit.WEEK_SPAN_MS
             GaugeRenderer.drawBar(
                 c, RectF(r.left, barTop, r.right, barTop + u * 0.0219f), limit.pct, p,
-                limit.dueFraction(now, span),
+                snap.due(limit, now),
             )
         }
     }
@@ -231,10 +242,9 @@ object WallpaperArt {
 
         listOf(snap.five, snap.week).forEachIndexed { i, limit ->
             val cx = r.left + cell * (i + 0.5f)
-            val span = if (i == 0) Limit.FIVE_SPAN_MS else Limit.WEEK_SPAN_MS
             GaugeRenderer.drawArc(
                 c, RectF(cx - d / 2f, r.top, cx + d / 2f, r.top + d), limit.pct, p, d * 0.10f,
-                limit.dueFraction(now, span),
+                snap.due(limit, now),
             )
 
             val numPt = paint(d * 0.30f, if (limit.pct == null) p.faint else p.title, MEDIUM)
@@ -259,6 +269,47 @@ object WallpaperArt {
             val left = limit.leftText(now)
             c.drawText(left, r.right - leftPt.measureText(left), pctBase, leftPt)
         }
+    }
+
+    // 한도가 하나뿐일 때 — 판 크기(`blockHeight`)는 둘일 때와 같고, 하나가 그만큼 커진다
+
+    /** 막대 하나. 두 줄 자리를 큰 숫자와 굵은 막대로 채운다. */
+    private fun drawOneBar(c: Canvas, r: RectF, limit: Limit, due: Float?, now: Long, p: Palette) {
+        val u = r.width()
+        c.drawText("클로드 쿨다운", r.left, r.top + u * 0.045f, paint(u * 0.040f, p.faint, REGULAR))
+        c.drawText(limit.label, r.left, r.top + u * 0.175f, paint(u * 0.060f, p.label, REGULAR))
+
+        val base = r.top + u * 0.400f
+        c.drawText(limit.pctText(), r.left, base, paint(u * 0.220f, p.title, MEDIUM))
+        val leftPt = paint(u * 0.052f, p.faint, REGULAR)
+        val left = limit.leftText(now)
+        c.drawText(left, r.right - leftPt.measureText(left), base, leftPt)
+
+        val barTop = r.top + u * 0.495f
+        GaugeRenderer.drawBar(c, RectF(r.left, barTop, r.right, barTop + u * 0.045f), limit.pct, p, due)
+    }
+
+    /** 링 하나와 그 오른쪽 글자. 링이 판 높이를 다 쓴다. */
+    private fun drawOneRing(c: Canvas, r: RectF, limit: Limit, due: Float?, now: Long, p: Palette) {
+        val u = r.width()
+        val d = r.height()
+        GaugeRenderer.drawArc(c, RectF(r.left, r.top, r.left + d, r.bottom), limit.pct, p, d * 0.10f, due)
+        center(c, limit.pctText(), r.left + d / 2f, r.top + d * 0.60f, paint(d * 0.28f, p.title, MEDIUM))
+
+        val x = r.left + d + u * 0.055f
+        c.drawText(limit.label, x, r.top + d * 0.48f, paint(u * 0.085f, p.label, REGULAR))
+        c.drawText(limit.leftText(now), x, r.top + d * 0.64f, paint(u * 0.056f, p.faint, REGULAR))
+    }
+
+    /** 숫자 하나. 오른쪽 위는 클로디가 앉는 자리라(기본 자리) 남은 시간은 숫자 옆 아래에 둔다. */
+    private fun drawOneNumber(c: Canvas, r: RectF, limit: Limit, now: Long, p: Palette) {
+        val u = r.width()
+        c.drawText(limit.label, r.left, r.top + u * 0.130f, paint(u * 0.075f, p.label, REGULAR))
+        val base = r.top + u * 0.420f
+        c.drawText(limit.pctText(), r.left, base, paint(u * 0.270f, p.title, MEDIUM))
+        val leftPt = paint(u * 0.054f, p.faint, REGULAR)
+        val left = limit.leftText(now)
+        c.drawText(left, r.right - leftPt.measureText(left), base, leftPt)
     }
 
     private fun center(c: Canvas, text: String, cx: Float, base: Float, pt: Paint) {

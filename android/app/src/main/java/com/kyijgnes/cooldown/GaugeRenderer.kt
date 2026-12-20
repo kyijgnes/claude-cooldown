@@ -135,6 +135,8 @@ object GaugeRenderer {
      * 5시간·주간 두 줄. 4×1 홈 위젯과 앱 화면이 쓴다.
      *
      * `[5시간] [47%] [━━━━게이지━━━━] [17:32 초기화]`
+     *
+     * 5시간 한도가 없으면 주간 하나가 두 줄 자리를 다 쓴다(`wideSingle`).
      */
     fun wide(ctx: Context, wPx: Int, hPx: Int, snap: Snapshot, now: Long, card: Boolean = true): Bitmap {
         val p = Palette(ctx)
@@ -146,7 +148,12 @@ object GaugeRenderer {
         val pad = h * 0.10f
         plate(c, RectF(0f, 0f, w.toFloat(), h.toFloat()), (h * 0.20f).coerceAtMost(48f), p, card)
 
-        val rows = listOf(snap.five, snap.week)
+        val rows = snap.limits
+        if (rows.size == 1) {
+            wideSingle(c, w.toFloat(), h.toFloat(), pad, rows[0], snap.due(rows[0], now), now, p, card)
+            drawStaleMark(c, w.toFloat(), pad, snap, p)
+            return bmp
+        }
         val rh = (h - pad * 2) / rows.size
         val glow = rh * 0.13f
         val labelPt = paint(rh * 0.30f, p.label, REGULAR).halo(!card, p, glow)
@@ -173,9 +180,8 @@ object GaugeRenderer {
             val barW = w - pad - rightW - x
             if (barW > rh * 0.8f) {
                 val barH = rh * 0.22f
-                val span = if (i == 0) Limit.FIVE_SPAN_MS else Limit.WEEK_SPAN_MS
                 drawBar(c, RectF(x, cy - barH / 2f, x + barW - rh * 0.30f, cy + barH / 2f),
-                    limit.pct, p, limit.dueFraction(now, span))
+                    limit.pct, p, snap.due(limit, now))
             }
 
             val text = limit.whenText(now)
@@ -184,6 +190,35 @@ object GaugeRenderer {
 
         drawStaleMark(c, w.toFloat(), pad, snap, p)
         return bmp
+    }
+
+    /**
+     * 한도가 하나뿐일 때의 넓은 판. 글자 줄 밑에 게이지가 판 너비를 다 쓴다.
+     *
+     * `[주간] [62%]        [7/31 09:00 초기화]`
+     * `[━━━━━━━━━━━━게이지━━━━━━━━━━━━]`
+     */
+    private fun wideSingle(
+        c: Canvas, w: Float, h: Float, pad: Float, limit: Limit, due: Float?, now: Long,
+        p: Palette, card: Boolean,
+    ) {
+        // 크기는 높이를 따르되, 좁은 칸에서는 가장 긴 글자('100%' + '12/31 09:00 초기화')가 들어갈 만큼만
+        val u = min(h, w * 0.30f)
+        val x = pad + u * 0.04f
+        val right = w - x
+        val glow = u * 0.05f
+        val labelPt = paint(u * 0.17f, p.label, REGULAR).halo(!card, p, glow)
+        val pctPt = paint(u * 0.36f, if (limit.pct == null) p.faint else p.title, MEDIUM).halo(!card, p, glow)
+        val rightPt = paint(u * 0.15f, p.faint, REGULAR).halo(!card, p, glow)
+
+        val base = h / 2f + u * 0.02f   // 세 글자가 한 줄에 앉는다
+        c.drawText(limit.label, x, base, labelPt)
+        c.drawText(limit.pctText(), x + labelPt.measureText(limit.label) + u * 0.10f, base, pctPt)
+        val text = limit.whenText(now)
+        c.drawText(text, right - rightPt.measureText(text), base, rightPt)
+
+        val barTop = h / 2f + u * 0.15f
+        drawBar(c, RectF(x, barTop, right, barTop + u * 0.11f), limit.pct, p, due)
     }
 
     /**
@@ -204,13 +239,12 @@ object GaugeRenderer {
         val bmp = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
         val limit = snap.worst()
-        val span = if (limit === snap.week) Limit.WEEK_SPAN_MS else Limit.FIVE_SPAN_MS
 
         plate(c, RectF(0f, 0f, s.toFloat(), s.toFloat()), s * 0.24f, p, card)
 
         val pad = s * 0.13f
         drawArc(c, RectF(pad, pad, s - pad, s - pad), limit.pct, p, s * 0.075f,
-            limit.dueFraction(now, span))
+            snap.due(limit, now))
 
         val glow = s * 0.055f
         val numPt = paint(s * 0.30f, if (limit.pct == null) p.faint else p.title, MEDIUM)
