@@ -144,7 +144,7 @@ class TableSkin(Skin):
             row=1, column=0, columnspan=4, sticky="ew", pady=(z(3), z(4))
         )
 
-        self.five = Row(body, 2, "5시간")
+        self.five = None if self.no_five else Row(body, 2, "5시간")
         self.week = Row(body, 3, "주간")
 
         # 모델별 한도 줄과의 구분선. 그 줄이 비면 자리(1px)는 두고 색만 지운다.
@@ -161,7 +161,7 @@ class TableSkin(Skin):
 
         # 줄 높이를 못 박아 둔다. 비어 있는 줄도 같은 높이를 차지한다.
         cell = tkfont.Font(font=(NUM, zf(12), "bold")).metrics("linespace") + z(4)
-        for r in (2, 3, 5):
+        for r in (3, 5) if self.no_five else (2, 3, 5):
             body.grid_rowconfigure(r, minsize=max(cell, GAUGE_H) + ROW_PAD * 2)
 
     # -------------------------------------------------- 클로디 (놀이는 claudi.py 에)
@@ -210,7 +210,8 @@ class TableSkin(Skin):
         self.feel(usage)  # 사용량 → 클로디 기분 (base.feel)
         self._head_normal()
         m = marks(usage)
-        self.five.set(usage.five.pct, usage.five.left, m.five)
+        if self.five is not None:
+            self.five.set(usage.five.pct, usage.five.left, m.five)
         self.week.set(usage.week.pct, usage.week.left, m.week_due)
         self.stamp.config(text=f"{stamp} 기준")
         self._note_off()
@@ -232,7 +233,8 @@ class TableSkin(Skin):
         self._head_error(text)
         if not keep_values:
             self.stamp.config(text=f"{stamp} 기준")
-            self.five.set(None, "")
+            if self.five is not None:
+                self.five.set(None, "")
             self.week.set(None, "")
             self.model.clear()
             self.model_rule.configure(bg=P.bg)

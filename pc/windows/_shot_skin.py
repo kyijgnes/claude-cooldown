@@ -9,6 +9,8 @@
 
 뒤에 light / dark 를 붙이면 그 테마로 그린다 (없으면 윈도우 설정을 따른다).
     python _shot_skin.py card ok out.png light
+nofive 를 붙이면 5시간 한도가 없는 계정으로 그린다.
+    python _shot_skin.py card ok out.png nofive
 크기 배율은 zoom=1.25 처럼 준다 (작업표시줄 바는 늘 100%).
     python _shot_skin.py arc note out.png "새 버전 0.47" zoom=1.5
 
@@ -41,8 +43,12 @@ from skins.base import P, set_palette, set_zoom  # noqa: E402
 STAMP = "03:07"
 
 
-def demo(extreme: bool = False) -> Usage:
+def demo(extreme: bool = False, no_five: bool = False) -> Usage:
     now = datetime.now(timezone.utc)
+    if no_five:
+        u = demo(extreme)
+        u.five, u.no_five = Limit("5시간"), True
+        return u
     if extreme:
         return Usage(
             five=Limit("5시간", 100.0, now + timedelta(hours=4, minutes=59)),
@@ -91,7 +97,9 @@ def main() -> None:
     extra = sys.argv[4:]
     theme = next((a for a in extra if a in ("light", "dark", "auto")), "auto")
     zoom = next((float(a[5:]) for a in extra if a.startswith("zoom=")), 1.0)
-    words = [a for a in extra if a not in ("light", "dark", "auto") and not a.startswith("zoom=")]
+    none = "nofive" in extra
+    words = [a for a in extra if a not in ("light", "dark", "auto", "nofive")
+             and not a.startswith("zoom=")]
     set_palette(theme)
 
     skin = skins.make(key)
@@ -99,6 +107,7 @@ def main() -> None:
         raise SystemExit(f"'{key}' 스킨을 찾을 수 없습니다 (있는 것: "
                          f"{[c.key for c in skins.SKINS]})")
 
+    skin.no_five = none
     set_zoom(1.0 if skin.dockable else zoom)
     root = tk.Tk()
     root.withdraw()
@@ -108,16 +117,16 @@ def main() -> None:
     skin.build(body)
 
     if mode == "ok":
-        skin.show(demo(), STAMP)
+        skin.show(demo(no_five=none), STAMP)
     elif mode == "max":
-        skin.show(demo(extreme=True), STAMP)
+        skin.show(demo(True, none), STAMP)
     elif mode == "note":
         # 값은 멀쩡한데 알릴 것이 있는 상태 — 앱이 show() 바로 뒤에 notice() 를 부른다
         # 넷째 인자로 문구를 넘기면 그걸 쓴다 (새 알림 문구의 폭을 재 볼 때)
-        skin.show(demo(), STAMP)
+        skin.show(demo(no_five=none), STAMP)
         skin.notice(words[0] if words else "20:03 시작 실패")
     elif mode == "net":
-        skin.show(demo(), STAMP)
+        skin.show(demo(no_five=none), STAMP)
         skin.show_error("연결 실패", True, STAMP)
     else:
         skin.show_error(words[0] if words else "눌러서 다시 연결", False, STAMP)

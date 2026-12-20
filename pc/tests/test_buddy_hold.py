@@ -138,6 +138,7 @@ def wired(ready, tkroot):  # noqa: F811
     b, clock, _ = ready
     b.to_local = lambda _w, x, y: (x, y)
     a = object.__new__(app.App)
+    a.last_usage = None
     a.root = tk.Toplevel(tkroot)
     a.root.withdraw()
     a.body = tk.Frame(a.root)

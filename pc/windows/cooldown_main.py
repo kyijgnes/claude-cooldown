@@ -8,7 +8,7 @@
 안쪽은 **왼쪽 탭 줄**(고른 탭은 바탕이 본문과 이어지고 초록 막대가 선다) + 오른쪽 본문.
 
 - 셈은 하지 않는다. 사용량은 `cooldown_core`, 기록은 `cooldown_stats`, 요금은 `cooldown_api`,
-  그리기 몸통은 앱의 `_pace_body`·`_stats_body`·`_api_body` 를 그대로 부른다.
+  그리기 몸통은 앱의 `_pace_lines`·`_stats_body`·`_api_body` 를 그대로 부른다.
 - 설정을 바꾸는 것도 앱의 메서드(`toggle_ping`·`switch_skin`·…)를 부를 뿐이다. 여기서 설정 파일을
   직접 쓰지 않는다.
 - **팝업과 따로 센다.** `App._close_panels` 는 팝업만 닫으므로 메인 화면에서 폰 연결·
@@ -19,6 +19,8 @@
 - **값이 바뀌면 저절로 다시 그린다.** 1초마다 지금 값의 지문(`_signature`)을 재서 달라졌을 때만
   본문을 다시 짓는다. 트레이에서 바꾼 것·새로 받은 사용량·남은 시간까지 따라온다.
   밝기가 바뀌면 색이 위젯에 박혀 있으므로 창을 통째로 다시 짓는다.
+- **창 높이는 모든 탭(안쪽 탭까지) 중 가장 긴 것 하나로 고정**한다(`_measure`). 한 탭이 길어지면 안쪽
+  탭으로 나누거나 그 목록 안에서만 넘긴다. 본문 맨 위에 탭 이름을 또 적지 않는다(12-20).
 - 툴팁·설명 문단을 넣지 않는다(폴더 규칙). 이름은 하는 일로, 값은 화면에 그대로.
 """
 
@@ -27,6 +29,7 @@ from __future__ import annotations
 import os
 import time
 import tkinter as tk
+import tkinter.font as tkfont
 from datetime import datetime
 
 import cooldown_api
@@ -42,7 +45,8 @@ from skins import thumbs
 from skins.base import KR, MARK_W, NUM, P, fill_w, mark_x, tone
 
 W = 580  # 창 폭 (px)
-MIN_H = 380  # 창 최소 높이. 실제 높이는 모든 탭 중 가장 큰 것에 맞춰 한 번 정해 고정한다
+MIN_H = 400  # 창 최소 높이. 실제 높이는 모든 탭 중 가장 큰 것에 맞춰 한 번 정해 고정한다.
+# 열어 둔 채 자랄 수 있는 탭(모닝 스타터 시각 4개·바 디자인을 고른 위젯 모양)이 들어가는 값이다
 NAV_W = 150  # 왼쪽 탭 줄 폭 (가장 긴 탭 이름 `클로드 모닝 스타터` 가 들어가는 만큼)
 PAD = 16  # 본문 좌우 여백
 TOP_PAD = 10  # 본문 위 여백
@@ -136,9 +140,8 @@ def work_area_at(x: int, y: int):
     return None
 
 # (키, 이름). 이름은 메뉴와 같은 말(`Label`)을 쓴다. API 는 기록이 있는 PC 에서만 보인다.
-USAGE_TABS = ("usage", "pace", "stats", "api")
-# 옛 탭 키 → 지금 탭 (11-13: `일별 사용 기록` 은 `사용 기록` 의 일별로 들어갔다)
-OLD_TABS = {"daily": "stats"}
+# 옛 탭 키 → 지금 탭 (11-13: `일별 사용 기록` 은 `사용 기록` 의 일별로, 12-20: `이번 주 사용 속도` 는 `사용량` 의 주간 한도 밑으로 들어갔다)
+OLD_TABS = {"daily": "stats", "pace": "usage"}
 
 
 class MainScreen:
@@ -188,6 +191,7 @@ class MainScreen:
         if not self.is_open():
             # 새로 열면 사용 기록은 일별부터 (탭을 오가는 동안은 고른 기간이 그대로다)
             self.app._stats_period = self.m.STATS_TABS[0]
+            self.app._api_view = self.m.API_TABS[0]
             self._ping_draft, self._ping_warn, self._fail_seen = None, "", None
         if tab in self._tab_keys():
             self.tab = tab
@@ -303,21 +307,23 @@ class MainScreen:
 
     def _tabs(self) -> list[tuple[str, str]]:
         Label = self.m.Label
-        out = [("usage", "사용량"), ("pace", "이번 주 사용 속도"), ("stats", "사용 기록")]
+        out = [("usage", "사용량"), ("stats", "사용 기록")]
         if cooldown_api.available():
             out.append(("api", "API 사용 요금"))
-        out += [
-            ("look", Label.LOOK),
-            ("ping", Label.PING),
-            ("phone", "폰·원격"),
-            ("conf", Label.CONF),
-        ]
+        out.append(("look", Label.LOOK))
+        if not self.app.no_five:  # 5시간 한도가 없으면 미리 열어 둘 창도 없다
+            out.append(("ping", Label.PING))
+        out += [("phone", "폰·원격"), ("conf", Label.CONF)]
         return out
 
     def _build(self, spot: tuple[int, int] | None) -> None:
         """창을 새로 짓는다. `spot` 이 있으면 그 자리에(밝기를 바꿔 다시 지을 때)."""
         app = self.app
-        top = tk.Toplevel(app.root)
+        # Label 은 글자 양옆에 3px 이 숨어 있어 막대·단추와 줄이 어긋난다. 이 창의 것만 걷고
+        # 줄 높이는 그대로 두려고 위아래로 옮긴다
+        for name, v in (("borderWidth", 0), ("padX", 0), ("padY", 3)):
+            app.root.option_add(f"*CooldownMain*Label.{name}", v)
+        top = tk.Toplevel(app.root, class_="CooldownMain")
         top.withdraw()
         top.overrideredirect(True)
         top.configure(bg=P.bg)
@@ -373,7 +379,7 @@ class MainScreen:
         tk.Frame(nav, bg=P.track, height=6).pack(fill="x")
         for key, name in self._tabs():
             if key == "look":  # 읽는 쪽(사용량)과 바꾸는 쪽(설정) 사이 한 줄
-                tk.Frame(nav, bg=P.line, height=1).pack(fill="x", padx=14, pady=6)
+                tk.Frame(nav, bg=P.gauge, height=1).pack(fill="x", padx=14, pady=6)
             self._nav_item(nav, key, name)
 
         top.bind("<Escape>", lambda _e: self.close())
@@ -386,6 +392,11 @@ class MainScreen:
         saved = self.tab
         need = self._measure()
         self.tab = saved
+        # 열 때 이미 서 있는 띠 줄만큼은 더 크게 연다 (안 그러면 딱 맞춘 본문이 그만큼 밀려 넘친다)
+        self._banners(self._banner_box)
+        top.update_idletasks()
+        if self._banner_box.winfo_children():
+            need += self._banner_box.winfo_reqheight()
         work = self._work(spot)
         h = max(MIN_H, chrome + need)
         if work is not None:  # 작은 화면이면 작업 영역에 맞춰 줄이고 본문은 휠로 넘긴다
@@ -478,21 +489,24 @@ class MainScreen:
 
     def _measure(self) -> int:
         """모든 탭을 한 번씩 그려 가장 큰 본문 높이를 잰다 (창 높이를 이 하나로 고정하려고)."""
-        a = self.app
-        saved = a._stats_period
+        a, m = self.app, self.m
+        # 안쪽 탭이 있는 것은 안쪽까지 다 잰다: 탭 → (고른 것을 담은 앱 값, 안쪽 탭 이름들)
+        inside = {"stats": ("_stats_period", m.STATS_TABS), "api": ("_api_view", m.API_TABS)}
         best = 0
-        try:
-            for key in self._tab_keys():
-                self.tab = key
-                # 사용 기록은 기간(일별·주별·…)마다 높이가 다르다. 다 재서 가장 큰 것을 쓴다
-                for period in (self.m.STATS_TABS if key == "stats" else (None,)):
-                    if period is not None:
-                        a._stats_period = period
+        for key in self._tab_keys():
+            self.tab = key
+            attr, names = inside.get(key, (None, (None,)))
+            saved = getattr(a, attr) if attr else None
+            try:
+                for name in names:
+                    if attr:
+                        setattr(a, attr, name)
                     wrap = self._draw_body(banners=False)
                     self.top.update_idletasks()
                     best = max(best, wrap.winfo_reqheight() + TOP_PAD + BOT_PAD)
-        finally:
-            a._stats_period = saved
+            finally:
+                if attr:
+                    setattr(a, attr, saved)
         return best
 
     # -------------------------------------------------- 탭 줄
@@ -503,7 +517,7 @@ class MainScreen:
         bar.pack(side="left", fill="y")
         lbl = tk.Label(
             row, text=name, bg=P.track, fg=P.label, font=(KR, 10), anchor="w",
-            padx=12, pady=6, cursor="hand2",
+            padx=13, pady=8, cursor="hand2",
         )
         lbl.pack(side="left", fill="x", expand=True)
         for w in (row, lbl):
@@ -546,9 +560,9 @@ class MainScreen:
         u = a.last_usage
         usage = None
         if u is not None:
-            usage = (u.five.pct, u.five.resets_at, u.week.pct, u.week.resets_at,
+            usage = (u.no_five, u.five.pct, u.five.resets_at, u.week.pct, u.week.resets_at,
                      tuple((s.label, s.pct, s.resets_at) for s in u.scoped))
-        minute = datetime.now().strftime("%H:%M") if self.tab in ("usage", "pace", "ping") else ""
+        minute = datetime.now().strftime("%H:%M") if self.tab in ("usage", "ping") else ""
         return (
             self.tab, usage, minute, type(a.last_error).__name__, str(a.last_error or ""),
             a.skin.key, a.state.get("theme"), a.state.get("topmost"), a.state.get("dock"),
@@ -582,8 +596,10 @@ class MainScreen:
         if not self.is_open():
             return
         try:
-            if self.app.applied_theme != self._theme:
-                # 색은 만들 때 박히므로 통째로 다시 짓는다 (자리는 그대로)
+            tabs_moved = ("ping" in self._nav) == self.app.no_five  # 5시간 한도가 없어졌거나 다시 생김
+            if self.app.applied_theme != self._theme or (
+                    tabs_moved and not getattr(self, "_dialog_open", False)):
+                # 색·탭 줄은 만들 때 박히므로 통째로 다시 짓는다 (자리는 그대로)
                 spot = (self.top.winfo_x(), self.top.winfo_y())
                 self.close()
                 self._build(spot)
@@ -618,19 +634,12 @@ class MainScreen:
         wrap.pack(fill="both", expand=True, padx=PAD, pady=(TOP_PAD, BOT_PAD))
         if banners:
             self._banners(self._banner_box)
-        name = dict(self._tabs())[self.tab]
-        head = tk.Frame(wrap, bg=P.bg)
-        head.pack(fill="x", pady=(0, 8))
-        tk.Label(head, text=name, bg=P.bg, fg=P.title, font=(KR, 14, "bold")).pack(side="left")
-        if self.tab == "usage":
-            self._button(head, "새로고침", self.app.refresh_now).pack(side="right")
-
+        # 본문 맨 위에 탭 이름을 또 적지 않는다. 바로 왼쪽에 고른 탭이 밝게 서 있다 (12-20)
         try:
             {
                 "usage": self._tab_usage,
-                "pace": lambda w: self.app._pace_body(w, INNER),
                 "stats": lambda w: self.app._stats_body(w, INNER, self._fit),
-                "api": lambda w: self.app._api_body(w, INNER),
+                "api": lambda w: self.app._api_body(w, INNER, self._fit),
                 "look": self._tab_look,
                 "ping": self._tab_ping,
                 "phone": self._tab_phone,
@@ -667,7 +676,7 @@ class MainScreen:
             box.pack(fill="x", pady=(0, 6))
             tk.Frame(box, bg=color, width=3).pack(side="left", fill="y")
             tk.Label(box, text=text, bg=P.track, fg=P.title, font=(KR, 10), anchor="w",
-                     padx=12, pady=6).pack(side="left", fill="x", expand=True)
+                     padx=12, pady=8).pack(side="left", fill="x", expand=True)
             b = self._button(box, btn, fn, primary=True)
             b.pack(side="right", padx=8, pady=4)
 
@@ -678,24 +687,31 @@ class MainScreen:
         if a.last_error is not None and not isinstance(a.last_error, LoginRequired):
             tk.Label(wrap, text=f"{a.last_error_stamp} {a._error_text(a.last_error)}",
                      bg=P.bg, fg=P.red, font=(KR, 9), anchor="w").pack(fill="x", pady=(0, 8))
+        head = tk.Frame(wrap, bg=P.bg)
+        head.pack(fill="x", pady=(0, 4))
+        self._button(head, "새로고침", a.refresh_now).pack(side="right")
+        stamp = f"기준 {u.fetched_at.astimezone():%H:%M}" if u is not None else "사용량을 아직 못 받았어요."
+        tk.Label(head, text=stamp, bg=P.bg, fg=P.label, font=(KR, 9)).pack(side="left")
         if u is None:
-            tk.Label(wrap, text="사용량을 아직 못 받았어요.", bg=P.bg, fg=P.faint,
-                     font=(KR, 10)).pack(anchor="w", pady=12)
             return
-        stamp = u.fetched_at.astimezone().strftime("%H:%M")
-        tk.Label(wrap, text=f"기준 {stamp}", bg=P.bg, fg=P.faint, font=(KR, 8),
-                 anchor="w").pack(fill="x", pady=(0, 4))
         m = marks(u)  # 위젯과 같은 셈(cooldown_core.marks) — 눈금이 서로 어긋나지 않는다
-        self._limit(wrap, "5시간 한도", u.five, m.five)
-        self._limit(wrap, "주간 한도", u.week, m.week_due)
+        if not u.no_five:
+            self._limit(wrap, "5시간 한도", u.five, m.five)
+        self._limit(wrap, "주간 한도", u.week, m.week_due, after=m.week is not None)
+        if m.week is not None:
+            a._pace_lines(wrap, m.week)
+            tk.Frame(wrap, bg=P.bg, height=8).pack()
         if u.scoped:
             self._section(wrap, "모델별 주간 한도")
             for s in u.scoped:
-                self._limit(wrap, s.label, s, None, small=True)
+                # 주간 한도와 같은 때 풀리면 위와 같은 말이라 초기화 줄을 또 적지 않는다
+                same = s.resets_at is None or (u.week.resets_at is not None and abs(
+                    (s.resets_at - u.week.resets_at).total_seconds()) < 120)
+                self._limit(wrap, s.label, s, None, small=True, when=not same)
 
-    def _limit(self, wrap, name, limit, due, small=False) -> None:
+    def _limit(self, wrap, name, limit, due, small=False, when=True, after=False) -> None:
         box = tk.Frame(wrap, bg=P.bg)
-        box.pack(fill="x", pady=(0, 6 if small else 10))
+        box.pack(fill="x", pady=(0, 2 if after else 6 if small else 10))  # `after`: 바로 밑에 딸린 줄이 온다
         top = tk.Frame(box, bg=P.bg)
         top.pack(fill="x")
         tk.Label(top, text=name, bg=P.bg, fg=P.title,
@@ -706,12 +722,14 @@ class MainScreen:
         h = 6 if small else 10
         c = tk.Canvas(box, width=INNER, height=h + 4, bg=P.bg, highlightthickness=0, bd=0)
         c.pack(fill="x", pady=(2, 2))
-        c.create_rectangle(0, 2, INNER, 2 + h, fill=P.track, width=0)
+        c.create_rectangle(0, 2, INNER, 2 + h, fill=P.gauge, width=0)
         if pct:
             c.create_rectangle(0, 2, fill_w(pct, INNER), 2 + h, fill=tone(pct), width=0)
         if due is not None:
             x = mark_x(due, INNER)
             c.create_rectangle(x, 0, x + MARK_W, h + 4, fill=P.title, width=0)
+        if not when:
+            return
         parts = []
         if limit.resets_at is not None:
             parts.append(f"초기화 {self.app._when_text(limit.resets_at)}")
@@ -723,9 +741,8 @@ class MainScreen:
                  font=(KR, 9), anchor="w").pack(fill="x")
 
     # ---- 위젯 모양
-    # 모양은 작은 그림 카드 한 줄, 나머지(밝기·크기·불투명도)는 이름 + 고르기 한 줄씩.
+    # 모양은 작은 그림 카드 한 줄, 나머지(밝기·크기)는 이름 + 고르기 한 줄씩.
     LOOK_THEMES = (("auto", "윈도우 설정 따름"), ("light", "밝게"), ("dark", "어둡게"))
-    LOOK_ALPHAS = ((1.0, "100%"), (0.96, "96%"), (0.88, "88%"), (0.75, "75%"))
     LOOK_ZOOMS = ((0.9, "90%"), (1.0, "100%"), (1.25, "125%"), (1.5, "150%"))
     LOOK_SCOPED = ((0, "늘"), (30, "30초마다"), (60, "1분마다"), (300, "5분마다"), (-1, "안 띄움"))
     LOOK_COLS = 5  # 카드 한 줄에 몇 개 (넘으면 다음 줄)
@@ -738,9 +755,9 @@ class MainScreen:
         grid.pack(fill="x")
         gap = 6
         cols = self.LOOK_COLS
-        cw = (INNER - gap * (cols - 1)) // cols
+        cw, rest = divmod(INNER - gap * (cols - 1), cols)  # 나머지는 앞 카드부터 1px 씩 (오른쪽 끝을 맞춘다)
         for i, cls in enumerate(skins.SKINS):
-            card = self._look_card(grid, cls, a.skin.key == cls.key, cw,
+            card = self._look_card(grid, cls, a.skin.key == cls.key, cw + (i % cols < rest),
                                    lambda k=cls.key: a.switch_skin(k))
             card.grid(row=i // cols, column=i % cols, padx=(0 if i % cols == 0 else gap, 0),
                       pady=(0 if i < cols else gap, 0))
@@ -751,14 +768,11 @@ class MainScreen:
         theme = a.state["theme"]
         self._look_row(rows, 0, "밝기", lambda box: self._segments(box, [
             (text, theme == key, lambda k=key: a.switch_theme(k)) for key, text in self.LOOK_THEMES]))
-        # 작업표시줄 바는 띠 높이를 따르므로 크기를 못 바꾼다 — 그때는 칸을 흐리게 둔다
-        zoom, sized = a._zoom(), not a.skin.dockable
-        self._look_row(rows, 1, "크기", lambda box: self._segments(box, [
-            (text, abs(zoom - v) < 0.005, lambda v=v: a.set_zoom(v)) for v, text in self.LOOK_ZOOMS],
-            enabled=sized), dim=not sized)
-        alpha = a._alpha()
-        self._look_row(rows, 2, "불투명도", lambda box: self._segments(box, [
-            (text, abs(alpha - v) < 0.005, lambda v=v: a.set_alpha(v)) for v, text in self.LOOK_ALPHAS]))
+        # 작업표시줄 바는 띠 높이를 따르므로 크기를 못 바꾼다. 그때는 줄을 안 세운다
+        zoom = a._zoom()
+        if not a.skin.dockable:
+            self._look_row(rows, 1, "크기", lambda box: self._segments(box, [
+                (text, abs(zoom - v) < 0.005, lambda v=v: a.set_zoom(v)) for v, text in self.LOOK_ZOOMS]))
 
         tk.Frame(wrap, bg=P.line, height=1).pack(fill="x", pady=(4, 2))
         self._switch(wrap, Label.TOPMOST, bool(a.state["topmost"]), a.toggle_topmost)
@@ -770,31 +784,74 @@ class MainScreen:
             rows2 = tk.Frame(wrap, bg=P.bg)
             rows2.pack(fill="x", pady=(2, 0))
             rows2.columnconfigure(1, weight=1)
-            self._look_row(rows2, 0, "바 캐릭터", lambda box: self._segments(box, [
-                (name, (now or cooldown_pack.CLAUDI) == name, lambda n=name: self._set_buddy(n))
-                for name in [cooldown_pack.CLAUDI, *chars]]))
+            self._look_row(rows2, 0, "바 캐릭터", lambda box: self._buddy_row(box, chars, now))
             # 캐릭터를 가리는 모델별 글자(`Fable 10%`)를 얼마나 자주 띄울지. 넓은 바에 캐릭터가 섰을 때만 쓰인다
             if getattr(a.skin, "scoped_tunable", lambda: False)():
                 every = a._scoped_every()
                 self._look_row(rows2, 1, Label.SCOPED_EVERY, lambda box: self._segments(box, [
                     (text, every == v, lambda v=v: a.set_scoped_every(v)) for v, text in self.LOOK_SCOPED]))
-            # 넣기·내보내기 (11-20). 넣어도 바 캐릭터는 안 바뀐다. 위 고르기 칸에서 고른다.
-            # 만들기 창은 11-21 에 뺐다(사용자: 팩은 고르기 화면에서 만들어 적용한 것만 넣는다)
-            add_row = tk.Frame(wrap, bg=P.bg)
-            add_row.pack(fill="x", pady=(2, 0))
-            buttons = [("캐릭터팩 넣기", self._pack_in)]
-            if chars:
-                buttons.append(("내보내기", lambda: self._pack_out(add_row)))
-                # 폰 앱에서 가져갈 팩 (11-22). 그림은 이 PC 에서 파일로만 나가고 서버엔 안 간다
-                buttons.append(("폰으로 보낼 팩 만들기", lambda: self._phone_out(add_row)))
-            for i, (text, fn) in enumerate(reversed(buttons)):
-                a._themed_button(add_row, text, fn, width=0).pack(
-                    side="right", padx=(6 if i else 0, 0))
             note = getattr(self, "_pack_note", None)
             if note:
                 text, bad = note
                 tk.Label(wrap, text=text, bg=P.bg, fg=P.red if bad else P.sub, font=(KR, 9),
                          anchor="e").pack(fill="x", pady=(2, 0))
+
+    def _buddy_row(self, box: tk.Frame, chars: list[str], now: str | None) -> None:
+        """바에 세울 캐릭터 고르기 + 드물게 쓰는 팩 일은 [⋯] 안에 (12-20 사용자: 폰으로 내보내기는 잘 안 쓴다).
+        넣은 캐릭터가 없으면 고를 것도 내보낼 것도 없으니 [캐릭터팩 넣기] 하나만.
+        팩을 넣어도 바 캐릭터는 안 바뀐다. 만들기 창은 11-21 에 뺐다(팩은 고르기 화면에서 만든 것만 넣는다)."""
+        if not chars:
+            self._button(box, "캐릭터팩 넣기", self._pack_in).pack(side="right")
+            return
+        more = self._button(box, "⋯", lambda: self._drop(more, self._pack_menu(chars)))
+        more.config(pady=2)
+        more.pack(side="right", fill="y", padx=(6, 0))
+        names, cur = [cooldown_pack.CLAUDI, *chars], now or cooldown_pack.CLAUDI
+        bold = tkfont.Font(font=(KR, 9, "bold"))
+        if sum(bold.measure(n) + 25 for n in names) <= self.BUDDY_W:
+            self._segments(box, [(n, cur == n, lambda n=n: self._set_buddy(n)) for n in names])
+            return
+        # 다 늘어놓을 수 없을 만큼 많으면 지금 것만 보이고 눌러서 고른다
+        def menu():
+            m = tk.Menu(self.top, tearoff=0)
+            for n in names:
+                m.add_command(label=("✓ " if n == cur else "    ") + n, command=lambda n=n: self._set_buddy(n))
+            return m
+
+        pick = self._button(box, self._short_name(cur, bold) + " ▼", lambda: self._drop(pick, menu()))
+        pick.config(pady=3)
+        pick.pack(side="right")
+
+    BUDDY_W = 300  # 바 캐릭터 이름들을 한 줄에 늘어놓을 수 있는 폭
+
+    def _short_name(self, name: str, font) -> str:
+        return self.app._cut(name, font, self.BUDDY_W - 50)
+
+    @staticmethod
+    def _drop(w: tk.Widget, menu: tk.Menu) -> None:
+        """단추 바로 밑에 차림표를 편다."""
+        menu.tk_popup(w.winfo_rootx(), w.winfo_rooty() + w.winfo_height())
+
+    def _pack_menu(self, chars: list[str]) -> tk.Menu:
+        """[⋯]: 캐릭터팩 넣기·내보내기·폰으로 보낼 팩. 캐릭터가 여럿이면 옆으로 펴서 고른다."""
+        m = tk.Menu(self.top, tearoff=0)
+        m.add_command(label="캐릭터팩 넣기", command=self._pack_in)
+        # 폰 앱에서 가져갈 팩은 이 PC 에서 파일로만 나가고 서버엔 안 간다 (11-22)
+        busy = getattr(self, "_phone_busy", False)
+        if len(chars) == 1:
+            m.add_command(label="캐릭터팩 내보내기", command=lambda: self._pack_save(chars[0]))
+            m.add_command(label="폰으로 보낼 팩 만들기", command=lambda: self._phone_save(chars),
+                          state="disabled" if busy else "normal")
+            return m
+        out, phone = tk.Menu(m, tearoff=0), tk.Menu(m, tearoff=0)
+        phone.add_command(label=f"전부 ({len(chars)}명)", command=lambda: self._phone_save(None))
+        phone.add_separator()
+        for n in chars:
+            out.add_command(label=n, command=lambda n=n: self._pack_save(n))
+            phone.add_command(label=n, command=lambda n=n: self._phone_save([n]))
+        m.add_cascade(label="캐릭터팩 내보내기", menu=out)
+        m.add_cascade(label="폰으로 보낼 팩 만들기", menu=phone, state="disabled" if busy else "normal")
+        return m
 
     def _set_buddy(self, name: str) -> None:
         """바에 세울 캐릭터를 바꾸고 위젯을 다시 짓는다."""
@@ -836,17 +893,6 @@ class MainScreen:
             return
         self._pack_changed(f"「{name}」 넣음 · 바 캐릭터에서 고르기")
 
-    def _pack_out(self, anchor: tk.Widget) -> None:
-        chars = cooldown_pack.characters()
-        if len(chars) == 1:
-            self._pack_save(chars[0])
-            return
-        m = tk.Menu(self.top, tearoff=0)
-        for name in chars:
-            m.add_command(label=name, command=lambda n=name: self._pack_save(n))
-        m.tk_popup(anchor.winfo_rootx() + anchor.winfo_width() - 80,
-                   anchor.winfo_rooty() + anchor.winfo_height())
-
     def _pack_save(self, char: str) -> None:
         from tkinter import filedialog
 
@@ -870,22 +916,9 @@ class MainScreen:
         self._pack_changed(f"「{char}」 내보냄 · {os.path.basename(dest)}")
 
     # ---- 폰으로 보낼 팩 (cooldown_pack_export). 굽는 데 몇 초~몇십 초 걸려 따로 돌린다
-    def _phone_out(self, anchor: tk.Widget) -> None:
+    def _phone_save(self, chars: list[str] | None) -> None:
         if getattr(self, "_phone_busy", False):
             return
-        chars = cooldown_pack.characters()
-        if len(chars) == 1:
-            self._phone_save(chars)
-            return
-        m = tk.Menu(self.top, tearoff=0)
-        m.add_command(label=f"전부 ({len(chars)}명)", command=lambda: self._phone_save(None))
-        m.add_separator()
-        for name in chars:
-            m.add_command(label=name, command=lambda n=name: self._phone_save([n]))
-        m.tk_popup(anchor.winfo_rootx() + anchor.winfo_width() - 80,
-                   anchor.winfo_rooty() + anchor.winfo_height())
-
-    def _phone_save(self, chars: list[str] | None) -> None:
         import threading
         from tkinter import filedialog
 
@@ -936,9 +969,9 @@ class MainScreen:
         c = tk.Canvas(card, width=w - 4, height=self.THUMB_H, bg=P.track,
                       highlightthickness=0, bd=0, cursor="hand2")
         c.pack()
-        thumbs.draw(c, cls.key, w - 4, self.THUMB_H)
+        thumbs.draw(c, cls.key, w - 4, self.THUMB_H, one=self.app.no_five)
         lbl = tk.Label(card, text=thumbs.short_name(cls), bg=P.bg, fg=P.title if on else P.sub,
-                       font=(KR, 9, "bold") if on else (KR, 9), pady=2, cursor="hand2")
+                       font=(KR, 9, "bold") if on else (KR, 9), pady=4, cursor="hand2")
         lbl.pack(fill="x")
 
         def go(_e=None):
@@ -951,30 +984,23 @@ class MainScreen:
         return card
 
     @staticmethod
-    def _look_row(rows: tk.Frame, r: int, label: str, build, dim: bool = False) -> None:
-        tk.Label(rows, text=label, bg=P.bg, fg=P.faint if dim else P.title, font=(KR, 10),
+    def _look_row(rows: tk.Frame, r: int, label: str, build) -> None:
+        tk.Label(rows, text=label, bg=P.bg, fg=P.title, font=(KR, 10),
                  anchor="w").grid(
             row=r, column=0, sticky="w", pady=4)
         box = tk.Frame(rows, bg=P.bg)
         box.grid(row=r, column=1, sticky="e", pady=4)
         build(box)
 
-    def _segments(self, box: tk.Frame, options, enabled: bool = True) -> None:
-        """붙은 단추 여럿 중 하나 고르기. `options` = ((이름, 골랐나, 할 일), …).
-        `enabled` 가 거짓이면 흐리게 그리고 눌러도 아무 일 없다(고른 것도 초록 대신 테두리 색)."""
-        frame = tk.Frame(box, bg=P.line, padx=1, pady=1)
+    def _segments(self, box: tk.Frame, options) -> None:
+        """붙은 단추 여럿 중 하나 고르기. `options` = ((이름, 골랐나, 할 일), …)."""
+        frame = tk.Frame(box, bg=P.gauge, padx=1, pady=1)
         frame.pack(side="right")
         for i, (text, on, pick) in enumerate(options):
-            if enabled:
-                bg, fg = (P.green, P.bg) if on else (P.track, P.sub)
-            else:
-                bg, fg = (P.line if on else P.track), P.faint
-            lbl = tk.Label(frame, text=text, bg=bg, fg=fg,
-                           font=(KR, 9, "bold") if on else (KR, 9),
-                           padx=10, pady=3, cursor="hand2" if enabled else "")
+            lbl = tk.Label(frame, text=text, bg=P.green if on else P.track, fg=P.bg if on else P.sub,
+                           font=(KR, 9, "bold") if on else (KR, 9), padx=12, pady=5,
+                           cursor="" if on else "hand2")
             lbl.pack(side="left", padx=(0 if i == 0 else 1, 0))
-            if not enabled:
-                continue
 
             def go(_e=None, on=on, pick=pick):
                 if not on:
@@ -982,6 +1008,9 @@ class MainScreen:
                     self._render()
 
             lbl.bind("<Button-1>", go)
+            if not on:
+                lbl.bind("<Enter>", lambda _e, w=lbl: w.config(bg=self.app._mix(P.track, P.title, 0.1)))
+                lbl.bind("<Leave>", lambda _e, w=lbl: w.config(bg=P.track))
 
     # ---- 클로드 모닝 스타터
     # 한 장에 위에서 아래로: 켜기 · 다음 시작(+지금 시작) · 시작 시각(바로 고침) · 최근 시작.
@@ -1049,13 +1078,14 @@ class MainScreen:
         """시작 시각을 탭 안에서 바로 고친다. 시:분 칸은 타이핑·화살표·휠 다 된다.
         고친 것은 [저장](엔터)을 눌러야 들어간다. 간격 규칙에 걸리면 까닭을 빨갛게."""
         data = self._ping_draft
-        self._head(wrap, "시작 시각", f"간격 5시간 1분 이상 · 하루 {cooldown_ping.MAX_TIMES}개까지")
+        # 제목 줄 오른쪽: 평소엔 규칙, 고치는 중이면 [되돌리기] [저장]. 줄을 새로 세우지 않아 화면이 안 밀린다
+        foot = tk.Frame(wrap, bg=P.bg, height=32)
+        foot.pack(fill="x", pady=(0, 3))
+        foot.pack_propagate(False)
         grid = tk.Frame(wrap, bg=P.bg)
         grid.pack(fill="x")
         for c in range(2):
             grid.columnconfigure(c, weight=1, uniform="chip")
-        foot = tk.Frame(wrap, bg=P.bg)
-        foot.pack(fill="x")
 
         def changed():
             self._ping_warn = ""
@@ -1142,7 +1172,7 @@ class MainScreen:
             arrows.pack(side="left", padx=(1, 0))
             for text, d in (("▲", 1), ("▼", -1)):
                 arr = tk.Label(arrows, text=text, bg=P.track, fg=P.faint, font=(KR, 7),
-                               cursor="hand2", padx=2, pady=0)
+                               cursor="hand2", padx=4, pady=2)
                 arr.pack()
                 arr.bind("<ButtonPress-1>", lambda _e, d=d: hold(d))
                 arr.bind("<ButtonRelease-1>", release)
@@ -1154,7 +1184,7 @@ class MainScreen:
 
         field(0, 23).pack(side="left", padx=(10, 0), pady=4)
         tk.Label(cell, text=":", bg=P.track, fg=P.faint, font=(NUM, 13, "bold")).pack(
-            side="left", padx=2)
+            side="left", padx=5)
         field(1, 59).pack(side="left", pady=4)
         if drop is not None:  # 하나만 남으면 못 지운다
             x = tk.Label(cell, text="✕", bg=P.track, fg=P.faint, font=(KR, 10), cursor="hand2")
@@ -1171,22 +1201,24 @@ class MainScreen:
         return self._ping_draft_items() != [f"{t:%H:%M}" for t in times]
 
     def _ping_foot(self, foot: tk.Frame) -> None:
-        """고친 게 있을 때만 서는 줄: 왼쪽 상태(저장 전·까닭), 오른쪽 [되돌리기] [저장]."""
+        """`시작 시각` 제목 줄. 오른쪽은 평소 시각 규칙, 고쳤으면 [되돌리기] [저장], 저장에 걸리면 까닭."""
         for w in foot.winfo_children():
             w.destroy()
+        tk.Label(foot, text="시작 시각", bg=P.bg, fg=P.label, font=(KR, 9, "bold")).pack(side="left")
         if self._ping_dirty() or self._ping_warn:
-            row = tk.Frame(foot, bg=P.bg)
-            row.pack(fill="x", pady=(4, 0))
-            self._button(row, "저장", self._ping_save, primary=True).pack(side="right")
-            self._button(row, "되돌리기", self._ping_reset).pack(side="right", padx=(0, 6))
+            self._button(foot, "저장", self._ping_save, primary=True).pack(side="right")
+            self._button(foot, "되돌리기", self._ping_reset).pack(side="right", padx=(8, 6))
             text, color = (self._ping_warn, P.red) if self._ping_warn else ("저장 전", P.amber)
-            tk.Label(row, text=text, bg=P.bg, fg=color, font=(KR, 9), anchor="w",
-                     justify="left", wraplength=INNER - 150).pack(side="left", fill="x", expand=True)
+        else:
+            text, color = f"간격 5시간 1분 이상 · 하루 {cooldown_ping.MAX_TIMES}개까지", P.faint
+        tk.Label(foot, text=text, bg=P.bg, fg=color, font=(KR, 8)).pack(side="right")
         self._fit()
 
     def _ping_save(self) -> None:
         msg = self.app.save_ping_times(self._ping_draft_items())
-        self._ping_warn = msg
+        # 앱이 주는 긴 까닭은 제목 줄에 안 들어간다. 걸린 두 시각만 짧게
+        pair = cooldown_ping.gap_error(self._ping_draft_items())
+        self._ping_warn = f"5시간 1분 이상 띄우기 {pair[pair.rindex('('):]}" if pair else msg
         if not msg:
             self._ping_draft = None
         self._render()
@@ -1240,7 +1272,6 @@ class MainScreen:
     def _tab_phone(self, wrap: tk.Frame) -> None:
         Label = self.m.Label
         a = self.app
-        self._section(wrap, Label.PHONE, first=True)
         self._switch(wrap, Label.PUSH, bool(a.push_cfg.get("enabled")), a.toggle_push)
         if not cooldown_push.endpoint(a.push_cfg):
             state, color = "연결 안 됨", P.faint
@@ -1250,9 +1281,9 @@ class MainScreen:
             ok = cooldown_push.last_ok_at(a.push_cfg)
             state = f"마지막 전송 {a._friendly_time(ok)}" if ok else "아직 안 보냄"
             color = P.sub
-        self._value(wrap, "폰", state, color, button=(Label.PAIR.rstrip("…"), a.open_phone_link))
+        self._value(wrap, Label.PHONE, state, color, button=(Label.PAIR.rstrip("…"), a.open_phone_link))
 
-        self._section(wrap, Label.REMOTE)
+        self._rule(wrap)
         self._switch(wrap, Label.REMOTE_ON, bool(a.remote_cfg.get("enabled")), a.toggle_remote)
         folder = a.remote_cfg.get("folder") or cooldown_remote.default_folder()
         self._value(wrap, "세션 열 폴더", self._short_path(folder), P.sub,
@@ -1264,7 +1295,6 @@ class MainScreen:
     def _tab_conf(self, wrap: tk.Frame) -> None:
         Label = self.m.Label
         a = self.app
-        self._section(wrap, "클로드 로그인", first=True)
         if isinstance(a.last_error, LoginRequired) or a._login_gone():
             state, color = a._error_text(a.last_error) if a.last_error else "로그인 필요", P.red
         elif a._login_short():
@@ -1273,27 +1303,33 @@ class MainScreen:
             state, color = "이어져 있음", P.green
         else:
             state, color = "확인 전", P.faint
-        self._value(wrap, "사용량 읽기", state, color, button=("로그인 확인", a.open_login))
+        self._value(wrap, "클로드 로그인", state, color, button=("로그인 확인", a.open_login))
 
-        self._section(wrap, "메인 화면·위젯")
-        self._switch(wrap, Label.MAIN_CLICK_AWAY, bool(a.state.get("main_click_away")),
-                     a.toggle_main_click_away)
+        self._rule(wrap)
+        rows = tk.Frame(wrap, bg=P.bg)
+        rows.pack(fill="x")
+        rows.columnconfigure(1, weight=1)
         mode = a.state.get("widget_click") or "refresh"
-        self._choice(wrap, Label.WIDGET_CLICK, (
+        self._look_row(rows, 0, Label.WIDGET_CLICK, lambda box: self._segments(box, (
             (Label.WIDGET_CLICK_MAIN, mode != "refresh", lambda: a.set_widget_click("main")),
             (Label.WIDGET_CLICK_REFRESH, mode == "refresh", lambda: a.set_widget_click("refresh")),
-        ))
+        )))
+        self._switch(wrap, Label.MAIN_CLICK_AWAY, bool(a.state.get("main_click_away")),
+                     a.toggle_main_click_away)
 
-        self._section(wrap, "자동으로")
-        self._switch(wrap, Label.AUTO_UPDATE, bool(a.state.get("auto_update")), a.toggle_auto_update)
+        self._rule(wrap)
+        selfup = cooldown_selfupdate.can_self_update()
         self._switch(wrap, Label.AUTOSTART, self._autostart(), a.toggle_autostart,
                      locked=a._autostart_locked)
+        self._switch(wrap, Label.AUTO_UPDATE, bool(a.state.get("auto_update")), a.toggle_auto_update)
+        if selfup:
+            self._switch(wrap, Label.SELF_UPDATE, bool(a.state.get("self_update", True)),
+                         a.toggle_self_update)
 
-        self._section(wrap, "쿨다운 버전")
-        self._value(wrap, "앱", "켜져 있음", P.sub, button=("다시 시작", a.restart))
+        self._rule(wrap)
         ver = cooldown_newver.current() or "모름"
-        selfup = cooldown_selfupdate.can_self_update()
-        self._value(wrap, "지금 버전", ver if selfup else f"{ver} · 소스에서 실행", P.sub)
+        self._value(wrap, "쿨다운 버전", ver if selfup else f"{ver} · 소스에서 실행", P.sub,
+                    button=("쿨다운 다시 시작", a.restart))
         if a._newver_ask:
             # 한도에 걸려 한참 뒤에 물을 때만 그 시각을 보인다
             late = a._newver_ok_at - time.time() > 60
@@ -1310,25 +1346,14 @@ class MainScreen:
         if a._latest_at and not a._newver_ask:
             latest += datetime.fromtimestamp(a._latest_at).strftime(" · %H:%M 확인")
         self._value(wrap, "최신 버전", latest, color, button=("업데이트 확인", a.check_now))
+        # 새 버전을 받는 단추는 맨 위 띠 줄에 있다(`_banners`). 여기는 어디까지 됐는지만
         if a._new_version and selfup:
             st = a._selfupd_state or ("확인 중" if a._newver_ask else "받을 차례")
             if st == "받아 둠" and a.state.get("self_update", True):
                 st = "받아 둠 · 자리 비면 바꿔 켬"
             if a._selfupd_why:
                 st += f" · {a._selfupd_why}"
-            bad = "실패" in st
-            self._value(wrap, f"{a._new_version} 업데이트", st, P.red if bad else P.amber,
-                        button=("지금 업데이트", a.update_now, True))
-        elif a._new_version:
-            self._value(wrap, f"{a._new_version} 업데이트", "릴리스 페이지에서 받기", P.amber,
-                        button=(f"v{a._new_version} 받기", a.open_release, True))
-        if selfup:
-            self._switch(wrap, Label.SELF_UPDATE, bool(a.state.get("self_update", True)),
-                         a.toggle_self_update)
-        if a._update_pending is not None:
-            self._section(wrap, "클로드 앱 버전")
-            self._value(wrap, "새 버전", f"{a._update_pending.target} 대기", P.amber,
-                        button=("다시 켜기", a.apply_update))
+            self._value(wrap, f"{a._new_version} 업데이트", st, P.red if "실패" in st else P.amber)
 
     # -------------------------------------------------- 부품
     @staticmethod
@@ -1336,8 +1361,15 @@ class MainScreen:
         tk.Label(wrap, text=title, bg=P.bg, fg=P.label, font=(KR, 9, "bold"),
                  anchor="w").pack(fill="x", pady=(0 if first else 10, 2))
 
+    @staticmethod
+    def _rule(wrap) -> None:
+        """성격이 다른 설정 사이 한 줄."""
+        tk.Frame(wrap, bg=P.line, height=1).pack(fill="x", pady=6)
+
     def _button(self, parent, text, command, primary=False) -> tk.Button:
         return self.app._themed_button(parent, text, command, primary=primary, width=0)
+
+    VALUE_X = 96  # 값이 시작하는 자리 (가장 긴 이름 `클로드 로그인` 다음)
 
     def _value(self, wrap, label: str, value: str, color: str | None = None,
                button: tuple | None = None) -> tk.Frame:
@@ -1350,9 +1382,12 @@ class MainScreen:
             text, fn, *rest = button
             self._button(row, text, fn, primary=bool(rest and rest[0])).pack(
                 side="right", padx=(10, 0))
-        tk.Label(row, text=label, bg=P.bg, fg=P.title, font=(KR, 10)).pack(side="left")
+        name = tk.Label(row, text=label, bg=P.bg, fg=P.title, font=(KR, 10))
+        name.pack(side="left")
+        # 이름 길이가 달라도 값은 한 줄로 선다
+        gap = max(12, self.VALUE_X - name.winfo_reqwidth())
         tk.Label(row, text=value, bg=P.bg, fg=color or P.sub, font=(KR, 10, "bold"),
-                 anchor="w").pack(side="left", padx=(12, 0), fill="x", expand=True)
+                 anchor="w").pack(side="left", padx=(gap, 0), fill="x", expand=True)
         return row
 
     def _switch(self, wrap, label: str, on: bool, toggle, locked: bool = False) -> None:
@@ -1367,15 +1402,15 @@ class MainScreen:
         edge = P.green if on else P.faint
         if locked:
             fill, edge = P.track, P.line
-        sw.create_oval(2, 3, 18, 19, fill=fill, outline=edge)
-        sw.create_oval(20, 3, 36, 19, fill=fill, outline=edge)
-        sw.create_rectangle(10, 3, 28, 19, fill=fill, outline="")
-        sw.create_line(10, 3, 28, 3, fill=edge)
-        sw.create_line(10, 19, 28, 19, fill=edge)
-        kx = 22 if on else 6
-        sw.create_oval(kx, 7, kx + 10, 15, fill=P.bg if on else P.faint, outline="")
+        sw.create_oval(4, 3, 20, 19, fill=fill, outline=edge)
+        sw.create_oval(22, 3, 38, 19, fill=fill, outline=edge)
+        sw.create_rectangle(12, 3, 30, 19, fill=fill, outline="")
+        sw.create_line(12, 3, 30, 3, fill=edge)
+        sw.create_line(12, 19, 30, 19, fill=edge)
+        kx = 25 if on else 7
+        sw.create_oval(kx, 6, kx + 10, 16, fill=P.bg if on else P.faint, outline="")
         lbl = tk.Label(row, text=label, bg=P.bg, fg=P.faint if locked else P.title,
-                       font=(KR, 10), anchor="w", pady=5)
+                       font=(KR, 10), anchor="w", pady=7)
         lbl.pack(side="left", fill="x", expand=True)
         if locked:
             tk.Label(row, text="이 PC 에선 못 바꿈", bg=P.bg, fg=P.faint,
@@ -1390,40 +1425,6 @@ class MainScreen:
             w.bind("<Button-1>", flip)
         sw.bind("<space>", flip)
         sw.bind("<Return>", flip)
-
-    def _choice(self, wrap, label: str, options) -> None:
-        """이름 한 줄에 고르기 여럿을 나란히. `options` = ((이름, 골랐나, 할 일), …)."""
-        row = tk.Frame(wrap, bg=P.bg)
-        row.pack(fill="x", pady=2)
-        tk.Label(row, text=label, bg=P.bg, fg=P.title, font=(KR, 10), anchor="w",
-                 pady=4).pack(side="left")
-        for text, on, pick in reversed(options):
-            box = tk.Frame(row, bg=P.bg)
-            box.pack(side="right", padx=(12, 0))
-            self._radio(box, text, on, pick, side="left")
-
-    def _radio(self, wrap, label: str, on: bool, pick, side: str | None = None) -> None:
-        row = tk.Frame(wrap, bg=P.bg, cursor="hand2")
-        if side is None:
-            row.pack(fill="x", pady=1)
-        else:
-            row.pack(side=side)
-        dot = tk.Canvas(row, width=18, height=18, bg=P.bg, highlightthickness=0, bd=0)
-        dot.pack(side="left", padx=(0, 6 if side else 10))
-        dot.create_oval(2, 2, 16, 16, outline=P.green if on else P.faint, width=2 if on else 1)
-        if on:
-            dot.create_oval(6, 6, 12, 12, fill=P.green, outline="")
-        lbl = tk.Label(row, text=label, bg=P.bg, fg=P.title if on else P.sub,
-                       font=(KR, 10, "bold") if on else (KR, 10), anchor="w", pady=4)
-        lbl.pack(side="left", fill="x", expand=side is None)
-
-        def go(_e=None):
-            if not on:
-                pick()
-                self._render()
-
-        for w in (row, dot, lbl):
-            w.bind("<Button-1>", go)
 
     @staticmethod
     def _short_path(path: str, keep: int = 24) -> str:

@@ -39,35 +39,41 @@ def _box(c: tk.Canvas, w: int, h: int, bw: int, bh: int) -> tuple[float, float]:
     return x, y
 
 
-def _card(c, w, h):
-    x, y = _box(c, w, h, 44, 36)
+def _card(c, w, h, one):
+    x, y = _box(c, w, h, 44, 24 if one else 36)
     _claudi(c, x + 32, y + 4)
     c.create_rectangle(x + 5, y + 6, x + 18, y + 8, fill=P.label, width=0)
+    if one:
+        _bar(c, x + 5, y + 15, 34, 4, 0.6, P.amber)
+        return
     _bar(c, x + 5, y + 15, 34, 4, 0.2, P.green)
     c.create_rectangle(x + 5, y + 22, x + 16, y + 24, fill=P.label, width=0)
     _bar(c, x + 5, y + 27, 34, 4, 0.6, P.amber)
 
 
-def _arc(c, w, h):
-    x, y = _box(c, w, h, 50, 36)
-    for i, (frac, color) in enumerate(((0.2, P.green), (0.6, P.amber))):
+def _arc(c, w, h, one):
+    x, y = _box(c, w, h, 40 if one else 50, 36)
+    gauges = ((0.6, P.amber),) if one else ((0.2, P.green), (0.6, P.amber))
+    for i, (frac, color) in enumerate(gauges):
         cx = x + 13 + i * 22
         c.create_arc(cx - 9, y + 9, cx + 9, y + 27, start=-30, extent=240, style="arc",
                      outline=P.gauge, width=3)
         c.create_arc(cx - 9, y + 9, cx + 9, y + 27, start=210, extent=-240 * frac, style="arc",
                      outline=color, width=3)
-    _claudi(c, x + 21, y + 28, 1.5)
+    _claudi(c, x + (26 if one else 21), y + (15 if one else 28), 1.5)
 
 
-def _table(c, w, h):
-    x, y = _box(c, w, h, 54, 36)
+def _table(c, w, h, one):
+    x, y = _box(c, w, h, 54, 27 if one else 36)
     _claudi(c, x + 42, y + 4)
-    for i, (frac, color) in enumerate(((0.2, P.green), (0.6, P.amber), (0.1, P.green))):
+    rows = ((0.6, P.amber), (0.1, P.green))
+    for i, (frac, color) in enumerate(rows if one else ((0.2, P.green), *rows)):
         ry = y + 6 + i * 9
         c.create_rectangle(x + 5, ry + 1, x + 16, ry + 3, fill=P.label, width=0)
         _bar(c, x + 19, ry, 20, 4, frac, color)
     c.create_line(x + 4, y + 14, x + 40, y + 14, fill=P.line)
-    c.create_line(x + 4, y + 23, x + 40, y + 23, fill=P.line)
+    if not one:
+        c.create_line(x + 4, y + 23, x + 40, y + 23, fill=P.line)
 
 
 def _taskbar(c, w, h, bw):
@@ -77,16 +83,22 @@ def _taskbar(c, w, h, bw):
     return x, y
 
 
-def _slim(c, w, h):
-    x, y = _taskbar(c, w, h, 62)
+def _slim(c, w, h, one):
+    x, y = _taskbar(c, w, h, 46 if one else 62)
     _claudi(c, x + 4, y + 2)
+    if one:
+        _bar(c, x + 17, y + 4, 24, 4, 0.6, P.amber)
+        return
     _bar(c, x + 17, y + 4, 18, 4, 0.2, P.green)
     _bar(c, x + 39, y + 4, 18, 4, 0.6, P.amber)
 
 
-def _mini(c, w, h):
+def _mini(c, w, h, one):
     x, y = _taskbar(c, w, h, 34)
     _claudi(c, x + 3, y + 2)
+    if one:
+        _bar(c, x + 15, y + 4, 15, 4, 0.6, P.amber)
+        return
     _bar(c, x + 15, y + 2, 15, 3, 0.2, P.green)
     _bar(c, x + 15, y + 7, 15, 3, 0.6, P.amber)
 
@@ -94,11 +106,12 @@ def _mini(c, w, h):
 _DRAW = {"card": _card, "arc": _arc, "table": _table, "slim": _slim, "mini": _mini}
 
 
-def draw(c: tk.Canvas, key: str, w: int, h: int) -> None:
-    """캔버스 `c`(폭 w, 높이 h, 바탕은 부르는 쪽이 칠함)에 스킨 `key` 의 작은 그림."""
+def draw(c: tk.Canvas, key: str, w: int, h: int, one: bool = False) -> None:
+    """캔버스 `c`(폭 w, 높이 h, 바탕은 부르는 쪽이 칠함)에 스킨 `key` 의 작은 그림.
+    `one` 이면 한도가 주간 하나인 모양(5시간 한도 없음)."""
     fn = _DRAW.get(key)
     if fn is None:
         x, y = _box(c, w, h, 44, 32)
         _claudi(c, x + 4, y + 4)
         return
-    fn(c, w, h)
+    fn(c, w, h, one)

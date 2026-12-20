@@ -18,6 +18,7 @@ from cooldown_app import App, Label  # noqa: E402
 def app(tmp_path, monkeypatch):
     monkeypatch.setattr(cooldown_app, "STATE_PATH", str(tmp_path / "state.json"))
     a = App.__new__(App)                                   # 창·스레드 없이 설정만
+    a.last_usage = None
     a.state = cooldown_app.load_state()
     a.replayed = 0
     a._replay = lambda: setattr(a, "replayed", a.replayed + 1)
@@ -60,7 +61,7 @@ def test_row_only_where_used(app, tkroot, packdir, monkeypatch, key, name, shown
     app.skin = skins.make(key)
     assert app.skin.key == key
     app.skin.build(tk.Frame(tkroot))
-    app._themed_button = lambda parent, text, fn, width=0: tk.Label(parent, text=text)
+    app._themed_button = lambda parent, text, fn, width=0, primary=False: tk.Button(parent, text=text)
     main = cooldown_main.MainScreen(app, SimpleNamespace(Label=Label))
     wrap = tk.Frame(tkroot)
     main._tab_look(wrap)
