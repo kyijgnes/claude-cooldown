@@ -30,6 +30,8 @@
     <!-- 안드로이드 11+ 는 어떤 앱이 깔려 있는지 물어보려면 여기 적어야 보인다 -->
     <queries>
         <provider android:authorities="com.kyijgnes.sharkwallpaper.art" />
+        <!-- 클로드 앱의 「사용량」 위젯을 품어 값을 읽는다 (ClaudeWidget) -->
+        <package android:name="com.anthropic.claude" />
     </queries>
 
     <!-- 라이브 배경화면을 쓸 수 있는 기기에서만 후보로 뜨게 (필수는 아님) -->
@@ -76,11 +78,11 @@
             android:label="배경화면 꾸미기"
             android:parentActivityName=".MainActivity" />
 
-        <!-- PC 연결 (QR·직접 입력) -->
+        <!-- 사용량 연결 (클로드 앱 위젯 · PC 의 QR·직접 입력) -->
         <activity
             android:name=".ConnectActivity"
             android:exported="false"
-            android:label="PC 연결"
+            android:label="사용량 연결"
             android:parentActivityName=".MainActivity" />
 
         <!-- 캐릭터 -->

@@ -20,6 +20,10 @@ object Store {
     private const val K_WEEK_RESET = "week_reset"
     private const val K_UPDATED = "updated"
     private const val K_STALE = "stale"
+    private const val K_FIVE_SLACK = "five_slack"
+    private const val K_WEEK_SLACK = "week_slack"
+    private const val K_FROM_APP = "from_app"
+    private const val K_WIDGET = "claude_widget"
     private const val K_ERROR = "error"
     private const val K_FETCHED = "fetched"
 
@@ -36,6 +40,16 @@ object Store {
     fun key(ctx: Context): String = prefs(ctx).getString(K_KEY, "") ?: ""
 
     fun paired(ctx: Context): Boolean = url(ctx).isNotEmpty() && key(ctx).length == 32
+
+    /** 우리가 품은 클로드 앱 「사용량」 위젯 번호 (`ClaudeWidget`). 0 이면 안 품었다. */
+    fun widgetId(ctx: Context): Int = prefs(ctx).getInt(K_WIDGET, 0)
+
+    fun setWidgetId(ctx: Context, id: Int) {
+        prefs(ctx).edit().putInt(K_WIDGET, id).apply()
+    }
+
+    /** 값을 받을 길이 하나라도 있나 (클로드 앱 위젯 또는 PC). */
+    fun linked(ctx: Context): Boolean = widgetId(ctx) != 0 || paired(ctx)
 
     fun setPair(ctx: Context, url: String, key: String) {
         prefs(ctx).edit().putString(K_URL, normalizeUrl(url)).putString(K_KEY, key.trim()).apply()
@@ -99,10 +113,11 @@ object Store {
         val p = prefs(ctx)
         if (!p.contains(K_UPDATED)) return Snapshot.EMPTY
         return Snapshot(
-            five = Limit("5시간", p.pct(K_FIVE_PCT), p.stamp(K_FIVE_RESET)),
-            week = Limit("주간", p.pct(K_WEEK_PCT), p.stamp(K_WEEK_RESET)),
+            five = Limit("5시간", p.pct(K_FIVE_PCT), p.stamp(K_FIVE_RESET), p.getLong(K_FIVE_SLACK, 0L)),
+            week = Limit("주간", p.pct(K_WEEK_PCT), p.stamp(K_WEEK_RESET), p.getLong(K_WEEK_SLACK, 0L)),
             updatedAt = p.getLong(K_UPDATED, 0L),
             stale = p.getBoolean(K_STALE, false),
+            fromApp = p.getBoolean(K_FROM_APP, false),
         )
     }
 
@@ -114,6 +129,9 @@ object Store {
             .putLong(K_WEEK_RESET, snap.week.resetAt ?: NONE)
             .putLong(K_UPDATED, snap.updatedAt)
             .putBoolean(K_STALE, snap.stale)
+            .putLong(K_FIVE_SLACK, snap.five.slack)
+            .putLong(K_WEEK_SLACK, snap.week.slack)
+            .putBoolean(K_FROM_APP, snap.fromApp)
             .putLong(K_FETCHED, System.currentTimeMillis())
             .remove(K_ERROR)
             .apply()
@@ -130,7 +148,7 @@ object Store {
 
     fun error(ctx: Context): String = prefs(ctx).getString(K_ERROR, "") ?: ""
 
-    /** 폰이 마지막으로 서버에 물어본 시각. 0 이면 아직 없음. */
+    /** 폰이 마지막으로 값을 받으려 한 시각. 0 이면 아직 없음. */
     fun fetchedAt(ctx: Context): Long = prefs(ctx).getLong(K_FETCHED, 0L)
 
     private fun android.content.SharedPreferences.pct(k: String): Float? {

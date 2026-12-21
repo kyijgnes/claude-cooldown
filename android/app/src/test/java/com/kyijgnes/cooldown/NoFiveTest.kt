@@ -163,7 +163,7 @@ class NoFiveTest {
         val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val n = shadowOf(nm).allNotifications.single()
         assertEquals("5시간 --   주간 --", n.text(Notification.EXTRA_TITLE))
-        assertEquals("PC 연결 필요", n.text(Notification.EXTRA_TEXT))
+        assertEquals("사용량 연결 필요", n.text(Notification.EXTRA_TEXT))
     }
 
     @Test

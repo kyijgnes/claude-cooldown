@@ -94,7 +94,7 @@
             android:layout_marginTop="16dp"
             android:visibility="gone" />
 
-        <!-- 연결 전에만: PC 연결 전 카드 -->
+        <!-- 연결 전에만: 사용량 연결 전 카드 -->
         <LinearLayout
             android:id="@+id/unpaired"
             style="@style/Card"
@@ -107,7 +107,7 @@
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="PC 연결 전"
+                android:text="사용량 연결 전"
                 android:textColor="@color/title"
                 android:textSize="16sp" />
 
@@ -117,7 +117,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="12dp"
-                android:text="PC 연결하기" />
+                android:text="사용량 연결하기" />
         </LinearLayout>
 
         <!-- 보이는 곳: 상태바·위젯·배경화면 (PlacesSection) -->

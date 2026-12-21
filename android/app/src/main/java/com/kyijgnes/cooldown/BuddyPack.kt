@@ -121,7 +121,7 @@ object BuddyPack {
      * 아니라 축하하지 않는다(초기화 시각이 같이 없어진다).
      */
     fun moodOf(raw: Snapshot, now: Long): String {
-        val reset = raw.main.resetAt
+        val reset = raw.main.endsBy
         // 폰은 PC 가 새 값을 보낼 때까지 지난 창의 값을 들고 있다. 그 창이 끝난 지 10분 안이면 막 풀린 것
         if (reset != null && now >= reset && now - reset <= JUST_RESET_MS && (raw.main.pct ?: 0f) > 0f) {
             return "풀림:$reset"

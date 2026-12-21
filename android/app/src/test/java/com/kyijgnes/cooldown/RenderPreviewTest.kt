@@ -755,7 +755,25 @@ class RenderPreviewTest {
                 c.destroy()
             }
 
-            // PC 연결: 연결 전 · 직접 입력 펼침 · 연결됨
+            // 클로드 앱에서 받는 중 (주간만 · 초기화는 어림): 홈 · 연결 화면
+            pair(ctx, false)
+            Store.setWidgetId(ctx, 5)
+            val t = System.currentTimeMillis()
+            Store.save(ctx, Snapshot(
+                Limit("5시간", null, null), Limit("주간", 26f, t + 60 * 3600_000L, 24 * 3600_000L),
+                t - 60_000L, false, fromApp = true,
+            ))
+            Robolectric.buildActivity(MainActivity::class.java).create().let {
+                call(it.get(), "showValues")
+                shoot(it.get(), "앱첫화면_클로드앱_$theme")
+                it.destroy()
+            }
+            Robolectric.buildActivity(ConnectActivity::class.java).setup().let {
+                shoot(it.get(), "연결화면_클로드앱_$theme")
+                it.pause().destroy()
+            }
+
+            // 연결 화면: 연결 전 · 직접 입력 펼침 · PC 연결됨
             for ((paired, name) in listOf(false to "연결화면_연결전", false to "연결화면_직접입력", true to "연결화면_연결됨")) {
                 pair(ctx, paired)
                 val c = Robolectric.buildActivity(ConnectActivity::class.java).setup()
@@ -764,12 +782,11 @@ class RenderPreviewTest {
                 c.pause().destroy()
             }
 
-            // 설정: 연결됨 · 연결 전 (원격 상태는 네트워크 없이 맞춘다)
+            // 설정: 연결됨 · 연결 전
             for (paired in listOf(true, false)) {
                 pair(ctx, paired)
                 val c = Robolectric.buildActivity(SettingsActivity::class.java).create().start()
                 call(c.get(), "show")
-                call(c.get(), "showRemote", null, false)
                 shoot(c.get(), if (paired) "설정화면_$theme" else "설정화면_연결전_$theme")
                 c.destroy()
             }

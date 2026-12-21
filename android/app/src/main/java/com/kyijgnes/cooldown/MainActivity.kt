@@ -23,8 +23,8 @@ import com.kyijgnes.cooldown.work.ResetAlarm
 /**
  * 홈 (docs/모바일 UI 설계.md 4-1·4-2). 위에서 아래로 지금 값 → 「보이는 곳」(`PlacesSection`) → 설정.
  *
- * ★ **PC 가 연결 안 돼 있으면 그것부터 하게 만든다.** 게이지·상태 줄·보이는 곳 대신
- *   `PC 연결 전` 카드와 [PC 연결하기] 가 서고, 앱을 켤 때 한 번은 PC 연결 화면(`ConnectActivity`)으로
+ * ★ **사용량이 연결 안 돼 있으면 그것부터 하게 만든다.** 게이지·상태 줄·보이는 곳 대신
+ *   `사용량 연결 전` 카드와 [사용량 연결하기] 가 서고, 앱을 켤 때 한 번은 연결 화면(`ConnectActivity`)으로
  *   곧장 보낸다. 연결 전에는 새로고침할 것도 없다.
  * ★ 연결된 뒤 홈으로 돌아오면 시스템 알림 권한 창을 **한 번만** 띄운다(`Store.askedNotify`).
  *   알림 스위치 기본값이 켜짐이라 안 물으면 안드로이드 13+ 에서 상태바에 아무것도 안 뜬다.
@@ -77,8 +77,8 @@ class MainActivity : Activity() {
         claudi.mascot.onHatch = { startGame() }
 
         connect.setOnClickListener { openConnect() }
-        refresh.setOnClickListener { reload() }
-        // 오류일 때 상태 줄을 누르면 PC 연결 화면으로 (그때만 누를 수 있다. showValues)
+        refresh.setOnClickListener { reload(press = true) }
+        // 오류일 때 상태 줄을 누르면 연결 화면으로 (그때만 누를 수 있다. showValues)
         status.setOnClickListener { openConnect() }
         findViewById<View>(R.id.options).setOnClickListener { openOptions() }
         newVersion = findViewById(R.id.newVersion)
@@ -121,7 +121,7 @@ class MainActivity : Activity() {
                 UpdateWorker.clear(this)
             }
         }.start()
-        if (!Store.paired(this)) {
+        if (!Store.linked(this)) {
             if (!sentToPair) {
                 sentToPair = true
                 openConnect()
@@ -129,7 +129,7 @@ class MainActivity : Activity() {
             return
         }
         askNotifyOnce()
-        reload()
+        reload(press = ClaudeWidget.oldEnough(this))
     }
 
     /**
@@ -240,7 +240,7 @@ class MainActivity : Activity() {
     // ---------------------------------------------------------------- 화면
 
     private fun showValues() {
-        val paired = Store.paired(this)
+        val paired = Store.linked(this)
         unpaired.visibility = if (paired) View.GONE else View.VISIBLE
         statusRow.visibility = if (paired) View.VISIBLE else View.GONE
         placesBox.visibility = if (paired) View.VISIBLE else View.GONE
@@ -266,7 +266,7 @@ class MainActivity : Activity() {
         newVersion.visibility = if (ver != null) View.VISIBLE else View.GONE
         if (ver != null) {
             newVersion.text = Updater.label(ver)
-            // 연결 전에는 [PC 연결하기] 가 본동작이다. 채운 단추는 한 화면에 하나만
+            // 연결 전에는 [사용량 연결하기] 가 본동작이다. 채운 단추는 한 화면에 하나만
             newVersion.setBackgroundResource(if (paired) R.drawable.btn_primary else R.drawable.btn_secondary)
             newVersion.setTextColor(getColor(if (paired) R.color.bg else R.color.title))
         }
@@ -285,12 +285,12 @@ class MainActivity : Activity() {
 
     // ---------------------------------------------------------------- 동작
 
-    private fun reload() {
+    private fun reload(press: Boolean = false) {
         if (loading) return
         loading = true
         showValues()
         Thread {
-            Refresher.refresh(this)
+            Refresher.refresh(this, press)
             runOnUiThread {
                 loading = false
                 if (!isFinishing) showValues()
@@ -331,7 +331,7 @@ class MainActivity : Activity() {
 
         /**
          * 상태 줄 한 줄. 평소 `12:30 갱신 · PC 값 3시간 전`, 오류면 `PC 기록 없음 · 12:30 시도`.
-         * 홈과 PC 연결 화면이 같이 쓴다.
+         * 홈과 연결 화면이 같이 쓴다.
          */
         fun statusLine(ctx: android.content.Context): String {
             val err = Store.error(ctx)
@@ -340,7 +340,9 @@ class MainActivity : Activity() {
 
         /** 오류 문구를 뺀 시각 줄: `12:30 갱신 · PC 값 3시간 전`, 오류면 `12:30 시도`. */
         fun timeLine(ctx: android.content.Context): String {
-            val fetched = Store.fetchedAt(ctx)
+            // 클로드 앱에서 읽은 값은 읽은 때가 아니라 클로드 앱이 받은 때를 적는다
+            val snap = Store.snapshot(ctx)
+            val fetched = if (snap.fromApp && Store.error(ctx).isEmpty()) snap.updatedAt else Store.fetchedAt(ctx)
             val clock = if (fetched > 0) DateFormat.getTimeFormat(ctx).format(fetched) else "--:--"
             if (Store.error(ctx).isNotEmpty()) return "$clock 시도"
             val head = "$clock 갱신"

@@ -30,7 +30,7 @@ object ResetAlarm {
         val am = ctx.getSystemService(AlarmManager::class.java) ?: return
         val now = System.currentTimeMillis()
         val snap = Store.snapshot(ctx)
-        val next = snap.limits.mapNotNull { it.resetAt }
+        val next = snap.limits.mapNotNull { it.endsBy }   // 어림이면 틀림없이 풀린 때
             .filter { it > now }
             .minOrNull() ?: return
 
