@@ -161,11 +161,20 @@ def test_values_start_on_one_line(app, tkroot):  # noqa: F811
     box = tk.Frame(tkroot, width=cooldown_main.INNER)
     box.pack()
     xs = []
-    for name in ("폰 앱", "최신 버전", "클로드 로그인"):
+    for name in ("세션 열 폴더", "최신 버전", "클로드 로그인"):
         row = scr._value(box, name, "값")
         tkroot.update_idletasks()
         xs.append(row.winfo_children()[1].winfo_x())
     assert max(xs) - min(xs) <= 4  # 시험 창의 Label 은 숨은 여백이 남아 있어 조금 어긋날 수 있다
+
+
+def test_long_folder_keeps_its_last_name(app, tkroot):  # noqa: F811
+    import tkinter.font as tkfont
+    scr = cooldown_main.MainScreen(app, m)
+    got = scr._short_path("C:/" + "아주 긴 폴더 이름/" * 8 + "마지막 폴더")
+    assert got.startswith("…") and got.endswith("/마지막 폴더")
+    assert tkfont.Font(font=(cooldown_main.KR, 10, "bold")).measure(got) <= 200
+    assert scr._short_path("C:/work") == "C:/work"
 
 
 # ---- 12-20 둘째 정리: 불투명도 고르기 뺌 · 달별을 전체로 · 사용 속도를 사용량으로

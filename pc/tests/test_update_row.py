@@ -54,7 +54,7 @@ def scr(tkroot, tmp_path, monkeypatch):  # noqa: F811
     a.applied_theme, a._panels, a._autostart_locked = "dark", [], False
     a.state["no_five"] = True
     a.skin = SimpleNamespace(key="x")
-    a.ping_cfg, a.push_cfg, a.remote_cfg, a.push_error, a.remote_error = {}, {}, {}, "", ""
+    a.ping_cfg, a.remote_cfg, a.remote_error = {}, {}, ""
     a._ping_busy, a._missed_dt, a._ping_fail, a._login_state, a._revive_busy = False, None, None, None, False
     a._update_pending, a._update_busy, a._relogin_item = None, False, False
     a._login_gone, a._login_short = lambda: False, lambda: ""
@@ -63,7 +63,7 @@ def scr(tkroot, tmp_path, monkeypatch):  # noqa: F811
     a.update_now = lambda: (a.did.append("update"), setattr(a, "_selfupd_now", True))
     a._bind_panel_drag = lambda *x: None
     s = cooldown_main.MainScreen(a, m)
-    monkeypatch.setattr(s, "_tabs", lambda: [("usage", "사용량"), ("phone", "폰·원격"), ("conf", "앱 설정")])
+    monkeypatch.setattr(s, "_tabs", lambda: [("usage", "사용량"), ("remote", "원격 세션"), ("conf", "앱 설정")])
     put(s, "확인 전")
     s.open("conf")
     tkroot.update()
@@ -189,7 +189,7 @@ def test_coming_from_another_tab_can_press_at_once(scr):
 
 
 def test_other_tabs_mark_the_tab_name_only(scr):
-    scr._go("phone")
+    scr._go("remote")
     scr.top.update()
     before = [w.winfo_geometry() for w in scr._inner.winfo_children()] + [scr._canvas.winfo_height()]
     assert not scr._badge.winfo_ismapped()

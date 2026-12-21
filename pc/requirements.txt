@@ -2,4 +2,3 @@ requests
 pillow
 pystray
 pywin32
-qrcode

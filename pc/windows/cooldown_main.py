@@ -2,7 +2,7 @@
 메인 화면: 사용량 세부 + 모든 설정을 한 창에
 =============================================
 위젯에서 **클로디가 아닌 곳**을 누르거나, 우클릭·트레이 `메인 화면 열기` 로 뜬다(2026-11-12).
-옛 우클릭 갈래(사용량·위젯 모양·모닝 스타터·폰 앱·원격·앱 설정)가 전부 여기로 왔다.
+옛 우클릭 갈래(사용량·위젯 모양·모닝 스타터·원격·앱 설정)가 전부 여기로 왔다.
 
 생김새는 다른 팝업과 같은 결이다: 테두리 없는 둥근 창 + 왼쪽 액센트 바 + 볼드 제목 + ✕·Esc·드래그.
 안쪽은 **왼쪽 탭 줄**(고른 탭은 바탕이 본문과 이어지고 초록 막대가 선다) + 오른쪽 본문.
@@ -11,7 +11,7 @@
   그리기 몸통은 앱의 `_pace_lines`·`_stats_body`·`_api_body` 를 그대로 부른다.
 - 설정을 바꾸는 것도 앱의 메서드(`toggle_ping`·`switch_skin`·…)를 부를 뿐이다. 여기서 설정 파일을
   직접 쓰지 않는다.
-- **팝업과 따로 센다.** `App._close_panels` 는 팝업만 닫으므로 메인 화면에서 폰 연결·
+- **팝업과 따로 센다.** `App._close_panels` 는 팝업만 닫으므로 메인 화면에서 시각 설정·
   로그인 팝업을 열어도 메인 화면은 남는다.
 - **밖을 누르면 닫기는 설정**(`앱 설정 > 메인 화면 밖을 누르면 닫기`, 끔이 기본, 11-12). 켜면 팝업의
   click_away 와 같은 방식(포커스가 빠져나가면 조금 뒤 확인)으로 닫는다. 메인 화면에서 띄운 팝업으로
@@ -39,7 +39,6 @@ import cooldown_api
 import cooldown_pack
 import cooldown_newver
 import cooldown_ping
-import cooldown_push
 import cooldown_remote
 import cooldown_selfupdate
 import skins
@@ -342,7 +341,7 @@ class MainScreen:
         out.append(("look", Label.LOOK))
         if not self.app.no_five:  # 5시간 한도가 없으면 미리 열어 둘 창도 없다
             out.append(("ping", Label.PING))
-        out += [("phone", "폰·원격"), ("conf", Label.CONF)]
+        out += [("remote", "원격 세션"), ("conf", Label.CONF)]
         return out
 
     def _build(self, spot: tuple[int, int] | None) -> None:
@@ -614,8 +613,6 @@ class MainScreen:
             a.state.get("auto_update"), self._autostart(), a._autostart_locked,
             a.ping_cfg.get("enabled"), tuple(a.ping_cfg.get("times") or ()),
             a.ping_cfg.get("last_ping"), a._ping_busy, a._missed_dt, a._ping_fail,
-            a.push_cfg.get("enabled"), a.push_cfg.get("url"), a.push_cfg.get("last_ok"),
-            a.push_error,
             a.remote_cfg.get("enabled"), a.remote_cfg.get("folder"), a.remote_error,
             a._update_pending, a._update_busy, a._relogin_item,
             a._login_short(), a._login_state, a._revive_busy,
@@ -699,7 +696,7 @@ class MainScreen:
                 "api": lambda w: self.app._api_body(w, INNER, self._fit),
                 "look": self._tab_look,
                 "ping": self._tab_ping,
-                "phone": self._tab_phone,
+                "remote": self._tab_remote,
                 "conf": self._tab_conf,
             }[self.tab](wrap)
         except Exception as e:  # noqa: BLE001 — 한 탭이 어긋나도 창은 남긴다
@@ -1321,22 +1318,10 @@ class MainScreen:
         if note:
             tk.Label(row, text=note, bg=P.bg, fg=P.faint, font=(KR, 8)).pack(side="right")
 
-    # ---- 폰·원격
-    def _tab_phone(self, wrap: tk.Frame) -> None:
+    # ---- 원격 세션
+    def _tab_remote(self, wrap: tk.Frame) -> None:
         Label = self.m.Label
         a = self.app
-        self._switch(wrap, Label.PUSH, bool(a.push_cfg.get("enabled")), a.toggle_push)
-        if not cooldown_push.endpoint(a.push_cfg):
-            state, color = "연결 안 됨", P.faint
-        elif a.push_error:
-            state, color = a.push_error, P.red
-        else:
-            ok = cooldown_push.last_ok_at(a.push_cfg)
-            state = f"마지막 전송 {a._friendly_time(ok)}" if ok else "아직 안 보냄"
-            color = P.sub
-        self._value(wrap, Label.PHONE, state, color, button=(Label.PAIR.rstrip("…"), a.open_phone_link))
-
-        self._rule(wrap)
         self._switch(wrap, Label.REMOTE_ON, bool(a.remote_cfg.get("enabled")), a.toggle_remote)
         folder = a.remote_cfg.get("folder") or cooldown_remote.default_folder()
         self._value(wrap, "세션 열 폴더", self._short_path(folder), P.sub,
@@ -1553,9 +1538,14 @@ class MainScreen:
         sw.bind("<Return>", flip)
 
     @staticmethod
-    def _short_path(path: str, keep: int = 24) -> str:
-        """긴 폴더는 앞을 줄여 끝(폴더 이름)이 보이게."""
-        return path if len(path) <= keep else "…" + path[-(keep - 1):]
+    def _short_path(path: str, room: int = 200) -> str:
+        """긴 폴더는 앞을 줄여 끝(폴더 이름)이 보이게. `room` 은 [폴더 정하기] 왼쪽 값 칸의 폭(px)."""
+        font = tkfont.Font(font=(KR, 10, "bold"))
+        if font.measure(path) <= room:
+            return path
+        while path and font.measure("…" + path) > room:
+            path = path[1:]
+        return "…" + path
 
     def _dialog(self, fn) -> None:
         """윈도우 대화상자(폴더 고르기)는 '항상 위' 창 밑에 깔린다 — 그동안 내린다."""
