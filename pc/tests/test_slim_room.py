@@ -13,7 +13,9 @@ from test_slim_quiet import Bar
 from skins import slim
 
 HEIGHTS = [40, 48, 60, 72]
-LONGEST = [slim.MAX_SCOPED, slim.MAX_NOTICE, slim.MAX_ERROR]
+# (글자, 굵게): 알림 칸에 뜨는 긴 문구들. 굵은 것은 오류
+LONGEST = [(slim.MAX_NOTICE, False), ("윈도우 재시작 대기", False), (slim.MAX_ERROR, True),
+           ("클로드 코드 로그인 필요", True), ("눌러서 클로드 코드 설치", True)]
 
 
 @pytest.fixture
@@ -42,17 +44,47 @@ def slot_left(skin):
 
 @pytest.mark.parametrize("name", [CHAR, None])
 @pytest.mark.parametrize("h", HEIGHTS)
-def test_longest_text_fits(tkroot, packdir, monkeypatch, h, name):  # noqa: F811
+def test_longest_text_is_read_to_the_end(tkroot, packdir, monkeypatch, h, name):  # noqa: F811
+    """칸보다 긴 알림·오류는 … 로 줄지 않고, 훑으면 첫 글자부터 끝 글자까지 칸 안을 지난다."""
     packdir["name"] = name
     skin = make(tkroot, monkeypatch, h).skin
-    for text, bold in zip(LONGEST, (False, False, True)):
-        skin._slot = [(text, "#ffffff", bold)]
-        skin._slot_i = 0
+    for text, bold in LONGEST:
+        skin._slot, skin._slot_i = [(text, "#ffffff", bold)], 0
         skin._slot_seat()
-        assert skin._slot_pan == 0 and skin.slot.itemcget(skin.model, "text") == text
+        assert skin.slot.itemcget(skin.model, "text") == text
+        font = skin.f_msg if bold else skin.f_small
+        assert skin._slot_pan == max(0, font.measure(text) - skin.right_w)
+        skin._slot_paint()
+        assert skin._slot_pan == 0 or skin.slot.coords(skin.model)[0] == 0
+        skin._slot_paint(dx=-skin._slot_pan)
+        end = skin.slot.coords(skin.model)[0] + (font.measure(text) if skin._slot_pan else 0)
+        assert end == skin.right_w
     assert slot_left(skin) > skin.week.x + skin.week.w
     assert skin.c.coords(skin._slot_win)[0] <= skin.width - slim.EDGE_R
-    assert skin.width < slim.SlimSkin.width                # 그래도 5시간 칸이 있을 때보다 좁다
+
+
+@pytest.mark.parametrize("name", [CHAR, None])
+@pytest.mark.parametrize("h", HEIGHTS)
+def test_no_five_text_room_follows_model(tkroot, packdir, monkeypatch, h, name):  # noqa: F811
+    """5시간 한도가 없는 바: 글자 칸은 `이름 100%` 만큼이고, 퍼센트·알림·첫 값으로는 폭이 안 변한다."""
+    from cooldown_core import Limit, Usage
+    packdir["name"] = name
+    monkeypatch.setattr(slim.SlimSkin, "no_five", True, raising=False)
+    skin, _ = build(tkroot, monkeypatch, h=h, scoped=[("Fable", 21.0)])
+    full = skin.f_small.measure("Fable 100%")
+    left = skin.width - slim.EDGE_R - full if name else skin.width - slim.PAD_R - full
+    before = skin.buddy_box[2] if name else skin.week.x + skin.week.w + slim.MGAP
+    assert 0 < left - before <= 6                            # 캐릭터 자리와 글자 사이에 빈 띠가 없다
+    width = skin.width
+    assert width < slim.SlimSkin.width                       # 5시간 칸이 있을 때보다 좁다
+    for pct in (0.0, 9.0, 79.0, 80.0, 100.0):
+        assert not skin.fit(Usage(Limit("5시간"), Limit("주간"), [Limit("Fable", pct, None)]))
+        assert build(tkroot, monkeypatch, h=h, scoped=[("Fable", pct)])[0].width == width
+    empty, _ = build(tkroot, monkeypatch, h=h)               # 아직 값이 없을 때 (불러오는 중)
+    assert abs(empty.width - width) <= 2 and empty.right_w > empty.f_small.measure(slim.LOADING)
+    assert skin.fit(Usage(Limit("5시간"), Limit("주간"), [Limit("Claude Opus", 5.0, None)]))
+    longer, _ = build(tkroot, monkeypatch, h=h, scoped=[("Fable", 9.0), ("Claude Opus", 5.0)])
+    assert longer.right_w == longer.f_small.measure("Claude Opus 100%") + 1
 
 
 @pytest.mark.parametrize("h, mood", [(40, "보통"), (48, "여유"), (48, "허둥"), (72, "보통")])
