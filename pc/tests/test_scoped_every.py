@@ -53,13 +53,16 @@ def _labels(w):
     return out
 
 
-@pytest.mark.parametrize("key, name, shown", [
-    ("slim", CHAR, True), ("slim", None, False), ("mini", CHAR, False), ("card", CHAR, False)])
-def test_row_only_where_used(app, tkroot, packdir, monkeypatch, key, name, shown):  # noqa: F811
+@pytest.mark.parametrize("key, name, gone, shown", [
+    ("slim", CHAR, False, True), ("slim", CHAR, True, False), ("slim", None, False, False),
+    ("mini", CHAR, False, False), ("card", CHAR, False, False)])
+def test_row_only_where_used(app, tkroot, packdir, monkeypatch, key, name, gone, shown):  # noqa: F811
     packdir["name"] = name
     monkeypatch.setattr(cooldown_main.cooldown_pack, "characters", lambda *a: [CHAR])
     app.skin = skins.make(key)
     assert app.skin.key == key
+    app.skin.no_five = gone                                # 5시간 한도가 없으면 늘 떠서 고를 것이 없다
+    app.state["scoped_every"] = 300
     app.skin.build(tk.Frame(tkroot))
     app._themed_button = lambda parent, text, fn, width=0, primary=False: tk.Button(parent, text=text)
     main = cooldown_main.MainScreen(app, SimpleNamespace(Label=Label))
@@ -68,3 +71,4 @@ def test_row_only_where_used(app, tkroot, packdir, monkeypatch, key, name, shown
     got = _labels(wrap)
     assert (Label.SCOPED_EVERY in got) is shown
     assert ("안 띄움" in got) is shown
+    assert app._scoped_every() == 300                      # 고르는 줄이 없어도 골라 둔 값은 남는다

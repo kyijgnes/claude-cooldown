@@ -16,6 +16,7 @@
   알림 · 오류). 칸보다 긴 글자는 **좌우로 훑어(pan)** 끝까지 보여 준다. 그래서 칸 자체는
   좁아도 된다 — 창 폭을 460 까지 줄인 근거다. **글자는 게이지 아래끝에 맞춰 아래 정렬.**
   바 캐릭터가 서 있으면 모델별 한도는 고른 주기(기본 1분)에 한 번 잠깐만 뜬다(`_quiet`, 12-16 사용자: 글자가 캐릭터를 가린다).
+  5시간 한도가 없는 바는 캐릭터와 글자 자리가 따로라 늘 띄운다(12-21 사용자).
   ★ 훑는 글자가 옆 칸을 침범하지 않게, 이 칸만 **따로 캔버스**(`self.slot`)로 만들어
     거기 담는다. tk 캔버스는 제 테두리에서 잘라 주므로 이게 유일하게 깔끔한 길이다
     (한 캔버스에 그리면 도형 단위 클리핑이 없어 마스코트·게이지 위로 글자가 흘러넘친다).
@@ -24,7 +25,8 @@
   ★ 점 자체는 **앱이 그린다**(`status_spot()` 으로 자리만 알려 준다) — 새로고침 스피너가
     같은 자리에서 그 둘레를 도는 링이라, 둘을 한 캔버스에 두어야 겹쳐도 조화롭다.
 
-5시간 한도가 없는 계정(`no_five`)이면 주간 칸 하나만 두고 그만큼 폭을 줄인다.
+5시간 한도가 없는 계정(`no_five`)이면 주간 칸 하나만 두고 그만큼 폭을 줄인다. 글자 칸도 지금 뜨는
+모델별 글자(100% 일 때)에 맞추고, 그보다 긴 알림·오류는 훑어서 보여 준다.
 
 폭은 "100%" · "6일 23시간 후" 같은 최대 길이 문자열을 실제 글꼴로 재서 칸을 나눈다.
 두 한도 칸이 제 몫을 먼저 가져가고, 번갈아 칸은 남는 만큼만 쓴다(모자라면 훑는다).
@@ -113,6 +115,7 @@ MAX_LEFT = ("4시간 59분 후", "23시간 59분 후")
 MAX_SCOPED = "Claude Opus 99%"
 MAX_ERROR = "눌러서 다시 연결"
 MAX_NOTICE = "23:59 시작 실패"
+LOADING = "불러오는 중"  # 첫 값이 오기 전 글자. 5시간 한도가 없는 바에서는 글자 칸의 최소 폭이기도 하다
 
 # ---------------------------------------------------------------- 좁은 바 (MiniSkin)
 # 같은 바에서 **남은 시간과 모델별 한도를 들어내** 폭을 반으로 줄인 것.
@@ -285,15 +288,18 @@ class SlimSkin(Skin):
 
     def _slot_need(self) -> int:
         """모델별 글자가 기본 칸(MIN_SLOT)에 안 들어갈 때 필요한 폭. 다 들어가면 0.
+        5시간 한도가 없는 바는 이 폭이 곧 글자 칸이라 늘 재고, `불러오는 중` 보다 좁히지 않는다
+        (`Fable 100%` 와 폭이 거의 같아 첫 값이 와도 바가 들썩이지 않는다).
         넘치는 이름은 100% 일 때로 재서, 숫자가 오르내려도 바 폭이 흔들리지 않게 한다."""
         if self.compact:
             return 0
+        least = self.f_small.measure(LOADING) if self.no_five else 0
         hot = any(pct >= SCOPED_HOT for _, pct in self._scoped)
         if self.scoped_tunable() and self.scoped_every < 0 and not hot:
             return 0  # 글자를 안 띄운다
         long = [self.f_small.measure(f"{name} {MAX_VALUE}") for name, pct in self._scoped[:MAX_SLOTS]
-                if self.f_small.measure(f"{name} {pct:.0f}%") > MIN_SLOT]
-        return min(MAX_SLOT, max(long, default=0))
+                if self.no_five or self.f_small.measure(f"{name} {pct:.0f}%") > MIN_SLOT]
+        return min(MAX_SLOT, max(long + [least]))
 
     def build(self, parent: tk.Misc) -> None:
         # ★ 같은 스킨을 다시 지을 때(캐릭터·밝기 바꾸기) 지난번에 정한 폭이 남아 있다.
@@ -374,14 +380,15 @@ class SlimSkin(Skin):
             cell_1 = cell_2 = (avail - self.right_w) // 2
             x1 = PAD_L
             x2 = PAD_L + cell_1 + GAP
-            # 5시간 한도가 없거나(5시간 칸과 그 틈만큼 줄인 바) 모델 이름이 길면 글자 칸을 가장 긴 글자가
-            # 다 들어가게 넓히고, 바 캐릭터는 글자 칸 앞 제 자리에서만 논다 (글자와 안 겹친다).
+            # 5시간 한도가 없거나(5시간 칸과 그 틈만큼 줄인 바) 모델 이름이 길면 글자 칸을 모델별 글자
+            # 폭(`_slot_need`)에 맞추고, 바 캐릭터는 글자 칸 앞 제 자리에서만 논다 (글자와 안 겹친다).
             # 이름이 짧은 보통 때는 클래스에 적힌 폭 그대로다.
+            # ★ 가끔 뜨는 알림·오류 폭으로 재지 말 것. 글자가 오른쪽 정렬이라 짧은 `Fable 21%` 앞이
+            #   늘 비어 보인다 (12-21 사용자: 캐릭터 옆 여백이 너무 넓다). 긴 문구는 훑는다.
             if self.no_five:
                 x2 = x1
-                self.right_w = max(want_right, need) + 1  # 왼쪽 테두리 1px
-            elif need:
-                self.right_w = need + 1
+            if need:
+                self.right_w = need + 1  # 왼쪽 테두리 1px
             week_end = x2 + cell_2
             mascot_cx = (week_end + 7 + week_end + MGAP) // 2
             if roomy:
@@ -450,7 +457,7 @@ class SlimSkin(Skin):
             for _ in OUTLINE
         ] if (self.buddy_name and not self.compact) else []
         self.model = self.slot.create_text(
-            self.right_w, slot_h / 2, text="" if self.compact else "불러오는 중",
+            self.right_w, slot_h / 2, text="" if self.compact else LOADING,
             anchor="w" if self.compact else "e",
             font=self.f_small, fill=P.faint,
         )
@@ -530,13 +537,14 @@ class SlimSkin(Skin):
         return items + [("", P.faint, False)]
 
     def _quiet(self) -> bool:
-        """모델별 글자를 가끔만 띄울 때인가: 넓은 바에 바 캐릭터가 섰고, 급한 한도도 알림도 없다."""
+        """모델별 글자를 가끔만 띄울 때인가: 주기가 쓰이는 바이고, 급한 한도도 알림도 없다."""
         return bool(self.scoped_tunable() and self.scoped_every != 0 and self._slot_base
                     and not self._slot_hot and self._slot_notice is None)
 
     def scoped_tunable(self) -> bool:
-        """모델별 글자 주기가 쓰이는 모양인가 (넓은 바에 바 캐릭터가 섰을 때만). 메인 화면이 본다."""
-        return bool(self.buddy_name and not self.compact)
+        """모델별 글자 주기가 쓰이는 모양인가 (5시간 한도가 있는 넓은 바에 바 캐릭터가 섰을 때만). 메인 화면이 본다.
+        5시간 한도가 없으면 글자가 캐릭터를 가릴 일이 없어 무엇을 골라 뒀든 늘 띄운다 (12-21 사용자)."""
+        return bool(self.buddy_name and not self.compact and not self.no_five)
 
     def set_scoped_every(self, sec: int) -> None:
         """모델별 글자 주기를 바꾼다. 칸을 비워 두므로 앱이 이어서 `show()` 로 다시 채운다."""

@@ -577,7 +577,7 @@ class MainScreen:
             a._latest, a._latest_at, a._latest_fail, a._newver_ask, a._newver_ok_at, a._latest_pending,
             a._selfupd_state, a._selfupd_why, a.state.get("self_update", True),
             a.state.get("main_click_away"), a.state.get("widget_click"),
-            a.state.get("scoped_every"),
+            a.state.get("scoped_every"), getattr(a.skin, "scoped_tunable", lambda: False)(),
         )
 
     def _typing(self) -> bool:
@@ -785,7 +785,7 @@ class MainScreen:
             rows2.pack(fill="x", pady=(2, 0))
             rows2.columnconfigure(1, weight=1)
             self._look_row(rows2, 0, "바 캐릭터", lambda box: self._buddy_row(box, chars, now))
-            # 캐릭터를 가리는 모델별 글자(`Fable 10%`)를 얼마나 자주 띄울지. 넓은 바에 캐릭터가 섰을 때만 쓰인다
+            # 캐릭터를 가리는 모델별 글자(`Fable 10%`)를 얼마나 자주 띄울지. 쓰이는 모양에서만 줄을 세운다
             if getattr(a.skin, "scoped_tunable", lambda: False)():
                 every = a._scoped_every()
                 self._look_row(rows2, 1, Label.SCOPED_EVERY, lambda box: self._segments(box, [
