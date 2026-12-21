@@ -72,7 +72,8 @@ object NotifyController {
             .setColor(p.tone(main.pct))
 
         // 초기화까지 남은 시간은 시스템이 세게 한다 (창이 있을 때만)
-        main.resetAt?.let {
+        // 어림한 시각을 초까지 세면 거짓말이라 그때는 아래 글(`17:30쯤 초기화`)만 둔다
+        main.resetAt?.takeIf { main.slack == 0L }?.let {
             b.setWhen(it).setShowWhen(true).setUsesChronometer(true).setChronometerCountDown(true)
         }
 
@@ -111,9 +112,13 @@ object NotifyController {
     }
 
     private fun bodyText(snap: Snapshot, now: Long): String {
-        if (snap.updatedAt == 0L) return "PC 연결 필요"
+        if (snap.updatedAt == 0L) return "사용량 연결 필요"
         val at = snap.week.whenText(now)
-        val base = if (snap.noFive) at else "주간 $at"   // 제목이 이미 주간이면 되풀이하지 않는다
+        val base = when {
+            snap.noFive -> at   // 제목이 이미 주간이면 되풀이하지 않는다
+            snap.five.slack > 0L -> "5시간 ${snap.five.whenText(now)} · 주간 $at"   // 세어 줄 시계가 없다
+            else -> "주간 $at"
+        }
         val age = snap.ageText(now)
         return if (age.isEmpty()) base else "$base · $age"
     }

@@ -14,7 +14,7 @@ import com.kyijgnes.cooldown.Refresher
 import java.util.concurrent.TimeUnit
 
 /**
- * 15분마다 서버에서 값을 읽는다 (WorkManager 의 최소 주기).
+ * 15분마다 값을 읽는다 (클로드 앱 위젯, 없으면 서버) (WorkManager 의 최소 주기).
  *
  * 더 자주 물을 이유가 없다 — 퍼센트는 **클로드를 실제로 쓸 때만** 변하고,
  * 초기화는 폰이 스스로 계산한다(Limit.settled). 그래서 15분이어도 화면은 안 틀린다.

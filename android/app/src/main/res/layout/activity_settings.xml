@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- 설정 (docs/모바일 UI 설계.md 4-5). 머리 줄은 코드(Ui.header)가 맨 위에 넣는다.
      연결·알림·위젯·배경화면은 홈과 연결 화면으로 갔고, 캐릭터는 따로 화면(BuddyActivity)이다.
-     여기에는 다른 화면으로 가는 행 둘, 원격 스위치, 버전만 남는다. -->
+     여기에는 다른 화면으로 가는 행 둘과 버전만 남는다. -->
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
@@ -35,7 +35,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="PC 연결" />
+                    android:text="사용량 연결" />
 
                 <TextView
                     android:id="@+id/pair_value"
@@ -86,38 +86,6 @@
                     android:importantForAccessibility="no"
                     android:src="@drawable/ic_chevron" />
             </LinearLayout>
-        </LinearLayout>
-
-        <!-- 클로드 코드 원격: PC 위젯이 `claude rc` 를 들고 있어야 폰에서 새 세션이 열린다.
-             설명 문단 대신 바로 아래 상태 줄이 지금 어떤지를 보여 준다. -->
-        <TextView
-            style="@style/Section"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="클로드 코드 원격" />
-
-        <LinearLayout
-            style="@style/Card"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:paddingBottom="16dp">
-
-            <Switch
-                android:id="@+id/remote"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:minHeight="56dp"
-                android:text="PC 세션 대기"
-                android:textColor="@color/title"
-                android:textSize="16sp" />
-
-            <TextView
-                android:id="@+id/remote_state"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="확인 중…"
-                android:textColor="@color/label"
-                android:textSize="14sp" />
         </LinearLayout>
 
         <TextView
