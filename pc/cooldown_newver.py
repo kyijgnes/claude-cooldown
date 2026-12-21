@@ -37,7 +37,7 @@ PENDING_LONG = 3600            # 이만큼 지나도 안 붙으면(빌드 실패
 PENDING_SLOW = 30 * 60
 ASK_FLOOR = 20                 # 묻는 사이 하한 (초). 단추를 연타해도 이보다 잦지 않다
 HOUR_CAP = 30                  # 한 시간에 묻는 한도
-FIRST_WAIT = 5 if os.environ.get(API_ENV) else 90  # 켜고 이만큼 뒤에 처음 묻는다 — 켜는 순간을 붐비게 하지 않게
+FIRST_WAIT = 5 if os.environ.get(API_ENV) else 90  # 켜고 이만큼 뒤에 저절로 처음 묻는다(켜는 순간이 붐비지 않게). 단추는 안 기다린다
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _GRADLE = os.path.join(os.path.dirname(_HERE), "android", "app", "build.gradle.kts")

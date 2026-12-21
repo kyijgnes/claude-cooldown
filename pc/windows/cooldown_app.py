@@ -2134,21 +2134,35 @@ class App:
     def _newver_watch(self) -> None:
         """켜고 조금 뒤 한 번, 그 뒤로 `CHECK_EVERY` 마다 릴리스를 묻고, 새 버전이면 받아 둔다.
         받아 둔 것은 사람 입력이 `IDLE_MIN` 분 없을 때(또는 [지금 업데이트]) 바꿔 켠다.
+        첫 확인과 옛 폴더 정리는 `FIRST_WAIT` 뒤지만, 그 전에 단추를 누르면 확인은 바로 한다.
         ★ 여기는 작업 스레드다. 화면 일(바꿔 켜기)은 `commands` 큐로 넘긴다."""
-        time.sleep(cooldown_newver.FIRST_WAIT)
+        first_at = time.monotonic() + cooldown_newver.FIRST_WAIT
         selfup = cooldown_selfupdate.can_self_update()
-        if selfup:
-            try:
-                done, kept = cooldown_selfupdate.cleanup()
-                if done or kept:
-                    applog("옛 버전 폴더 정리 — 지움 " + (", ".join(done) or "없음")
-                           + (" · 못 지움 " + ", ".join(kept) if kept else ""))
-            except Exception as e:  # noqa: BLE001
-                applog(f"옛 버전 폴더 정리 실패 — {type(e).__name__}: {e}")
+        tidied = False
         while self.alive:
-            wait = self._newver_turn(time.time(), selfup)
+            left = first_at - time.monotonic()
+            if left <= 0 and not tidied:
+                tidied = True
+                if selfup:
+                    self._tidy_versions()
+            wait = left
+            if left <= 0 or self._newver_ask or self._newver_next:  # 한 번 물었으면 받기도 이어 간다
+                wait = self._newver_turn(time.time(), selfup)
+                if not tidied:
+                    wait = max(0.0, min(wait, first_at - time.monotonic()))
             if self._newver_wake.wait(wait):
                 self._newver_wake.clear()
+
+    @staticmethod
+    def _tidy_versions() -> None:
+        """옛 버전 폴더를 지우고 앱 로그에 남긴다(작업 스레드)."""
+        try:
+            done, kept = cooldown_selfupdate.cleanup()
+            if done or kept:
+                applog("옛 버전 폴더 정리 — 지움 " + (", ".join(done) or "없음")
+                       + (" · 못 지움 " + ", ".join(kept) if kept else ""))
+        except Exception as e:  # noqa: BLE001
+            applog(f"옛 버전 폴더 정리 실패 — {type(e).__name__}: {e}")
 
     def _newver_turn(self, now: float, selfup: bool) -> float:
         """감시 한 차례: 물을 때면 묻고, 받을 것이 있으면 받는다. 다음 차례까지 쉴 초를 준다."""
