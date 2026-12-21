@@ -40,7 +40,7 @@ object ResetAlarm {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         try {
-            // 서버 시계와 몇 초 어긋나도 이미 지난 뒤가 되게 조금 늦춰 깨운다
+            // 클로드 쪽 시계와 몇 초 어긋나도 이미 지난 뒤가 되게 조금 늦춰 깨운다
             am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next + 10_000, pi)
         } catch (e: SecurityException) {
             // 알람을 못 걸어도 15분 주기 갱신이 결국 따라잡는다

@@ -78,7 +78,7 @@ class RenderPreviewTest {
         save(GaugeRenderer.wide(ctx, 1080, 300, snap(null, null), now, card = false), "넓은위젯_값없음.png")
         save(
             GaugeRenderer.wide(ctx, 720, 260, snap(37f, 62f, stale = true), now, card = false),
-            "넓은위젯_PC꺼짐.png",
+            "넓은위젯_오래된값.png",
         )
         // 앱 화면은 판을 깐 쪽을 쓴다
         save(GaugeRenderer.wide(ctx, 1080, 300, snap(37f, 62f), now), "앱화면_게이지.png")
@@ -642,32 +642,6 @@ class RenderPreviewTest {
         assertEquals(47f, live.settled(now).pct)
     }
 
-    @Test
-    fun `서버 응답을 읽는다`() {
-        val body = """
-            {"five_hour_pct":7.0,"five_hour_reset":"2026-07-29T22:19:59+00:00",
-             "seven_day_pct":55.0,"seven_day_reset":"2026-08-01T00:00:00+00:00",
-             "updated_at":"2026-07-29T13:00:00.000Z","stale":false,"age_min":1}
-        """.trimIndent()
-        val s = Snapshot.parse(body)!!
-        assertEquals(7f, s.five.pct)
-        assertEquals(55f, s.week.pct)
-        assertEquals(false, s.stale)
-        assertEquals(1785363599000L, s.five.resetAt)  // 2026-07-29T22:19:59Z
-
-        // 필드 이름이 바뀌면 '빈 값' 이 아니라 '고장' 이다
-        assertNull(Snapshot.parse("""{"fiveHourPct":7.0}"""))
-    }
-
-    @Test
-    fun `주소를 정돈한다`() {
-        assertEquals("https://a.vercel.app", Store.normalizeUrl("a.vercel.app"))
-        assertEquals("https://a.vercel.app", Store.normalizeUrl("https://a.vercel.app/"))
-        assertEquals("https://a.vercel.app", Store.normalizeUrl("https://a.vercel.app/api/cooldown"))
-        assertEquals("", Store.normalizeUrl("  "))
-        assertEquals("", Store.normalizeUrl("ftp://a"))
-    }
-
     // ---------------------------------------------------------------- 앱 화면 (밝게·어둡게)
 
     private val themes = listOf("밝게" to "+notnight", "어둡게" to "+night")
@@ -713,10 +687,10 @@ class RenderPreviewTest {
         m.invoke(a, *args)
     }
 
-    private fun pair(ctx: android.content.Context, on: Boolean) {
+    private fun link(ctx: android.content.Context, on: Boolean) {
         ctx.getSharedPreferences("cooldown", 0).edit().clear().commit()
         if (!on) return
-        Store.setPair(ctx, "http://127.0.0.1:9", "0123456789abcdef0123456789abcdef")
+        Store.setWidgetId(ctx, 5)
         val t = System.currentTimeMillis()
         Store.save(ctx, Snapshot(
             five = Limit("5시간", 37f, t + 2 * 3600_000L + 7 * 60_000L),
@@ -726,14 +700,34 @@ class RenderPreviewTest {
         ))
     }
 
+    /** 저장된 것을 v0.79 에서 PC 로만 연결했던 폰처럼 바꾼다 (값은 3시간 전). */
+    private fun oldPcOnly(ctx: android.content.Context) {
+        ctx.getSharedPreferences("cooldown", 0).edit().remove("claude_widget")
+            .putString("url", "https://old.example").putString("key", "0".repeat(32))
+            .putLong("updated", System.currentTimeMillis() - 3 * 3600_000L).commit()
+    }
+
+    /** 이 폰에 클로드 앱(과 사용량 위젯)을 깔거나 지운다. */
+    private fun claudeApp(ctx: android.content.Context, on: Boolean) {
+        val pkg = "com.anthropic.claude"
+        val pm = org.robolectric.Shadows.shadowOf(ctx.packageManager)
+        if (!on) { pm.removePackage(pkg); return }
+        pm.installPackage(android.content.pm.PackageInfo().apply { packageName = pkg })
+        org.robolectric.Shadows.shadowOf(android.appwidget.AppWidgetManager.getInstance(ctx))
+            .addInstalledProvider(android.appwidget.AppWidgetProviderInfo().apply {
+                provider = android.content.ComponentName(pkg, "$pkg.widget.usage.UsageWidgetReceiver")
+            })
+    }
+
     /**
-     * 홈은 켜질 때 작업 예약·새로고침(네트워크)까지 돌린다. 그래서 onCreate 까지만 띄우고
+     * 홈은 켜질 때 작업 예약·새로고침까지 돌린다. 그래서 onCreate 까지만 띄우고
      * 화면 값 맞추기(`showValues`)만 직접 부른다. 작업 예약용 WorkManager 는 여기서 한 번 띄운다.
+     * 예약된 갱신이 정말 돌면 화면 값이 그림을 찍는 사이에 바뀌므로 일은 버린다.
      */
     private fun workManager(ctx: android.content.Context) {
         try {
             androidx.work.WorkManager.initialize(ctx, androidx.work.Configuration.Builder()
-                .setExecutor(java.util.concurrent.Executors.newSingleThreadExecutor()).build())
+                .setExecutor { }.build())
         } catch (_: IllegalStateException) { /* 이미 떠 있다 */ }
     }
 
@@ -746,53 +740,66 @@ class RenderPreviewTest {
             RuntimeEnvironment.setQualifiers(q)
 
             // 홈: 연결됨 · 연결 전
-            for (paired in listOf(true, false)) {
-                pair(ctx, paired)
+            for (linked in listOf(true, false)) {
+                link(ctx, linked)
                 val c = Robolectric.buildActivity(MainActivity::class.java).create()
                 val a = c.get()
                 call(a, "showValues")
-                shoot(a, if (paired) "앱첫화면_$theme" else "앱첫화면_연결전_$theme")
+                shoot(a, if (linked) "앱첫화면_$theme" else "앱첫화면_연결전_$theme")
                 c.destroy()
             }
 
-            // 클로드 앱에서 받는 중 (주간만 · 초기화는 어림): 홈 · 연결 화면
-            pair(ctx, false)
+            // 어림한 값 (주간만 · 초기화는 어림): 홈 · 연결 화면
+            link(ctx, false)
             Store.setWidgetId(ctx, 5)
             val t = System.currentTimeMillis()
             Store.save(ctx, Snapshot(
                 Limit("5시간", null, null), Limit("주간", 26f, t + 60 * 3600_000L, 24 * 3600_000L),
-                t - 60_000L, false, fromApp = true,
+                t - 60_000L, false,
             ))
             Robolectric.buildActivity(MainActivity::class.java).create().let {
                 call(it.get(), "showValues")
-                shoot(it.get(), "앱첫화면_클로드앱_$theme")
+                shoot(it.get(), "앱첫화면_주간만_$theme")
                 it.destroy()
             }
-            Robolectric.buildActivity(ConnectActivity::class.java).setup().let {
-                shoot(it.get(), "연결화면_클로드앱_$theme")
-                it.pause().destroy()
+
+            // PC 로만 연결했던 폰이 새 버전을 깔았다: 홈
+            link(ctx, true)
+            oldPcOnly(ctx)
+            Robolectric.buildActivity(MainActivity::class.java).create().let {
+                call(it.get(), "showValues")
+                shoot(it.get(), "앱첫화면_옛PC연결_$theme")
+                it.destroy()
             }
 
-            // 연결 화면: 연결 전 · 직접 입력 펼침 · PC 연결됨
-            for ((paired, name) in listOf(false to "연결화면_연결전", false to "연결화면_직접입력", true to "연결화면_연결됨")) {
-                pair(ctx, paired)
+            // 연결 화면: 클로드 앱 없음 · 연결 전 · 옛 PC 연결 · 연결됨 · 오류
+            for (name in listOf("앱없음", "연결전", "옛PC연결", "연결됨", "오류")) {
+                claudeApp(ctx, name != "앱없음")
+                link(ctx, name in listOf("옛PC연결", "연결됨", "오류"))
+                if (name == "옛PC연결") { oldPcOnly(ctx); Store.dropOldPair(ctx) }
+                if (name == "오류") Store.saveError(ctx, "클로드 앱 로그인 필요")
                 val c = Robolectric.buildActivity(ConnectActivity::class.java).setup()
-                if (name.endsWith("직접입력")) call(c.get(), "openManual", true)
-                shoot(c.get(), "${name}_$theme")
+                val b = c.get().findViewById<android.widget.Button>(R.id.claude)
+                assertEquals(name, when (name) {
+                    "앱없음" -> "클로드 앱 설치"
+                    "오류" -> "클로드 앱 다시 연결"
+                    else -> "클로드 앱 연결"
+                }.takeIf { name != "연결됨" }, b.text.toString().takeIf { b.visibility == View.VISIBLE })
+                shoot(c.get(), "연결화면_${name}_$theme")
                 c.pause().destroy()
             }
 
             // 설정: 연결됨 · 연결 전
-            for (paired in listOf(true, false)) {
-                pair(ctx, paired)
+            for (linked in listOf(true, false)) {
+                link(ctx, linked)
                 val c = Robolectric.buildActivity(SettingsActivity::class.java).create().start()
                 call(c.get(), "show")
-                shoot(c.get(), if (paired) "설정화면_$theme" else "설정화면_연결전_$theme")
+                shoot(c.get(), if (linked) "설정화면_$theme" else "설정화면_연결전_$theme")
                 c.destroy()
             }
 
             // 캐릭터
-            pair(ctx, true)
+            link(ctx, true)
             val b = Robolectric.buildActivity(BuddyActivity::class.java).setup()
             shoot(b.get(), "캐릭터화면_$theme")
             b.pause().destroy()

@@ -9,7 +9,7 @@ plugins {
 
 // ── 릴리스 서명 키 ────────────────────────────────────────────────────────
 // **친구에게 나눠주는 APK 는 항상 같은 키로 서명돼야 한다.** 서명이 달라지면 폰이
-// 업데이트를 거부하고("앱이 설치되지 않음") 지웠다 깔아야 해서 페어링도 다시 해야 한다.
+// 업데이트를 거부하고("앱이 설치되지 않음") 지웠다 깔아야 해서 연결도 다시 해야 한다.
 // 예전엔 release 도 디버그 키로 서명했는데, 디버그 키는 PC 마다 다르고 CI 는 매번
 // 새 VM 이라 **빌드할 때마다 서명이 바뀌었다.**
 //
@@ -107,8 +107,6 @@ kotlin {
 dependencies {
     // 15분 주기 갱신 + 재부팅 후 복구. 이거 하나면 되므로 다른 androidx 는 안 쓴다.
     implementation("androidx.work:work-runtime:2.11.2")
-    // QR 스캔. 카메라 권한 없이 Play 서비스가 대신 찍어 준다 (없으면 직접 입력으로 넘어간다)
-    implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
 
     // 화면 그림을 폰 없이 PNG 로 뽑아 보는 용도 (RenderPreviewTest)
     testImplementation("junit:junit:4.13.2")

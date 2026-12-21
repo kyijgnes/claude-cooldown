@@ -7,6 +7,8 @@ import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -21,7 +23,7 @@ import java.util.concurrent.TimeUnit
 
 /**
  * 클로드 앱의 「사용량」 위젯을 우리 앱이 하나 품고, 거기 적힌 **글자**를 읽는다.
- * 서버도 PC 도 로그인도 필요 없다. 사람이 시스템 허락 창에서 한 번 허용한다.
+ * 값을 받는 길은 이것 하나다. 사람이 시스템 허락 창에서 한 번 허용한다.
  *
  * - 화면에 띄우지 않는다. 뷰를 만들어 글자(TalkBack 설명)만 모으고 버린다.
  * - 새 값은 클로드 앱이 30분쯤마다 스스로 받는다. 그것보다 오래됐거나 사람이 새로고침을 누르면
@@ -50,6 +52,25 @@ object ClaudeWidget {
         AppWidgetManager.getInstance(ctx).installedProviders.any { it.provider == PROVIDER }
     } catch (e: Exception) {
         false
+    }
+
+    /** 클로드 앱이 깔려 있나 (위젯이 없는 옛 버전이어도 true). */
+    fun installed(ctx: Context): Boolean = try {
+        ctx.packageManager.getPackageInfo(PKG, 0)
+        true
+    } catch (e: Exception) {
+        false
+    }
+
+    /** 플레이스토어의 클로드 앱 화면 (설치·업데이트). */
+    fun openStore(a: Activity) {
+        try {
+            a.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$PKG")))
+        } catch (e: Exception) {   // 플레이스토어가 없는 기기
+            a.startActivity(
+                Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=$PKG")),
+            )
+        }
     }
 
     /**
@@ -110,25 +131,25 @@ object ClaudeWidget {
 
     /** 위젯을 읽는다. **블로킹**이라 백그라운드 스레드에서 부른다. `press` = 사람이 새로고침을 눌렀다. */
     @Synchronized
-    fun read(ctx: Context, press: Boolean): Relay.Result {
+    fun read(ctx: Context, press: Boolean): Reading {
         val app = ctx.applicationContext
         val id = Store.widgetId(app)
         val info = AppWidgetManager.getInstance(app).getAppWidgetInfo(id)
-        if (info == null || info.provider != PROVIDER) return Relay.Result.Err("클로드 앱 연결 필요")
+        if (info == null || info.provider != PROVIDER) return Reading.Err("클로드 앱 연결 필요")
         val prev = Store.snapshot(app)
         val host = AppWidgetHost(app, HOST_ID)
         try {
             val view = onMain {
                 host.startListening()
                 host.createView(app, id, info)
-            } ?: return Relay.Result.Err("위젯 읽기 실패")
+            } ?: return Reading.Err("위젯 읽기 실패")
             val first = onMain { linesOf(view) } ?: emptyList()
             var got = UsageText.parse(first, System.currentTimeMillis(), prev)
-            if (!shouldPress(got, press, prev)) return got
+            if (!shouldPress(app, got, press, prev)) return got
 
             val pressed = onMain { pressRefresh(view) } ?: false
             // 갓 붙인 위젯은 클로드 앱이 그려 줄 때까지 비어 있다. 그때는 단추가 없어도 기다린다
-            if (!pressed && got is Relay.Result.Ok) return got
+            if (!pressed && got is Reading.Ok) return got
             val until = System.currentTimeMillis() + WAIT_MS
             var again = pressed
             var busy = false
@@ -142,19 +163,21 @@ object ClaudeWidget {
                 if (!again) again = onMain { pressRefresh(view) } ?: false
                 if (lines == first && !busy) continue
                 got = UsageText.parse(lines, System.currentTimeMillis(), prev)
-                if (got is Relay.Result.Ok) break
+                if (got is Reading.Ok) break
             }
             return got
         } catch (e: Exception) {
             Log.w(TAG, "위젯을 못 읽음", e)
-            return Relay.Result.Err("위젯 읽기 실패")
+            return Reading.Err("위젯 읽기 실패")
         } finally {
             onMain { host.stopListening() }
         }
     }
 
-    private fun shouldPress(got: Relay.Result, press: Boolean, prev: Snapshot): Boolean {
-        if (press || got !is Relay.Result.Ok) return true
+    private fun shouldPress(ctx: Context, got: Reading, press: Boolean, prev: Snapshot): Boolean {
+        // 인터넷이 끊겨 있으면 클로드 앱도 새 값을 못 받는다. 저절로 눌러 20초씩 기다리지 않는다
+        if (!press && !online(ctx)) return false
+        if (press || got !is Reading.Ok) return true
         val now = System.currentTimeMillis()
         val age = now - got.snapshot.updatedAt
         if (age < MIN_PRESS_MS) return false
@@ -162,6 +185,9 @@ object ClaudeWidget {
         val ended = prev.limits.any { l -> l.endsBy?.let { it in got.snapshot.updatedAt..now } == true }
         return ended || age >= OLD_MS
     }
+
+    private fun online(ctx: Context): Boolean =
+        ctx.getSystemService(ConnectivityManager::class.java)?.activeNetwork != null
 
     /** 앱을 열 때 눌러도 되나: 값이 [MIN_PRESS_MS] 보다 오래됐을 때만. */
     fun oldEnough(ctx: Context): Boolean =

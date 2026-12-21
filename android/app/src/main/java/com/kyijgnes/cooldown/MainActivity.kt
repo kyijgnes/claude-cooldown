@@ -11,7 +11,6 @@ import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.TextView
-import android.widget.Toast
 import com.kyijgnes.cooldown.dino.DinoView
 import com.kyijgnes.cooldown.update.NewVersion
 import com.kyijgnes.cooldown.update.UpdateWorker
@@ -26,6 +25,7 @@ import com.kyijgnes.cooldown.work.ResetAlarm
  * ★ **사용량이 연결 안 돼 있으면 그것부터 하게 만든다.** 게이지·상태 줄·보이는 곳 대신
  *   `사용량 연결 전` 카드와 [사용량 연결하기] 가 서고, 앱을 켤 때 한 번은 연결 화면(`ConnectActivity`)으로
  *   곧장 보낸다. 연결 전에는 새로고침할 것도 없다.
+ *   예전에 받아 둔 값이 있으면(PC 로만 연결했던 폰) 게이지와 보이는 곳은 그대로 두고 카드만 얹는다.
  * ★ 연결된 뒤 홈으로 돌아오면 시스템 알림 권한 창을 **한 번만** 띄운다(`Store.askedNotify`).
  *   알림 스위치 기본값이 켜짐이라 안 물으면 안드로이드 13+ 에서 상태바에 아무것도 안 뜬다.
  *
@@ -40,7 +40,8 @@ class MainActivity : Activity() {
     private lateinit var connect: Button
     private lateinit var refresh: Button
     private lateinit var statusRow: View
-    private lateinit var unpaired: View
+    private lateinit var unlinked: View
+    private lateinit var unlinkedText: TextView
     private lateinit var placesBox: View
     private lateinit var places: PlacesSection
     private lateinit var newVersion: Button
@@ -54,7 +55,7 @@ class MainActivity : Activity() {
     private var backCallback: Any? = null
 
     /** 이번에 앱을 켠 뒤 연결 화면으로 한 번 보냈나 (계속 튕겨 나가지 않게). */
-    private var sentToPair = false
+    private var sentToConnect = false
 
     /** 새로고침이 도는 중 (단추 글자 `불러오는 중`, 못 누름). */
     private var loading = false
@@ -71,7 +72,8 @@ class MainActivity : Activity() {
         claudi = findViewById(R.id.claudi)
         stage = findViewById(R.id.stage)
         statusRow = findViewById(R.id.statusRow)
-        unpaired = findViewById(R.id.unpaired)
+        unlinked = findViewById(R.id.unlinked)
+        unlinkedText = findViewById(R.id.unlinkedText)
         placesBox = findViewById(R.id.places)
         places = PlacesSection(this, placesBox)
         claudi.mascot.onHatch = { startGame() }
@@ -84,7 +86,7 @@ class MainActivity : Activity() {
         newVersion = findViewById(R.id.newVersion)
         newVersion.setOnClickListener { startUpdate() }
 
-        takePairFrom(intent)
+        Store.dropOldPair(this)
         RefreshWorker.schedule(this)
         ResetAlarm.schedule(this)
         UpdateWorker.schedule(this)
@@ -95,7 +97,6 @@ class MainActivity : Activity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        takePairFrom(intent)
         showValues()
         if (intent.action == UpdateWorker.ACTION) startUpdate()
     }
@@ -122,8 +123,8 @@ class MainActivity : Activity() {
             }
         }.start()
         if (!Store.linked(this)) {
-            if (!sentToPair) {
-                sentToPair = true
+            if (!sentToConnect) {
+                sentToConnect = true
                 openConnect()
             }
             return
@@ -240,23 +241,31 @@ class MainActivity : Activity() {
     // ---------------------------------------------------------------- 화면
 
     private fun showValues() {
-        val paired = Store.linked(this)
-        unpaired.visibility = if (paired) View.GONE else View.VISIBLE
-        statusRow.visibility = if (paired) View.VISIBLE else View.GONE
-        placesBox.visibility = if (paired) View.VISIBLE else View.GONE
+        val linked = Store.linked(this)
+        val snap = Store.snapshot(this)
+        val has = linked || snap.updatedAt > 0   // 보여 줄 값이 있나
+        unlinked.visibility = if (linked) View.GONE else View.VISIBLE
+        statusRow.visibility = if (linked) View.VISIBLE else View.GONE
+        placesBox.visibility = if (has) View.VISIBLE else View.GONE
         gauge.visibility = when {
-            board != null -> if (paired) View.INVISIBLE else View.GONE   // 판이 그 자리를 쓰는 중
-            paired -> View.VISIBLE
+            board != null -> if (has) View.INVISIBLE else View.GONE   // 판이 그 자리를 쓰는 중
+            has -> View.VISIBLE
             else -> View.GONE
         }
 
-        if (paired) {
+        if (has) {
             drawGauge()
+            places.show()
+        }
+        if (!linked) {
+            val age = snap.ageText(System.currentTimeMillis())
+            unlinkedText.text = if (age.isEmpty()) "사용량 연결 전" else "사용량 연결 전 · $age"
+        }
+        if (linked) {
             val err = Store.error(this).isNotEmpty()
             status.text = statusLine(this)
             status.setTextColor(getColor(if (err) R.color.red else R.color.label))
             status.isClickable = err
-            places.show()
         }
         refresh.isEnabled = !loading
         refresh.alpha = if (loading) 0.4f else 1f
@@ -267,8 +276,8 @@ class MainActivity : Activity() {
         if (ver != null) {
             newVersion.text = Updater.label(ver)
             // 연결 전에는 [사용량 연결하기] 가 본동작이다. 채운 단추는 한 화면에 하나만
-            newVersion.setBackgroundResource(if (paired) R.drawable.btn_primary else R.drawable.btn_secondary)
-            newVersion.setTextColor(getColor(if (paired) R.color.bg else R.color.title))
+            newVersion.setBackgroundResource(if (linked) R.drawable.btn_primary else R.drawable.btn_secondary)
+            newVersion.setTextColor(getColor(if (linked) R.color.bg else R.color.title))
         }
     }
 
@@ -317,20 +326,12 @@ class MainActivity : Activity() {
         }.start()
     }
 
-    private fun takePairFrom(intent: Intent?) {
-        if (Store.applyPairUri(this, intent?.data)) {
-            Toast.makeText(this, "PC 와 연결됐어요", Toast.LENGTH_SHORT).show()
-            sentToPair = true   // QR 로 방금 붙였다. 연결 화면으로 보낼 필요 없다
-            reload()
-        }
-    }
-
     companion object {
         private const val DINO_PREFS = "dino"
         private const val DINO_BEST = "best"
 
         /**
-         * 상태 줄 한 줄. 평소 `12:30 갱신 · PC 값 3시간 전`, 오류면 `PC 기록 없음 · 12:30 시도`.
+         * 상태 줄 한 줄. 평소 `12:30 갱신 · 마지막 값 3시간 전`, 오류면 `클로드 앱 로그인 필요 · 12:30 시도`.
          * 홈과 연결 화면이 같이 쓴다.
          */
         fun statusLine(ctx: android.content.Context): String {
@@ -338,15 +339,16 @@ class MainActivity : Activity() {
             return if (err.isNotEmpty()) "$err · ${timeLine(ctx)}" else timeLine(ctx)
         }
 
-        /** 오류 문구를 뺀 시각 줄: `12:30 갱신 · PC 값 3시간 전`, 오류면 `12:30 시도`. */
+        /** 오류 문구를 뺀 시각 줄: `12:30 갱신 · 마지막 값 3시간 전`, 오류면 `12:30 시도`. */
         fun timeLine(ctx: android.content.Context): String {
-            // 클로드 앱에서 읽은 값은 읽은 때가 아니라 클로드 앱이 받은 때를 적는다
+            // 값은 읽은 때가 아니라 클로드 앱이 받은 때를 적는다
             val snap = Store.snapshot(ctx)
-            val fetched = if (snap.fromApp && Store.error(ctx).isEmpty()) snap.updatedAt else Store.fetchedAt(ctx)
-            val clock = if (fetched > 0) DateFormat.getTimeFormat(ctx).format(fetched) else "--:--"
-            if (Store.error(ctx).isNotEmpty()) return "$clock 시도"
+            val err = Store.error(ctx).isNotEmpty()
+            val at = if (err) Store.fetchedAt(ctx) else snap.updatedAt
+            val clock = if (at > 0) DateFormat.getTimeFormat(ctx).format(at) else "--:--"
+            if (err) return "$clock 시도"
             val head = "$clock 갱신"
-            val age = Store.snapshot(ctx).ageText(System.currentTimeMillis())
+            val age = snap.ageText(System.currentTimeMillis())
             return if (age.isEmpty()) head else "$head · $age"
         }
     }

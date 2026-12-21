@@ -2,7 +2,7 @@
 <!-- 홈 (docs/모바일 UI 설계.md 4-1·4-2).
      위에서 아래로 처음 쓰는 사람이 갈 길: 제목·클로디 → 지금 값 → 보이는 곳 → 설정.
      XML 기본은 **연결된 모양**이다(미리보기 그림이 이 모양을 쓴다). 연결 전이면 코드가
-     게이지·상태 줄·보이는 곳을 숨기고 `PC 연결 전` 카드를 세운다. -->
+     상태 줄 대신 `사용량 연결 전` 카드를 세우고, 받아 둔 값이 없으면 게이지·보이는 곳도 숨긴다. -->
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
@@ -96,7 +96,7 @@
 
         <!-- 연결 전에만: 사용량 연결 전 카드 -->
         <LinearLayout
-            android:id="@+id/unpaired"
+            android:id="@+id/unlinked"
             style="@style/Card"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -105,6 +105,7 @@
             android:visibility="gone">
 
             <TextView
+                android:id="@+id/unlinkedText"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:text="사용량 연결 전"

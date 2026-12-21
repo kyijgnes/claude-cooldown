@@ -1,6 +1,5 @@
 package com.kyijgnes.cooldown
 
-import org.json.JSONObject
 import java.util.Calendar
 import java.util.Locale
 
@@ -18,7 +17,7 @@ data class Limit(
     val pct: Float?,
     val resetAt: Long?,
     /**
-     * 초기화 시각을 어림한 폭(ms). 0 이면 정확하다(PC 에서 받은 값). 클로드 앱 위젯은 `2일 후` 처럼만
+     * 초기화 시각을 어림한 폭(ms). 0 이면 정확하다. 클로드 앱 위젯은 `2일 후` 처럼만
      * 말하므로 `resetAt ± slack/2` 안 어딘가라는 뜻이다(`UsageText`).
      */
     val slack: Long = 0L,
@@ -30,7 +29,7 @@ data class Limit(
     /**
      * **초기화 시각이 지났으면 0% 로 본다.**
      *
-     * PC 가 꺼져 있어도 폰이 스스로 맞추는 핵심 규칙이다 — 창은 시간이 지나면
+     * 새 값을 못 받는 동안에도 폰이 스스로 맞추는 핵심 규칙이다. 창은 시간이 지나면
      * 반드시 풀리고, 그 뒤로는 다시 쓰기 전까지 0% 다. 옛 퍼센트를 그대로 두면
      * 폰이 며칠씩 틀린 숫자를 붙들고 있게 된다.
      */
@@ -170,16 +169,14 @@ data class Limit(
 /**
  * 한 번 읽어온 사용량 전체.
  *
- * @param updatedAt PC 가 마지막으로 올린 시각 (클로드 앱에서 읽었으면 그 위젯이 갱신된 시각)
- * @param stale     PC 가 20분 넘게 안 올렸다 (서버가 알려 준다) — 꺼져 있다는 뜻
- * @param fromApp   PC 가 아니라 폰의 클로드 앱 위젯에서 읽은 값
+ * @param updatedAt 클로드 앱이 그 값을 받은 시각
+ * @param stale     오래된 값이다 (`UsageText.STALE_MS`)
  */
 data class Snapshot(
     val five: Limit,
     val week: Limit,
     val updatedAt: Long,
     val stale: Boolean,
-    val fromApp: Boolean = false,
 ) {
     /** 지금 시각 기준으로 초기화를 반영한 값. 화면은 반드시 이걸 그린다. */
     fun settled(now: Long) = copy(five = five.settled(now), week = week.settled(now))
@@ -187,7 +184,7 @@ data class Snapshot(
     /**
      * **5시간 한도가 없는 계정인가** (확인이 끝난 Ultra). 판정은 여기 한 곳뿐이고 화면은 전부 이것만 본다.
      *
-     * PC 는 그럴 때 5시간 %·초기화 시각을 둘 다 null 로 올린다. 주간까지 없으면 아직 값을 한 번도 못
+     * 그럴 때는 클로드 앱 위젯에 세션 줄이 없어 5시간 %·초기화 시각이 둘 다 null 이다. 주간까지 없으면 아직 값을 한 번도 못
      * 받은 것(`EMPTY`)이라 다르다. 값에서 바로 나오므로 5시간 값이 다시 오면 저절로 돌아온다.
      */
     val noFive: Boolean get() = five.pct == null && five.resetAt == null && week.pct != null
@@ -206,65 +203,26 @@ data class Snapshot(
     fun worst(): Limit = if ((week.pct ?: -1f) > (main.pct ?: -1f)) week else main
 
     /**
-     * 값이 오래됐으면 '얼마나 오래됐는지'. 안 오래됐으면 빈 문자열.
-     *
-     * 'PC 꺼짐' 이라고 단정하지 않는다 — PC 가 켜져 있어도 위젯이 안 떠 있거나
-     * 보내기가 꺼져 있으면 똑같이 값이 안 올라온다. 원인을 짐작해 적으면
-     * 오히려 엉뚱한 데를 보게 된다. 사실(몇 분 전 값인지)만 적는다.
+     * 값이 오래됐으면 '얼마나 오래됐는지'(`마지막 값 3시간 전`). 안 오래됐으면 빈 문자열.
+     * 까닭은 짐작해 적지 않는다. 사실(몇 분 전 값인지)만 적는다.
      */
     fun ageText(now: Long): String {
         if (!stale || updatedAt == 0L) return ""
         val mins = ((now - updatedAt) / 60_000L).coerceAtLeast(0L)
-        val from = if (fromApp) "클로드 앱 값" else "PC 값"
         return when {
-            mins >= 1440 -> "$from ${mins / 1440}일 전"
-            mins >= 60 -> "$from ${mins / 60}시간 전"
-            else -> "$from ${mins}분 전"
+            mins >= 1440 -> "마지막 값 ${mins / 1440}일 전"
+            mins >= 60 -> "마지막 값 ${mins / 60}시간 전"
+            else -> "마지막 값 ${mins}분 전"
         }
     }
 
     companion object {
         val EMPTY = Snapshot(Limit("5시간", null, null), Limit("주간", null, null), 0L, true)
-
-        /** 릴레이 서버 응답(server/app/api/cooldown/route.ts 의 GET) 을 읽는다. */
-        fun parse(body: String): Snapshot? = try {
-            val o = JSONObject(body)
-            val five = Limit("5시간", o.pct("five_hour_pct"), o.iso("five_hour_reset"))
-            val week = Limit("주간", o.pct("seven_day_pct"), o.iso("seven_day_reset"))
-            // 필드 이름만 바뀌어도 예외 없이 전부 null 이 된다 — 그건 고장이지 빈 값이 아니다
-            if (five.pct == null && week.pct == null) null
-            else Snapshot(
-                five = five,
-                week = week,
-                updatedAt = o.iso("updated_at") ?: System.currentTimeMillis(),
-                stale = o.optBoolean("stale", false),
-            )
-        } catch (e: Exception) {
-            null
-        }
-
-        private fun JSONObject.pct(name: String): Float? {
-            if (isNull(name)) return null
-            val v = optDouble(name, Double.NaN)
-            return if (v.isNaN()) null else v.toFloat().coerceIn(0f, 100f)
-        }
-
-        /** '2026-07-29T13:20:00+00:00' → epoch millis. 못 읽으면 null. */
-        private fun JSONObject.iso(name: String): Long? {
-            val raw = optString(name).takeIf { it.isNotEmpty() && it != "null" } ?: return null
-            return parseIso(raw)
-        }
-
-        fun parseIso(raw: String): Long? = try {
-            // API 26 이상이면 java.time 을 그대로 쓸 수 있다 (오프셋·Z 둘 다 처리)
-            java.time.OffsetDateTime.parse(raw.replace(" ", "T")).toInstant().toEpochMilli()
-        } catch (e: Exception) {
-            try {
-                java.time.LocalDateTime.parse(raw.replace(" ", "T"))
-                    .toInstant(java.time.ZoneOffset.UTC).toEpochMilli()
-            } catch (e2: Exception) {
-                null
-            }
-        }
     }
+}
+
+/** 값을 한 번 읽은 결과 (`ClaudeWidget.read`). 오류 문구는 상태 줄에 그대로 나가는 짧은 한국어 명사형이다. */
+sealed interface Reading {
+    data class Ok(val snapshot: Snapshot) : Reading
+    data class Err(val text: String) : Reading
 }

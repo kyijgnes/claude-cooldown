@@ -22,9 +22,9 @@ class UsageTextTest {
         listOf("사용량", "Claude 사용량", "새로고침, $updated 업데이트됨") + rows
 
     private fun ok(l: List<String>, now: Long, prev: Snapshot = Snapshot.EMPTY): Snapshot =
-        (UsageText.parse(l, now, prev) as Relay.Result.Ok).snapshot
+        (UsageText.parse(l, now, prev) as Reading.Ok).snapshot
 
-    private fun err(l: List<String>) = (UsageText.parse(l, 0L, Snapshot.EMPTY) as Relay.Result.Err).text
+    private fun err(l: List<String>) = (UsageText.parse(l, 0L, Snapshot.EMPTY) as Reading.Err).text
 
     @Test
     fun `세션과 주간을 읽는다`() {
@@ -34,7 +34,7 @@ class UsageTextTest {
         assertEquals(1f, s.five.pct)
         assertEquals(25f, s.week.pct)
         assertEquals(at(21, 14, 3), s.updatedAt)
-        assertTrue(s.fromApp && !s.stale && !s.noFive)
+        assertTrue(!s.stale && !s.noFive)
         // 진짜 초기화는 18:29 였다. 구간 안에 있어야 한다
         val real = at(21, 18, 29)
         assertTrue(real in (s.five.resetAt!! - s.five.slack / 2)..s.five.endsBy!!)
@@ -56,7 +56,7 @@ class UsageTextTest {
         val c = ok(lines("오후 3:00", "주간 · 모든 모델, 26%, 1일 후 초기화"), at(21, 15, 0), b)
         assertTrue("폭 ${c.week.slack}", c.week.slack <= 40 * 60_000L)
         assertNotNull(c.due(c.week, at(21, 15, 0)))
-        // PC 에서 받아 둔 정확한 시각이 구간 안이면 그것을 쓴다
+        // 앞서 알던 정확한 시각이 구간 안이면 그것을 쓴다
         val exact = at(24, 10, 12)
         val pc = Snapshot(Limit("5시간", null, null), Limit("주간", 25f, exact), at(21, 14, 0), false)
         val d = ok(lines("오후 2:20", "주간 · 모든 모델, 26%, 2일 후 초기화"), at(21, 14, 20), pc)

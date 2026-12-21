@@ -20,7 +20,7 @@ object Refresher {
     /**
      * 값을 받아 온다. **블로킹**이라 반드시 백그라운드 스레드에서 부를 것.
      *
-     * 클로드 앱 위젯이 먼저다(서버가 필요 없다). 거기서 못 읽었는데 PC 도 연결돼 있으면 릴레이에 묻는다.
+     * 길은 폰의 클로드 앱 위젯 하나다(`ClaudeWidget`).
      * `press` 는 사람이 새로고침을 눌렀다는 뜻이다. 클로드 앱에 새 값을 받으라고 시킨다.
      */
     fun refresh(ctx: Context, press: Boolean = false): Boolean {
@@ -30,25 +30,14 @@ object Refresher {
             renderAll(app)
             return false
         }
-        var got = if (Store.widgetId(app) != 0) ClaudeWidget.read(app, press) else null
-        if (got !is Relay.Result.Ok && Store.paired(app)) {
-            val relay = Relay.fetch(Store.url(app), Store.key(app))
-            // 둘 다 안 되면 먼저 보던 쪽(클로드 앱)의 까닭을 보여 준다
-            if (got == null || relay is Relay.Result.Ok) got = relay
-        }
-        // 어디서 받았나. 화면에는 안 적히므로 로그에 남긴다 (값·키는 적지 않는다)
-        Log.i(TAG, when (val r = got) {
-            is Relay.Result.Ok -> if (r.snapshot.fromApp) "클로드 앱에서 받음" else "PC 에서 받음"
-            is Relay.Result.Err -> "못 받음: ${r.text}"
-            null -> "받을 길 없음"
-        })
-        val ok = when (val r = got!!) {
-            is Relay.Result.Ok -> {
+        val ok = when (val r = ClaudeWidget.read(app, press)) {
+            is Reading.Ok -> {
                 Store.save(app, r.snapshot)
                 true
             }
-            is Relay.Result.Err -> {
-                // 값은 지우지 않는다 — 잠깐 안 될 때마다 숫자가 사라지면 정작 궁금한 걸 못 본다
+            is Reading.Err -> {
+                Log.i(TAG, "못 받음: ${r.text}")
+                // 값은 지우지 않는다. 잠깐 안 될 때마다 숫자가 사라지면 정작 궁금한 걸 못 본다
                 Store.saveError(app, r.text)
                 false
             }
