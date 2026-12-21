@@ -271,3 +271,42 @@ def test_narrow_bar_character_never_covers_value(tkroot, packdir, monkeypatch, h
     right = skin.c.bbox(skin.week.value)[2]
     for a, z in walk(skin.claudi, h):
         assert right <= a and z <= skin.width - slim.DOT_BOX
+
+
+@pytest.mark.parametrize("name", [CHAR, None])
+@pytest.mark.parametrize("h", HEIGHTS)
+@pytest.mark.parametrize("gone", [False, True])
+def test_narrow_bar_text_is_read_to_the_end(tkroot, packdir, monkeypatch, h, gone, name):  # noqa: F811
+    """좁은 바의 알림·오류도 … 로 안 줄고 훑어서 끝까지 보인다. 글자 칸은 캐릭터 자리·상태 점과 안 겹친다."""
+    packdir["name"] = name
+    monkeypatch.setattr(slim.SlimSkin, "no_five", gone, raising=False)
+    skin, _ = build(tkroot, monkeypatch, key="mini", h=h)
+    x = skin.c.coords(skin._slot_win)[0]
+    assert x + skin.right_w <= (skin.claudi.x0 if name else skin.width - slim.DOT_BOX)
+    for text, bold in LONGEST:
+        skin._slot, skin._slot_i = [(text, "#ffffff", bold)], 0
+        skin._slot_seat()
+        assert skin.slot.itemcget(skin.model, "text") == text
+        wide = (skin.f_msg if bold else skin.f_small).measure(text)
+        assert skin._slot_pan == max(0, wide - skin.right_w)
+        skin._slot_paint()
+        assert skin.slot.coords(skin.model)[0] == 0            # 첫 글자부터
+        skin._slot_paint(dx=-skin._slot_pan)
+        assert skin.slot.coords(skin.model)[0] + wide <= skin.right_w   # 끝 글자까지
+
+
+@pytest.mark.parametrize("name", [CHAR, None])
+@pytest.mark.parametrize("model", ["Fable", "Claude Opus", "Claude Sonnet 4.5"])
+def test_narrow_bar_ignores_model_names(tkroot, packdir, monkeypatch, name, model):  # noqa: F811
+    """좁은 바에는 모델별 칸이 없다: 이름이 아무리 길어도 폭이 그대로이고 숫자를 안 덮는다."""
+    packdir["name"] = name
+    for gone in (False, True):
+        monkeypatch.setattr(slim.SlimSkin, "no_five", gone, raising=False)
+        plain, _ = build(tkroot, monkeypatch, key="mini")
+        skin, usage = build(tkroot, monkeypatch, key="mini", scoped=[(model, 100.0)])
+        skin.show(usage, "03:07")
+        skin._slot_cancel()
+        skin._slot_commit()
+        assert skin.width == plain.width and not skin.fit(usage)
+        assert skin.slot.itemcget(skin.model, "text") == ""
+        assert skin.c.itemcget(skin._slot_win, "state") == "hidden"

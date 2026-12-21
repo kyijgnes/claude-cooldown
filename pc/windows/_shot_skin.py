@@ -13,6 +13,9 @@ nofive 를 붙이면 5시간 한도가 없는 계정으로 그린다.
     python _shot_skin.py card ok out.png nofive
 크기 배율은 zoom=1.25 처럼 준다 (작업표시줄 바는 늘 100%).
     python _shot_skin.py arc note out.png "새 버전 0.47" zoom=1.5
+모델 이름은 model=Sonnet 처럼 바꾼다.
+작업표시줄 바에서 칸보다 긴 글자는 훑어 보여 주므로 보통은 첫머리만 찍힌다. tail 을 붙이면 다 훑은 끝을 찍는다.
+    python _shot_skin.py mini err out.png "눌러서 클로드 코드 설치" nofive tail
 
 ★ 창을 앞으로 띄우지 않는다. 화면 안에 거의 투명(알파 0.01)하게 두고 PrintWindow 로
   창 그림만 받아 온다(화면 밖 창은 Tk 바탕이 안 그려져 그림이 깨진다, 11-12 실측).
@@ -43,23 +46,23 @@ from skins.base import P, set_palette, set_zoom  # noqa: E402
 STAMP = "03:07"
 
 
-def demo(extreme: bool = False, no_five: bool = False) -> Usage:
+def demo(extreme: bool = False, no_five: bool = False, model: str = "") -> Usage:
     now = datetime.now(timezone.utc)
     if no_five:
-        u = demo(extreme)
+        u = demo(extreme, model=model)
         u.five, u.no_five = Limit("5시간"), True
         return u
     if extreme:
         return Usage(
             five=Limit("5시간", 100.0, now + timedelta(hours=4, minutes=59, seconds=50)),
             week=Limit("주간", 100.0, now + timedelta(hours=23, minutes=59, seconds=50)),
-            scoped=[Limit("Claude Opus", 100.0, None)],
+            scoped=[Limit(model or "Claude Opus", 100.0, None)],
             fetched_at=now,
         )
     return Usage(
         five=Limit("5시간", 17.0, now + timedelta(hours=4, minutes=12)),
         week=Limit("주간", 56.0, now + timedelta(days=2, hours=7)),
-        scoped=[Limit("Fable", 7.0, None)],
+        scoped=[Limit(model or "Fable", 7.0, None)],
         fetched_at=now,
     )
 
@@ -98,8 +101,9 @@ def main() -> None:
     theme = next((a for a in extra if a in ("light", "dark", "auto")), "auto")
     zoom = next((float(a[5:]) for a in extra if a.startswith("zoom=")), 1.0)
     none = "nofive" in extra
-    words = [a for a in extra if a not in ("light", "dark", "auto", "nofive")
-             and not a.startswith("zoom=")]
+    model = next((a[6:] for a in extra if a.startswith("model=")), "")
+    words = [a for a in extra if a not in ("light", "dark", "auto", "nofive", "tail")
+             and not a.startswith(("zoom=", "model="))]
     set_palette(theme)
 
     skin = skins.make(key)
@@ -114,20 +118,20 @@ def main() -> None:
     root.configure(bg=P.bg)
     body = tk.Frame(root, bg=P.bg)
     body.pack(fill="both", expand=True)
-    skin.fit(demo(mode == "max", none))  # 앱처럼 값에 맞춰 짓는다
+    skin.fit(demo(mode == "max", none, model))  # 앱처럼 값에 맞춰 짓는다
     skin.build(body)
 
     if mode == "ok":
-        skin.show(demo(no_five=none), STAMP)
+        skin.show(demo(no_five=none, model=model), STAMP)
     elif mode == "max":
-        skin.show(demo(True, none), STAMP)
+        skin.show(demo(True, none, model), STAMP)
     elif mode == "note":
         # 값은 멀쩡한데 알릴 것이 있는 상태 — 앱이 show() 바로 뒤에 notice() 를 부른다
         # 넷째 인자로 문구를 넘기면 그걸 쓴다 (새 알림 문구의 폭을 재 볼 때)
-        skin.show(demo(no_five=none), STAMP)
+        skin.show(demo(no_five=none, model=model), STAMP)
         skin.notice(words[0] if words else "20:03 시작 실패")
     elif mode == "net":
-        skin.show(demo(no_five=none), STAMP)
+        skin.show(demo(no_five=none, model=model), STAMP)
         skin.show_error("연결 실패", True, STAMP)
     else:
         skin.show_error(words[0] if words else "눌러서 다시 연결", False, STAMP)
@@ -143,6 +147,10 @@ def main() -> None:
     while time.time() < end:
         root.update()
         time.sleep(0.02)
+    if "tail" in extra and getattr(skin, "_slot_pan", 0):
+        skin._slot_gen += 1  # 돌던 훑기를 멈추고 끝에 세운다
+        skin._slot_paint(dx=-skin._slot_pan)
+        root.update()
 
     im = _grab(root)
     im.save(out)
