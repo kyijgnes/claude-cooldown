@@ -21,6 +21,8 @@
   밝기가 바뀌면 색이 위젯에 박혀 있으므로 창을 통째로 다시 짓는다.
 - **창 높이는 모든 탭(안쪽 탭까지) 중 가장 긴 것 하나로 고정**한다(`_measure`). 한 탭이 길어지면 안쪽
   탭으로 나누거나 그 목록 안에서만 넘긴다. 본문 맨 위에 탭 이름을 또 적지 않는다(12-20).
+- **쿨다운 업데이트는 「앱 설정」 맨 윗줄 한 줄**(`_update_row`, 12-21). 상태가 바뀌면 그 자리의 글과 단추만
+  바뀐다. 다른 탭에서는 탭 이름 옆 「새 버전」 표시로만 알린다(띠를 세우면 본문이 밀린다).
 - 툴팁·설명 문단을 넣지 않는다(폴더 규칙). 이름은 하는 일로, 값은 화면에 그대로.
 """
 
@@ -31,6 +33,7 @@ import time
 import tkinter as tk
 import tkinter.font as tkfont
 from datetime import datetime
+from typing import NamedTuple
 
 import cooldown_api
 import cooldown_pack
@@ -57,6 +60,7 @@ REOPEN_MS = 400  # 밖 클릭으로 막 닫혔으면 이 안의 위젯 클릭으
 WATCH_MS = 1000  # 값이 바뀌었나 보는 주기
 GAP = 12  # 위젯과 메인 화면 사이 간격
 EDGE = 8  # 작업 영역 가장자리에서 띄우는 여백 (높이를 줄일 때)
+UPD_HOLD = 0.8  # 같은 자리의 단추가 [지금 업데이트] 로 바뀐 뒤 손이 이만큼 쉬어야 눌린다 (초)
 
 
 def _fits(x: int, y: int, w: int, h: int, work) -> bool:
@@ -144,6 +148,26 @@ def work_area_at(x: int, y: int):
 OLD_TABS = {"daily": "stats", "pace": "usage"}
 
 
+class UpdateRow(NamedTuple):
+    """「앱 설정」 맨 윗줄 한 상태. `kind` 는 단추가 할 일("check" 묻기 · "update" 받아 바꿔 켜기)."""
+
+    text: str
+    color: str
+    button: str
+    kind: str
+    on: bool  # 단추를 누를 수 있나
+
+
+def short_why(why: str) -> str:
+    """실패 까닭을 한 줄에 들어가게 줄인다. 자세한 원문은 앱 로그에 있다."""
+    for head, said in (("연결 끊김", "연결 끊김"), ("크기 다름", "파일 깨짐"), ("sha256", "파일 깨짐"),
+                       ("zip 안", "파일 깨짐"), ("풀", "압축 풀기 실패"), ("릴리스에", "파일 없음"),
+                       ("못 띄움", "안 켜짐"), ("새 것이 안", "안 켜짐"), ("새 것이 끝남", "켜지다 꺼짐")):
+        if why.startswith(head):
+            return said
+    return why
+
+
 class MainScreen:
     """메인 화면 한 벌. 앱이 하나 들고 있다가 `open()` 으로 띄운다(이미 떠 있으면 앞으로)."""
 
@@ -166,6 +190,11 @@ class MainScreen:
         self._bar: tk.Frame | None = None
         self._win = None
         self._h = 0  # 고정 높이 (창을 지을 때 한 번 정함)
+        self._upd: tuple | None = None  # 업데이트 줄의 (상태 글, 단추 자리, 상태 글 폭). 앱 설정 탭에만 있다
+        self._upd_kind: str | None = None  # 그 줄 단추가 지금 하는 일
+        self._upd_hold = 0.0  # 이때까지는 [지금 업데이트] 를 안 받는다 (time.monotonic)
+        self._upd_sig = None
+        self._badge: tk.Label | None = None  # 탭 줄 「앱 설정」 옆 새 버전 표시
         self._away_at = 0.0  # 밖 클릭으로 닫힌 때 (time.monotonic)
         # 모닝 스타터 탭: 고치는 중인 시각([[시, 분], …], None = 저장된 그대로) · 저장 못 한 까닭 ·
         # 이 탭에서 본 실패 (위젯 표시는 내렸어도 탭을 떠나기 전까지 카드에 남긴다)
@@ -376,6 +405,7 @@ class MainScreen:
         top.bind("<MouseWheel>", self._wheel)
 
         self._nav.clear()
+        self._badge = None
         tk.Frame(nav, bg=P.track, height=6).pack(fill="x")
         for key, name in self._tabs():
             if key == "look":  # 읽는 쪽(사용량)과 바꾸는 쪽(설정) 사이 한 줄
@@ -392,6 +422,7 @@ class MainScreen:
         saved = self.tab
         need = self._measure()
         self.tab = saved
+        self._upd_kind = None
         # 열 때 이미 서 있는 띠 줄만큼은 더 크게 연다 (안 그러면 딱 맞춘 본문이 그만큼 밀려 넘친다)
         self._banners(self._banner_box)
         top.update_idletasks()
@@ -525,6 +556,10 @@ class MainScreen:
             w.bind("<Enter>", lambda _e, k=key: self._hover(k, True))
             w.bind("<Leave>", lambda _e, k=key: self._hover(k, False))
         self._nav[key] = (row, bar, lbl)
+        if key == "conf":
+            self._badge = tk.Label(row, text="새 버전", bg=P.track, fg=P.green, font=(KR, 8, "bold"),
+                                   cursor="hand2")
+            self._badge.bind("<Button-1>", lambda _e, k=key: self._go(k))
 
     def _paint_nav(self) -> None:
         for key, (row, bar, lbl) in self._nav.items():
@@ -534,6 +569,16 @@ class MainScreen:
             bar.config(bg=P.green if on else bg)
             lbl.config(bg=bg, fg=P.title if on else P.label,
                        font=(KR, 10, "bold") if on else (KR, 10))
+        self._paint_badge()
+
+    def _paint_badge(self) -> None:
+        """새 버전이 있으면 「앱 설정」 탭 이름 옆에 적는다. 본문은 안 밀린다(그 탭 안에서는 맨 윗줄이 말한다)."""
+        if self._badge is None:
+            return
+        if self.tab != "conf" and self._new_ver():
+            self._badge.place(relx=1.0, x=-12, rely=0.5, anchor="e")
+        else:
+            self._badge.place_forget()
 
     def _hover(self, key: str, inside: bool) -> None:
         if key == self.tab or key not in self._nav:
@@ -572,13 +617,18 @@ class MainScreen:
             a.push_cfg.get("enabled"), a.push_cfg.get("url"), a.push_cfg.get("last_ok"),
             a.push_error,
             a.remote_cfg.get("enabled"), a.remote_cfg.get("folder"), a.remote_error,
-            a._update_pending, a._update_busy, a._new_version, a._relogin_item,
+            a._update_pending, a._update_busy, a._relogin_item,
             a._login_short(), a._login_state, a._revive_busy,
-            a._latest, a._latest_at, a._latest_fail, a._newver_ask, a._newver_ok_at, a._latest_pending,
-            a._selfupd_state, a._selfupd_why, a.state.get("self_update", True),
+            a.state.get("self_update", True),
             a.state.get("main_click_away"), a.state.get("widget_click"),
             a.state.get("scoped_every"), getattr(a.skin, "scoped_tunable", lambda: False)(),
         )
+
+    def _update_sig(self):
+        """쿨다운 업데이트 상태의 지문. 이것만 바뀌면 그 줄과 탭 표시만 고친다(`_paint_update`)."""
+        a = self.app
+        return (a._new_version, a._latest, a._latest_at, a._latest_fail, a._latest_pending,
+                a._newver_ask, a._newver_ok_at, a._selfupd_state, a._selfupd_why, a._selfupd_now)
 
     def _typing(self) -> bool:
         """시:분 칸에 손이 가 있나. 그 사이 다시 그리면 치던 칸이 사라진다. 손을 떼면 그린다."""
@@ -607,6 +657,9 @@ class MainScreen:
             sig = self._signature()
             if sig != self._sig and not self._typing():
                 self._render()
+            elif self._update_sig() != self._upd_sig:
+                self._paint_update()
+                self._paint_badge()
         except Exception:  # noqa: BLE001 — 다시 그리다 어긋나도 감시는 이어 간다
             pass
         if self.is_open():
@@ -619,6 +672,9 @@ class MainScreen:
         if self.tab not in self._tab_keys():
             self.tab = "usage"
         self._paint_nav()
+        if self.tab != "conf":
+            self._upd_kind = None
+        self._upd_sig = self._update_sig()
         self._draw_body(banners=True)
         self._sig = self._signature()
         self.top.update_idletasks()
@@ -630,6 +686,7 @@ class MainScreen:
             w.destroy()
         for w in self._inner.winfo_children():
             w.destroy()
+        self._upd = None
         wrap = tk.Frame(self._inner, bg=P.bg)
         wrap.pack(fill="both", expand=True, padx=PAD, pady=(TOP_PAD, BOT_PAD))
         if banners:
@@ -651,7 +708,7 @@ class MainScreen:
                      font=(KR, 10)).pack(anchor="w")
         return wrap
 
-    # ---- 그럴 때만 서는 띠 (어느 탭에서나 맨 위)
+    # ---- 그럴 때만 서는 띠 (어느 탭에서나 맨 위). 쿨다운 새 버전은 띠가 아니라 탭 표시로 알린다(12-21)
     def _banners(self, wrap: tk.Frame) -> None:
         a = self.app
         rows = []
@@ -665,10 +722,6 @@ class MainScreen:
         if a._update_pending is not None:
             rows.append((P.amber, f"클로드 새 버전 {a._update_pending.target} 대기",
                          "다시 켜기", a.apply_update))
-        if a._new_version:
-            rows.append((P.green, f"쿨다운 새 버전 v{a._new_version}",
-                         "지금 업데이트" if cooldown_selfupdate.can_self_update() else "받기",
-                         a.update_now))
         if rows:
             tk.Frame(wrap, bg=P.bg, height=10).pack(fill="x")
         for color, text, btn, fn in rows:
@@ -1295,6 +1348,7 @@ class MainScreen:
     def _tab_conf(self, wrap: tk.Frame) -> None:
         Label = self.m.Label
         a = self.app
+        self._update_row(wrap)
         if isinstance(a.last_error, LoginRequired) or a._login_gone():
             state, color = a._error_text(a.last_error) if a.last_error else "로그인 필요", P.red
         elif a._login_short():
@@ -1316,8 +1370,6 @@ class MainScreen:
         )))
         self._switch(wrap, Label.MAIN_CLICK_AWAY, bool(a.state.get("main_click_away")),
                      a.toggle_main_click_away)
-
-        self._rule(wrap)
         selfup = cooldown_selfupdate.can_self_update()
         self._switch(wrap, Label.AUTOSTART, self._autostart(), a.toggle_autostart,
                      locked=a._autostart_locked)
@@ -1326,34 +1378,108 @@ class MainScreen:
             self._switch(wrap, Label.SELF_UPDATE, bool(a.state.get("self_update", True)),
                          a.toggle_self_update)
 
-        self._rule(wrap)
-        ver = cooldown_newver.current() or "모름"
-        self._value(wrap, "쿨다운 버전", ver if selfup else f"{ver} · 소스에서 실행", P.sub,
-                    button=("쿨다운 다시 시작", a.restart))
+        foot = tk.Frame(wrap, bg=P.bg)
+        foot.pack(fill="x")  # 열어 둔 사이 띠가 하나 서도 이 탭이 안 넘치게 바짝 둔다
+        self._button(foot, "쿨다운 다시 시작", a.restart).pack(side="right")
+
+    # ---- 쿨다운 업데이트 한 줄 (앱 설정 맨 위). 상태가 바뀌어도 높이와 자리는 그대로다
+    def _new_ver(self) -> str:
+        """받을 수 있는 새 버전 번호. 없거나 파일이 아직 안 붙었으면 빈 문자열."""
+        a = self.app
+        if a._new_version:
+            return a._new_version
+        # 작업 스레드가 막 알아낸 것은 `_new_version` 에 조금 늦게 온다
+        fresh = a._latest and not a._latest_pending and cooldown_newver.is_newer(
+            a._latest, cooldown_newver.current())
+        return a._latest if fresh else ""
+
+    def _update_view(self) -> UpdateRow:
+        a = self.app
+        ver, st = self._new_ver(), a._selfupd_state
+        can = cooldown_selfupdate.can_self_update()
+        go = "지금 업데이트" if can else "받기"
+        # 한도에 걸려 한참 뒤에 물을 때만 그 시각을 보인다
+        late = (datetime.fromtimestamp(a._newver_ok_at).strftime("%H:%M")
+                if a._newver_ask and a._newver_ok_at - time.time() > 60 else "")
+        if st in ("바꿔 켜는 중", "받는 중"):
+            return UpdateRow(f"{ver or a._latest or ''} {st}".strip(), P.amber, go, "update", False)
+        if a._selfupd_now and ver:  # 눌렀고 아직 받기·바꿔 켜기 전
+            return UpdateRow(f"{late} 에 업데이트" if late else f"{ver} 업데이트 준비 중", P.amber,
+                             go, "update", False)
         if a._newver_ask:
-            # 한도에 걸려 한참 뒤에 물을 때만 그 시각을 보인다
-            late = a._newver_ok_at - time.time() > 60
-            latest = datetime.fromtimestamp(a._newver_ok_at).strftime("%H:%M 에 확인") if late else "확인 중"
-            color = P.faint
-        elif a._latest_fail and a._latest_at:
-            latest, color = "확인 못 함", P.amber
-        elif a._latest:
-            latest, color = a._latest, P.green if a._new_version else P.sub
-            if a._latest_pending:
-                latest, color = f"{a._latest} · 파일 준비 중", P.amber
+            return UpdateRow(f"{late} 에 확인" if late else "확인 중", P.amber, "업데이트 확인", "check", False)
+        if a._latest_pending:
+            return UpdateRow(f"{a._latest} 파일 준비 중", P.amber, "업데이트 확인", "check", True)
+        if ver:
+            if "실패" in st:
+                why = short_why(a._selfupd_why)
+                return UpdateRow(st + (f" · {why}" if why else ""), P.red, "다시 시도", "update", True)
+            return UpdateRow(f"새 버전 {ver}" + (" · 받아 둠" if st == "받아 둠" else ""), P.green,
+                             go, "update", True)
+        at = datetime.fromtimestamp(a._latest_at).strftime(" · %H:%M") if a._latest_at else ""
+        if a._latest_fail and at:
+            return UpdateRow(f"확인 못 함{at}", P.red, "다시 확인", "check", True)
+        if a._latest:
+            said = "최신 버전" if cooldown_newver.current() else f"최신 버전 {a._latest}"
+            return UpdateRow(f"{said}{at} 확인" if at else said, P.sub, "업데이트 확인", "check", True)
+        return UpdateRow("확인 전", P.faint, "업데이트 확인", "check", True)
+
+    def _update_row(self, wrap: tk.Frame) -> None:
+        row = tk.Frame(wrap, bg=P.bg)
+        row.pack(fill="x", pady=3)
+        # 단추 자리는 가장 넓은 단추에 맞춰 굳힌다. 글이 바뀌어도 크기가 그대로다
+        tries = [self._button(row, "업데이트 확인", None), self._button(row, "지금 업데이트", None, primary=True)]
+        w, h = (max(f(b) for b in tries) for f in (tk.Misc.winfo_reqwidth, tk.Misc.winfo_reqheight))
+        for b in tries:
+            b.destroy()
+        box = tk.Frame(row, bg=P.bg, width=w, height=h)
+        box.pack(side="right", padx=(10, 0))
+        box.pack_propagate(False)
+        name = tk.Label(row, text=f"쿨다운 {cooldown_newver.current()}".strip(), bg=P.bg, fg=P.title,
+                        font=(KR, 10))
+        name.pack(side="left")
+        gap = max(12, self.VALUE_X - name.winfo_reqwidth())
+        said = tk.Label(row, bg=P.bg, font=(KR, 10, "bold"), anchor="w")
+        said.pack(side="left", padx=(gap, 0), fill="x", expand=True)
+        self._upd = (said, box, INNER - w - 10 - name.winfo_reqwidth() - gap)
+        self._paint_update()
+
+    def _paint_update(self) -> None:
+        """업데이트 줄의 글과 단추만 지금 상태로 고친다."""
+        self._upd_sig = self._update_sig()
+        if self._upd is None:
+            return
+        said, box, room = self._upd
+        v = self._update_view()
+        text, font = v.text, tkfont.Font(font=said.cget("font"))
+        while font.measure(text) > room and len(text) > 2:  # 모르는 까닭이 길게 왔을 때만
+            text = text.rstrip("…")[:-1] + "…"
+        said.config(text=text, fg=v.color)
+        if v.kind == "update" and self._upd_kind == "check":
+            self._upd_hold = time.monotonic() + UPD_HOLD
+        self._upd_kind = v.kind
+        for w in box.winfo_children():
+            w.destroy()
+        b = self._button(box, v.button, lambda: self._press_update(v.kind), primary=v.on and v.kind == "update")
+        if not v.on:
+            b.config(state="disabled", disabledforeground=P.faint, cursor="")
+        b.bind("<ButtonPress-1>", lambda _e: self._touch_update(v), add="+")
+        b.pack(fill="both", expand=True)
+
+    def _touch_update(self, v: UpdateRow) -> None:
+        """[업데이트 확인] 을 연달아 누르던 손이 바뀐 단추까지 누르지 않게, 누를 때마다 쉬는 때를 다시 잰다."""
+        now = time.monotonic()
+        if v.kind == "check" or not v.on or now < self._upd_hold:
+            self._upd_hold = now + UPD_HOLD
+
+    def _press_update(self, kind: str) -> None:
+        if kind == "check":
+            self.app.check_now()
+        elif time.monotonic() < self._upd_hold:
+            return
         else:
-            latest, color = "확인 전", P.faint
-        if a._latest_at and not a._newver_ask:
-            latest += datetime.fromtimestamp(a._latest_at).strftime(" · %H:%M 확인")
-        self._value(wrap, "최신 버전", latest, color, button=("업데이트 확인", a.check_now))
-        # 새 버전을 받는 단추는 맨 위 띠 줄에 있다(`_banners`). 여기는 어디까지 됐는지만
-        if a._new_version and selfup:
-            st = a._selfupd_state or ("확인 중" if a._newver_ask else "받을 차례")
-            if st == "받아 둠" and a.state.get("self_update", True):
-                st = "받아 둠 · 자리 비면 바꿔 켬"
-            if a._selfupd_why:
-                st += f" · {a._selfupd_why}"
-            self._value(wrap, f"{a._new_version} 업데이트", st, P.red if "실패" in st else P.amber)
+            self.app.update_now()
+        self._paint_update()
 
     # -------------------------------------------------- 부품
     @staticmethod
@@ -1364,7 +1490,7 @@ class MainScreen:
     @staticmethod
     def _rule(wrap) -> None:
         """성격이 다른 설정 사이 한 줄."""
-        tk.Frame(wrap, bg=P.line, height=1).pack(fill="x", pady=6)
+        tk.Frame(wrap, bg=P.line, height=1).pack(fill="x", pady=4)
 
     def _button(self, parent, text, command, primary=False) -> tk.Button:
         return self.app._themed_button(parent, text, command, primary=primary, width=0)
