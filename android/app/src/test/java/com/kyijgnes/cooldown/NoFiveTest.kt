@@ -210,6 +210,145 @@ class NoFiveTest {
         RuntimeEnvironment.setQualifiers("+notnight")
     }
 
+    private fun wall(snap: Snapshot, look: Look.Values): Bitmap =
+        Bitmap.createBitmap(1080, 2340, Bitmap.Config.ARGB_8888).also {
+            WallpaperArt.render(ctx, Canvas(it), snap, now, look, Mascot())
+        }
+
+    private val styles = listOf(Look.BARS, Look.RINGS, Look.NUMBERS)
+
+    /** 둘일 때 주간 칸이 (0,0) 에서 얼마나 떨어져 있나 (둘일 때 판의 왼쪽 위 기준, 판 너비의 비율). */
+    private fun weekSlot(meter: String) = when (meter) {
+        Look.RINGS -> 0.5f to 0f
+        Look.NUMBERS -> 0f to 0.30f
+        else -> 0f to 0.29f
+    }
+
+    @Test
+    fun `한도가 하나여도 주간 글자와 게이지는 둘일 때와 같은 크기다`() {
+        // 판 너비가 1000 이라 줄 간격이 정수 px 로 떨어진다 → 주간 칸을 점 하나하나 비교한다
+        val w = 1220
+        val h = 2400
+        for (meter in styles) {
+            val look = Look.DEFAULT.copy(meter = meter, mascot = false, meterSize = 1000f / (w * 0.82f)).withPlate(false)
+            fun pic(s: Snapshot) = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also {
+                WallpaperArt.render(ctx, Canvas(it), s, now, look, null)
+            }
+            val two = both()
+            val one = weekOnly().copy(week = two.week)
+            val a = WallpaperArt.meterRect(w.toFloat(), h.toFloat(), look, two)
+            val b = WallpaperArt.meterRect(w.toFloat(), h.toFloat(), look, one)
+            val (sx, sy) = weekSlot(meter)
+            val pa = pic(two)
+            val pb = pic(one)
+            // 막대는 첫 줄 위에 제목이 있으니 주간 이름부터 본다
+            val skip = if (meter == Look.BARS) 80 else 0
+            val dx = Math.round(a.left + sx * 1000f - b.left)
+            val dy = Math.round(a.top + sy * 1000f - b.top)
+            var off = 0
+            var ink = 0
+            val sea = pb.getPixel(2, h - 2)
+            for (y in b.top.toInt() + skip until b.bottom.toInt() step 2) for (x in b.left.toInt() until b.right.toInt() step 2) {
+                val q = pb.getPixel(x, y)
+                val o = pa.getPixel(x + dx, y + dy)
+                fun far(m: Int, n: Int) = listOf(0, 8, 16).any { Math.abs((m shr it and 255) - (n shr it and 255)) > 40 }
+                if (far(q, o)) off++
+                if (far(q, sea)) ink++
+            }
+            assertTrue("$meter 에 그린 것이 있다 ($ink)", ink > 1000)
+            assertTrue("$meter 주간이 둘일 때와 다르다 ($off/$ink)", off < ink * 0.02)
+        }
+    }
+
+    @Test
+    fun `줄어든 판은 위 변과 가운데를 지키고 화면 안에 있고 빈 줄이 없다`() {
+        val w = 1080f
+        val h = 2340f
+        for (meter in styles) for (size in listOf(Look.METER_MIN, 1f, Look.METER_MAX)) {
+            val look = Look.DEFAULT.copy(meter = meter, meterSize = size)
+            val two = WallpaperArt.meterRect(w, h, look, both())
+            val one = WallpaperArt.meterRect(w, h, look, weekOnly())
+            assertEquals(two.top, one.top, 0.01f)
+            assertEquals(two.centerX(), one.centerX(), 0.01f)
+            val u = two.width()
+            when (meter) {
+                Look.RINGS -> { assertEquals(u / 2f, one.width(), 0.01f); assertEquals(two.height(), one.height(), 0.01f) }
+                Look.NUMBERS -> { assertEquals(u, one.width(), 0.01f); assertEquals(u * 0.214f, one.height(), 0.01f) }
+                else -> { assertEquals(u, one.width(), 0.01f); assertEquals(u * 0.296f, one.height(), 0.01f) }
+            }
+            for ((x, y) in listOf(0f to 0f, 1f to 0f, 0f to 1f, 1f to 1f)) {
+                val r = WallpaperArt.meterRect(w, h, look.withMeterPos(x, y), weekOnly())
+                val pad = w * 0.03f
+                assertEquals("$meter $size 가로 끝에 붙는다", if (x == 0f) pad else w - pad, if (x == 0f) r.left else r.right, 0.01f)
+                // 저장값이 0~1 이라 가장 낮은 판(숫자 하나)은 바닥 여백이 몇 px 더 남는다
+                if (y == 0f) assertEquals("$meter $size 위 끝에 붙는다", pad, r.top, 0.01f)
+                else assertTrue("$meter $size 아래 끝에 붙는다 (${r.bottom})", r.bottom <= h - pad + 0.01f && r.bottom >= h - pad - w * 0.012f)
+            }
+        }
+    }
+
+    @Test
+    fun `누르기와 끌기와 공룡 판 자리가 줄어든 판을 본다`() {
+        val w = 1080f
+        val h = 2340f
+        val s = weekOnly()
+        for (meter in styles) {
+            val look = Look.DEFAULT.copy(meter = meter)
+            val two = WallpaperArt.meterRect(w, h, look, both())
+            val r = WallpaperArt.meterRect(w, h, look, s)
+            fun hit(x: Float, y: Float, snap: Snapshot = s) = WallpaperArt.hitsMeter(w, h, look, snap, x, y)
+            assertTrue(hit(r.centerX(), r.centerY()))
+            assertTrue(hit(r.left, r.top) && hit(r.right, r.bottom))
+            // 줄면서 비운 자리는 이제 배경이다
+            val (gx, gy) = if (meter == Look.RINGS) two.right - 5f to two.centerY() else two.centerX() to two.bottom - 5f
+            assertTrue(hit(gx, gy, both()))
+            assertFalse("$meter 빈 자리", hit(gx, gy))
+
+            // 안 움직인 끌기는 저장값을 안 바꾸고, 끈 만큼만 간다
+            val still = WallpaperArt.dragMeter(w, h, look, s, 0f, 0f)
+            assertEquals(look.meterX, still.meterX, 1e-5f)
+            assertEquals(look.meterY, still.meterY, 1e-5f)
+            val moved = WallpaperArt.meterRect(w, h, WallpaperArt.dragMeter(w, h, look, s, 7f, -90f), s)
+            assertEquals(r.left + 7f, moved.left, 0.01f)
+            assertEquals(r.top - 90f, moved.top, 0.01f)
+            // 바닥까지 끌었다 되돌려도 먹통 구간이 없다
+            val low = WallpaperArt.dragMeter(w, h, look, s, 0f, 5000f)
+            val floor = WallpaperArt.meterRect(w, h, low, s).bottom
+            val back = WallpaperArt.meterRect(w, h, WallpaperArt.dragMeter(w, h, low, s, 0f, -50f), s)
+            assertEquals(floor - 50f, back.bottom, 0.01f)
+
+            assertEquals(r.centerY() - 150f, WallpaperArt.boardTop(w, h, look, s, 300f), 0.01f)
+        }
+    }
+
+    /** 한도가 둘일 때와 하나일 때를 같은 설정으로. 모아보기 한 장 = 크기 최소·최대(줄) × 기본 자리·네 귀퉁이(칸). */
+    @Test
+    @Config(sdk = [34], qualifiers = "w360dp-h780dp-xxhdpi")
+    fun `배경화면을 자리와 크기와 판 유무로 모아 남긴다`() {
+        val longest = Limit("주간", 100f, now + 6 * day + 23 * hour)
+        val snaps = listOf("둘" to both(100f).copy(week = longest), "하나" to weekOnly().copy(week = longest))
+        val spots = listOf(null, 0f to 0f, 1f to 0f, 0f to 1f, 1f to 1f)
+        for (meter in listOf(Look.BARS, Look.RINGS, Look.NUMBERS)) for ((name, snap) in snaps) {
+            for (plate in listOf(true, false)) {
+                val base = Look.DEFAULT.copy(meter = meter).withPlate(plate)
+                val back = if (plate) "판있음" else "판없음"
+                save(wall(snap, base), "배경화면비교_${meter}_${name}_$back")
+                val sheet = Bitmap.createBitmap(5 * 360, 2 * 780, Bitmap.Config.ARGB_8888)
+                listOf(Look.METER_MIN, Look.METER_MAX).forEachIndexed { row, size ->
+                    spots.forEachIndexed { col, at ->
+                        val sized = base.copy(meterSize = size)
+                        val one = wall(snap, if (at == null) sized else sized.withMeterPos(at.first, at.second))
+                        Canvas(sheet).drawBitmap(
+                            one, null, android.graphics.Rect(col * 360 + 2, row * 780 + 2, col * 360 + 358, row * 780 + 778),
+                            android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG),
+                        )
+                    }
+                }
+                save(sheet, "배경화면모음_${meter}_${name}_$back")
+            }
+        }
+    }
+
     @Test
     @Config(sdk = [34], qualifiers = "ko-rKR-w360dp-h780dp-xxhdpi")
     fun `앱 첫 화면 그림을 남긴다`() {

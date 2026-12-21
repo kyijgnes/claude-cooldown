@@ -10,7 +10,6 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import com.kyijgnes.cooldown.GaugeRenderer
-import com.kyijgnes.cooldown.Limit
 import com.kyijgnes.cooldown.Look
 import com.kyijgnes.cooldown.Palette
 import com.kyijgnes.cooldown.R
@@ -37,6 +36,8 @@ object WallpaperArt {
 
     // ── 미터기 판 (모든 값이 판 너비 u 의 비율. 크기를 키워도 구도가 안 무너진다) ──
     private const val BLOCK_W = 0.82f        // 판 너비 ÷ 화면 너비 (크기 1.0 일 때)
+    private const val BAR_STEP = 0.29f       // 막대 한 줄의 높이
+    private const val NUMBER_STEP = 0.30f    // 숫자 한 줄의 높이
 
     /**
      * @param look   지금 그릴 값 한 벌. 꾸미기 화면은 **저장 전 값**을 넘겨 미리보기를 그린다.
@@ -97,8 +98,8 @@ object WallpaperArt {
      * 가린다. 판이 떠 있는 동안 미터기는 안 그린다(`render(meter = false)`) — 반쯤 가리면 지저분했다.
      * 상태바·아래 끝에 걸리지 않게 화면 안으로 가둔다.
      */
-    fun boardTop(w: Float, h: Float, look: Look.Values, boardH: Float): Float {
-        val top = meterRect(w, h, look).centerY() - boardH / 2f
+    fun boardTop(w: Float, h: Float, look: Look.Values, snap: Snapshot, boardH: Float): Float {
+        val top = meterRect(w, h, look, snap).centerY() - boardH / 2f
         return top.coerceIn(h * 0.06f, h * 0.96f - boardH)
     }
 
@@ -145,26 +146,40 @@ object WallpaperArt {
     /**
      * 미터기 판이 놓이는 자리. **화면 밖으로 못 나간다** — 끌다가 넘겨도 여기서 잡는다.
      * (끌기는 언제나 이 '이미 잡힌 자리'에서 시작하므로 되돌릴 때 먹통 구간이 안 생긴다)
+     *
+     * 5시간 한도가 없으면 판이 주간 하나만큼 작아진다. 글자·게이지 크기는 그대로다(`meterUnit`).
+     * ★ **위 변과 가로 가운데는 그대로 두고 줄인다.** 저장값(`meterX/Y`)은 언제나 '둘일 때 판'의
+     *   한가운데다. 제목 줄과 그 옆에 앉은 클로디가 안 움직이고, 한도가 돌아와도 제자리로 커진다.
      */
-    fun meterRect(w: Float, h: Float, look: Look.Values): RectF {
+    fun meterRect(w: Float, h: Float, look: Look.Values, snap: Snapshot): RectF {
         val pad = w * 0.03f
-        // 글자 크기도 판 너비에서 나오므로, 판이 화면을 넘으면 글자가 통째로 잘린다
-        val u = min(w * BLOCK_W * look.meterSize, w - pad * 2f)
-        val bh = blockHeight(look.meter, u)
-        val cx = pin(look.meterX * w, pad + u / 2f, w - pad - u / 2f)
-        val cy = pin(look.meterY * h, pad + bh / 2f, h - pad - bh / 2f)
-        return RectF(cx - u / 2f, cy - bh / 2f, cx + u / 2f, cy + bh / 2f)
+        val u = meterUnit(w, look)
+        val one = snap.limits.size == 1
+        val bw = if (one && look.meter == Look.RINGS) u / 2f else u
+        val bh = blockHeight(look.meter, u, one)
+        val cx = pin(look.meterX * w, pad + bw / 2f, w - pad - bw / 2f)
+        val cy = pin(look.meterY * h - topShift(look, u, one), pad + bh / 2f, h - pad - bh / 2f)
+        return RectF(cx - bw / 2f, cy - bh / 2f, cx + bw / 2f, cy + bh / 2f)
     }
+
+    /** 미터기 글자·게이지 크기의 기준 = 한도가 둘일 때의 판 너비. 화면을 넘으면 글자가 통째로 잘린다. */
+    private fun meterUnit(w: Float, look: Look.Values): Float =
+        min(w * BLOCK_W * look.meterSize, w - w * 0.03f * 2f)
+
+    /** 위 변을 그대로 두고 줄인 판의 한가운데가 저장값보다 얼마나 위인가 (둘일 때 0). */
+    private fun topShift(look: Look.Values, u: Float, one: Boolean): Float =
+        (blockHeight(look.meter, u, false) - blockHeight(look.meter, u, one)) / 2f
 
     /** 판이 화면보다 크면 가둘 수가 없다 — 그럴 땐 가운데. */
     private fun pin(v: Float, lo: Float, hi: Float) =
         if (lo > hi) (lo + hi) / 2f else v.coerceIn(lo, hi)
 
-    private fun blockHeight(style: String, u: Float): Float = when (style) {
+    /** 링은 옆으로 나란해서 하나여도 높이가 같다(너비가 반이 된다). 나머지는 한 줄만큼 낮아진다. */
+    private fun blockHeight(style: String, u: Float, one: Boolean): Float = when (style) {
         Look.RINGS -> u * 0.532f
-        Look.NUMBERS -> u * 0.514f
+        Look.NUMBERS -> u * (if (one) 0.514f - NUMBER_STEP else 0.514f)
         Look.NONE -> 0f
-        else -> u * 0.586f
+        else -> u * (if (one) 0.586f - BAR_STEP else 0.586f)
     }
 
     private fun drawMeter(
@@ -172,11 +187,12 @@ object WallpaperArt {
         p: Palette, look: Look.Values,
     ) {
         if (look.meter == Look.NONE) return
-        val r = meterRect(w, h, look)
+        val r = meterRect(w, h, look, snap)
+        val u = if (snap.limits.size == 1) meterUnit(w, look) else r.width()   // 둘일 때는 전과 점 하나까지 같게
 
         if (look.plateOn) {
             // 판은 글자 둘레로 좀 더 넓게. 미터기를 모서리까지 끌어도 화면 밖으로는 안 나간다
-            val pad = r.width() * 0.055f
+            val pad = u * 0.055f
             val plate = RectF(
                 max(r.left - pad, 0f), max(r.top - pad, 0f),
                 min(r.right + pad, w), min(r.bottom + pad, h),
@@ -189,32 +205,19 @@ object WallpaperArt {
             )
         }
 
-        // 5시간 한도가 없으면 **같은 판 자리를 주간 하나가 다 쓴다**. 사용자가 맞춰 둔 자리·크기가 안 움직인다
-        val only = snap.limits.singleOrNull()
-        if (only != null) {
-            val due = snap.due(only, now)
-            when (look.meter) {
-                Look.RINGS -> drawOneRing(c, r, only, due, now, p)
-                Look.NUMBERS -> drawOneNumber(c, r, only, now, p)
-                else -> drawOneBar(c, r, only, due, now, p)
-            }
-            return
-        }
-
         when (look.meter) {
-            Look.RINGS -> drawRings(c, r, snap, now, p)
-            Look.NUMBERS -> drawNumbers(c, r, snap, now, p)
-            else -> drawBars(c, r, snap, now, p)
+            Look.RINGS -> drawRings(c, r, u, snap, now, p)
+            Look.NUMBERS -> drawNumbers(c, r, u, snap, now, p)
+            else -> drawBars(c, r, u, snap, now, p)
         }
     }
 
-    /** 막대 두 줄. `[5시간] [47%] [━━게이지━━] [2시간 07분 후]` */
-    private fun drawBars(c: Canvas, r: RectF, snap: Snapshot, now: Long, p: Palette) {
-        val u = r.width()
+    /** 막대, 한도마다 한 줄. `[5시간] [47%] [━━게이지━━] [2시간 07분 후]` */
+    private fun drawBars(c: Canvas, r: RectF, u: Float, snap: Snapshot, now: Long, p: Palette) {
         c.drawText("클로드 쿨다운", r.left, r.top + u * 0.045f, paint(u * 0.040f, p.faint, REGULAR))
 
-        listOf(snap.five, snap.week).forEachIndexed { i, limit ->
-            val top = r.top + u * (0.1374f + 0.29f * i)
+        snap.limits.forEachIndexed { i, limit ->
+            val top = r.top + u * (0.1374f + BAR_STEP * i)
             c.drawText(limit.label, r.left, top, paint(u * 0.044f, p.label, REGULAR))
 
             val pctBase = top + u * 0.100f
@@ -234,13 +237,12 @@ object WallpaperArt {
         }
     }
 
-    /** 링 둘 — 시계 옆에 두면 숫자가 덜 겹친다. */
-    private fun drawRings(c: Canvas, r: RectF, snap: Snapshot, now: Long, p: Palette) {
-        val u = r.width()
+    /** 링, 한도마다 하나 — 시계 옆에 두면 숫자가 덜 겹친다. */
+    private fun drawRings(c: Canvas, r: RectF, u: Float, snap: Snapshot, now: Long, p: Palette) {
         val d = u * 0.40f
         val cell = u / 2f
 
-        listOf(snap.five, snap.week).forEachIndexed { i, limit ->
+        snap.limits.forEachIndexed { i, limit ->
             val cx = r.left + cell * (i + 0.5f)
             GaugeRenderer.drawArc(
                 c, RectF(cx - d / 2f, r.top, cx + d / 2f, r.top + d), limit.pct, p, d * 0.10f,
@@ -255,10 +257,9 @@ object WallpaperArt {
     }
 
     /** 숫자만 — 게이지 없이 크게. 잠금화면 시계 아래에 두면 깔끔하다. */
-    private fun drawNumbers(c: Canvas, r: RectF, snap: Snapshot, now: Long, p: Palette) {
-        val u = r.width()
-        listOf(snap.five, snap.week).forEachIndexed { i, limit ->
-            val labelBase = r.top + u * (0.046f + 0.30f * i)
+    private fun drawNumbers(c: Canvas, r: RectF, u: Float, snap: Snapshot, now: Long, p: Palette) {
+        snap.limits.forEachIndexed { i, limit ->
+            val labelBase = r.top + u * (0.046f + NUMBER_STEP * i)
             c.drawText(limit.label, r.left, labelBase, paint(u * 0.046f, p.label, REGULAR))
 
             val pctBase = labelBase + u * 0.158f
@@ -269,47 +270,6 @@ object WallpaperArt {
             val left = limit.leftText(now)
             c.drawText(left, r.right - leftPt.measureText(left), pctBase, leftPt)
         }
-    }
-
-    // 한도가 하나뿐일 때. 판 크기(`blockHeight`)는 둘일 때와 같고, 하나가 그만큼 커진다
-
-    /** 막대 하나. 두 줄 자리를 큰 숫자와 굵은 막대로 채운다. */
-    private fun drawOneBar(c: Canvas, r: RectF, limit: Limit, due: Float?, now: Long, p: Palette) {
-        val u = r.width()
-        c.drawText("클로드 쿨다운", r.left, r.top + u * 0.045f, paint(u * 0.040f, p.faint, REGULAR))
-        c.drawText(limit.label, r.left, r.top + u * 0.175f, paint(u * 0.060f, p.label, REGULAR))
-
-        val base = r.top + u * 0.400f
-        c.drawText(limit.pctText(), r.left, base, paint(u * 0.220f, p.title, MEDIUM))
-        val leftPt = paint(u * 0.052f, p.faint, REGULAR)
-        val left = limit.leftText(now)
-        c.drawText(left, r.right - leftPt.measureText(left), base, leftPt)
-
-        val barTop = r.top + u * 0.495f
-        GaugeRenderer.drawBar(c, RectF(r.left, barTop, r.right, barTop + u * 0.045f), limit.pct, p, due)
-    }
-
-    /** 링 하나와 그 오른쪽 글자. 링이 판 높이를 다 쓴다. */
-    private fun drawOneRing(c: Canvas, r: RectF, limit: Limit, due: Float?, now: Long, p: Palette) {
-        val u = r.width()
-        val d = r.height()
-        GaugeRenderer.drawArc(c, RectF(r.left, r.top, r.left + d, r.bottom), limit.pct, p, d * 0.10f, due)
-        center(c, limit.pctText(), r.left + d / 2f, r.top + d * 0.60f, paint(d * 0.28f, p.title, MEDIUM))
-
-        val x = r.left + d + u * 0.055f
-        c.drawText(limit.label, x, r.top + d * 0.48f, paint(u * 0.085f, p.label, REGULAR))
-        c.drawText(limit.leftText(now), x, r.top + d * 0.64f, paint(u * 0.056f, p.faint, REGULAR))
-    }
-
-    /** 숫자 하나. 오른쪽 위는 클로디가 앉는 자리라(기본 자리) 남은 시간은 숫자 옆 아래에 둔다. */
-    private fun drawOneNumber(c: Canvas, r: RectF, limit: Limit, now: Long, p: Palette) {
-        val u = r.width()
-        c.drawText(limit.label, r.left, r.top + u * 0.130f, paint(u * 0.075f, p.label, REGULAR))
-        val base = r.top + u * 0.420f
-        c.drawText(limit.pctText(), r.left, base, paint(u * 0.270f, p.title, MEDIUM))
-        val leftPt = paint(u * 0.054f, p.faint, REGULAR)
-        val left = limit.leftText(now)
-        c.drawText(left, r.right - leftPt.measureText(left), base, leftPt)
     }
 
     private fun center(c: Canvas, text: String, cx: Float, base: Float, pt: Paint) {
@@ -326,18 +286,19 @@ object WallpaperArt {
     // ---------------------------------------------------------------- 끌어서 옮기기
 
     /** 손가락이 미터기 판을 짚었는가. 아니면 배경을 끄는 것으로 본다. */
-    fun hitsMeter(w: Float, h: Float, look: Look.Values, x: Float, y: Float): Boolean {
+    fun hitsMeter(w: Float, h: Float, look: Look.Values, snap: Snapshot, x: Float, y: Float): Boolean {
         if (look.meter == Look.NONE) return false
-        val r = meterRect(w, h, look)
-        val grab = r.width() * 0.06f
+        val r = meterRect(w, h, look, snap)
+        val grab = meterUnit(w, look) * 0.06f
         return x >= r.left - grab && x <= r.right + grab &&
             y >= r.top - grab && y <= r.bottom + grab
     }
 
     /** 미터기 판을 끈 만큼 옮긴 값. 자리 계산은 `meterRect` 한 곳에만 있다. */
-    fun dragMeter(w: Float, h: Float, look: Look.Values, dx: Float, dy: Float): Look.Values {
-        val r = meterRect(w, h, look)
-        return look.withMeterPos((r.centerX() + dx) / w, (r.centerY() + dy) / h)
+    fun dragMeter(w: Float, h: Float, look: Look.Values, snap: Snapshot, dx: Float, dy: Float): Look.Values {
+        val r = meterRect(w, h, look, snap)
+        val shift = topShift(look, meterUnit(w, look), snap.limits.size == 1)
+        return look.withMeterPos((r.centerX() + dx) / w, (r.centerY() + shift + dy) / h)
     }
 
     /** 배경을 끈 만큼 옮긴 값 — 상어면 상어가, 사진이면 잘려 나간 쪽이 따라온다. */

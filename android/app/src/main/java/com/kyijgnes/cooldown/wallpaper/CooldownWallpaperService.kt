@@ -73,7 +73,7 @@ class CooldownWallpaperService : WallpaperService() {
             val ctx = this@CooldownWallpaperService
             val from = mascot.hatchPoint()
             hatchFrom = from
-            val top = WallpaperArt.boardTop(lastW, lastH, Look.read(ctx), DinoSpec.H * lastW / DinoSpec.W)
+            val top = WallpaperArt.boardTop(lastW, lastH, Look.read(ctx), Store.snapshot(ctx), DinoSpec.H * lastW / DinoSpec.W)
             DinoHost.onClosed = { handler.post { mascot.unmorph(); if (showing) drawFrame() } }
             overlayAsked = android.os.SystemClock.elapsedRealtime()
             try {
@@ -256,13 +256,14 @@ class CooldownWallpaperService : WallpaperService() {
                     // 판이 떠 있으면 클로디는 판 속에 있다 — 안 그리고 안 굴린다. 미터기는 판이 다 열리면
                     // (들어오는 장면이 끝나면) 숨긴다 — 그 자리가 판이다
                     val settled = if (b != null) !b.inIntro else overlay && DinoHost.boardSettled
+                    val snap = Store.snapshot(ctx).settled(now)
                     WallpaperArt.render(
-                        ctx, canvas, Store.snapshot(ctx).settled(now), now, look,
+                        ctx, canvas, snap, now, look,
                         if (b == null && !overlay) mascot else null, locked, meter = !settled,
                     )
                     if (b != null) {
                         b.advance()
-                        b.paint(canvas, WallpaperArt.boardTop(lastW, lastH, look, b.heightFor(lastW)), lastW)
+                        b.paint(canvas, WallpaperArt.boardTop(lastW, lastH, look, snap, b.heightFor(lastW)), lastW)
                     }
                 }
             } catch (e: Exception) {
