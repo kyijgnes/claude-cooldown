@@ -523,7 +523,7 @@ if __name__ == "__main__":
         f" (처음 {_r.first:%m/%d %H:%M})" if _r.first else ""
     ) + " · 모든 % 는 주간 한도 기준")
     if not _s:
-        raise SystemExit("아직 쌓인 기록이 없습니다 — 위젯이 떠 있는 동안 쌓입니다.")
+        raise SystemExit("아직 쌓인 기록이 없습니다. 위젯이 떠 있는 동안 쌓입니다.")
     print(f"오늘 {_r.today:.1f}% · 어제 {_r.yesterday:.1f}% · 하루 평균 {_r.avg_day:.1f}%")
     if _r.busiest:
         print(f"가장 많이 쓴 날 {_r.busiest[0]:%m/%d} {_r.busiest[1]:.1f}%")

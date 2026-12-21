@@ -347,11 +347,11 @@ if __name__ == "__main__":
         print(f"계정: {account(auth_status()) or '-'}")
     if "--revive" in sys.argv:
         print("되살리는 중… (사용량 안 씀)")
-        print("결과:", "이어짐" if revive_free() else "실패 — 클로드 코드를 한 번 쓰세요")
+        print("결과:", "이어짐" if revive_free() else "실패. 클로드 코드를 한 번 쓰세요")
         exp = cooldown_core.token_expiry()
         if exp:
             print(f"토큰 만료: {exp.astimezone():%Y-%m-%d %H:%M}")
     if not os.path.exists(cooldown_core.CRED_PATH):
-        print("(자격 파일이 없습니다 — 클로드 코드에 로그인하세요)")
+        print("(자격 파일이 없습니다. 클로드 코드에 로그인하세요)")
     if "--install" in sys.argv:
         print("설치 창:", "열림" if open_install_console() else "못 엶")

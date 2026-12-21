@@ -700,7 +700,7 @@ class MainScreen:
                 "conf": self._tab_conf,
             }[self.tab](wrap)
         except Exception as e:  # noqa: BLE001 — 한 탭이 어긋나도 창은 남긴다
-            self.m.applog(f"메인 화면 그리기 오류 ({self.tab}) — {type(e).__name__}: {e}")
+            self.m.applog(f"메인 화면 그리기 오류 ({self.tab}): {type(e).__name__}: {e}")
             tk.Label(wrap, text="이 화면을 그리지 못함", bg=P.bg, fg=P.red,
                      font=(KR, 10)).pack(anchor="w")
         return wrap

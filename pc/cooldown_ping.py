@@ -479,7 +479,7 @@ if __name__ == "__main__":
         ok, detail = send_ping(cfg)
         cfg["last_result"] = ("성공: " if ok else "실패: ") + detail
         save_cfg(cfg)
-        print(("전송 성공 — " if ok else "전송 실패 — ") + detail)
+        print(("전송 성공: " if ok else "전송 실패: ") + detail)
         sys.exit(0 if ok else 1)
 
     print(f"자동 핑: {'켜짐' if cfg['enabled'] else '꺼짐'}")

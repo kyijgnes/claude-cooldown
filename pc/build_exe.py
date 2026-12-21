@@ -156,7 +156,7 @@ def main() -> int:
         try:
             shutil.rmtree(final)
         except PermissionError:
-            print(f"! {os.path.basename(final)} 을 못 바꿨다 — 지금 그 버전이 돌고 있다.")
+            print(f"! {os.path.basename(final)} 을 못 바꿨다: 지금 그 버전이 돌고 있다.")
             print("  트레이에서 끝내고 다시 돌릴 것.")
             shutil.rmtree(built, ignore_errors=True)
             return 1
