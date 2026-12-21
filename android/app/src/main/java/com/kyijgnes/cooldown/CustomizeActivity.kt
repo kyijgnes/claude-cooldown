@@ -221,7 +221,7 @@ class CustomizeActivity : Activity() {
             MotionEvent.ACTION_DOWN -> {
                 // 세로로 끌면 스크롤뷰가 채 가는 걸 막는다
                 preview.parent?.requestDisallowInterceptTouchEvent(true)
-                movingMascot = WallpaperArt.hitsMascot(w, h, draft, mascot, x, y)
+                movingMascot = WallpaperArt.hitsMascot(w, h, draft, Store.snapshot(this), mascot, x, y)
                 movingMeter = !movingMascot && WallpaperArt.hitsMeter(w, h, draft, Store.snapshot(this), x, y)
                 moved = false
                 if (movingMascot) mascot.press()   // 누르는 순간 반응한다(꾹 누르면 눌린다)
@@ -236,7 +236,7 @@ class CustomizeActivity : Activity() {
                 }
                 change(
                     when {
-                        movingMascot -> draft.withMascotPos(x / w, y / h)
+                        movingMascot -> WallpaperArt.dragMascot(w, h, draft, Store.snapshot(this), x, y)
                         movingMeter -> WallpaperArt.dragMeter(w, h, draft, Store.snapshot(this), dx, dy)
                         else -> WallpaperArt.dragBg(this, w, h, draft, dx, dy)
                     },

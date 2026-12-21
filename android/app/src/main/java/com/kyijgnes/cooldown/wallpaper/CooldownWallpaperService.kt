@@ -136,12 +136,13 @@ class CooldownWallpaperService : WallpaperService() {
             when (event.actionMasked) {
                 android.view.MotionEvent.ACTION_DOWN -> {
                     val look = Look.read(this@CooldownWallpaperService)
+                    val snap = Store.snapshot(this@CooldownWallpaperService)
                     // 알이 있으면 알부터 — 클로디 곁이라 누르는 자리가 겹칠 수 있다
-                    if (WallpaperArt.hitsEgg(lastW, lastH, look, mascot, event.x, event.y)) {
+                    if (WallpaperArt.hitsEgg(lastW, lastH, look, snap, mascot, event.x, event.y)) {
                         mascot.crackEgg()
                         return
                     }
-                    holding = WallpaperArt.hitsMascot(lastW, lastH, look, mascot, event.x, event.y)
+                    holding = WallpaperArt.hitsMascot(lastW, lastH, look, snap, mascot, event.x, event.y)
                     if (holding) { mascot.press(); reactions.tapped() }
                 }
 
