@@ -174,3 +174,70 @@ def test_check_says_nothing_without_zip(rig):
     assert nv.check() is None
     rig.web.zip = True
     assert nv.check() == "9.9"
+
+
+# ---- 켠 직후: 저절로 하는 첫 확인만 `FIRST_WAIT` 를 기다리고, 사람이 누른 것은 바로 한다
+def watch(a, monkeypatch, until, *plan):
+    """진짜 `_newver_watch` 를 가짜 시계로 `until` 초까지 돌린다. `plan` 은 (켠 뒤 초, 할 일)."""
+    t0, plan, cleaned = a.clock.t, sorted(plan, key=lambda p: p[0]), []
+
+    def go(sec, wake=None):
+        end = a.clock.t + sec
+        while not (wake and wake.on):
+            if plan and t0 + plan[0][0] <= end:
+                at, do = plan.pop(0)
+                a.clock.t = max(a.clock.t, t0 + at)
+                do()
+                continue
+            a.clock.t = min(end, t0 + until)
+            if a.clock.t >= t0 + until:
+                a.alive = False
+            return False
+        return True
+
+    class Wake:
+        on = False
+
+        def set(self):
+            self.on = True
+
+        def clear(self):
+            self.on = False
+
+        def wait(self, sec):
+            return go(sec, self)
+
+    a._newver_wake = Wake()
+    monkeypatch.setattr(app_mod.time, "monotonic", lambda: a.clock.t)
+    monkeypatch.setattr(app_mod.time, "sleep", go)
+    monkeypatch.setattr(su, "cleanup", lambda: (cleaned.append(a.clock.t - t0), ([], []))[1])
+    a._newver_watch()
+    return [t - t0 for t in a.web.asks], cleaned
+
+
+@pytest.mark.parametrize("press", ["update_now", "check_now"])
+def test_press_right_after_start_asks_at_once(rig, monkeypatch, press):
+    a, seen = rig, []
+    a.web.ver = "0.69"                                           # 이미 최신
+    asks, cleaned = watch(a, monkeypatch, 3600, (3, getattr(a, press)),
+                          (4, lambda: seen.append((a._newver_ask, a._latest, a._latest_at))))
+    assert asks == [3]                                           # 바로 묻고, 90초에 또 묻지 않는다
+    assert seen == [(False, "0.69", 1_000_003.0)]                # 「확인 중」이 풀리고 결과가 있다
+    assert cleaned == [nv.FIRST_WAIT]                            # 옛 폴더 정리는 그대로 90초 뒤 한 번
+
+
+def test_first_ask_waits_when_nobody_presses(rig, monkeypatch):
+    a = rig
+    a.web.ver = "0.69"
+    # 스위치를 켠 것은 확인을 누른 것이 아니다
+    monkeypatch.setattr(app_mod, "save_state", lambda _s: None)
+    asks, cleaned = watch(a, monkeypatch, 3600, (10, a.toggle_self_update), (20, a.toggle_self_update))
+    assert asks == cleaned == [nv.FIRST_WAIT]
+
+
+def test_mashing_right_after_start_keeps_floor(rig, monkeypatch):
+    a = rig
+    a.web.ver = "0.69"
+    asks, _ = watch(a, monkeypatch, 3600, *((t, a.check_now) for t in range(1, 61)))
+    assert asks[0] == 1 and len(asks) <= 4
+    assert min(q - p for p, q in zip(asks, asks[1:])) >= nv.ASK_FLOOR
