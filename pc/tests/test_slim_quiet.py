@@ -71,6 +71,7 @@ def packdir(tmp_path, monkeypatch):
     monkeypatch.setattr(slim.cooldown_pack, "active", lambda *a: chosen["name"])
     real = slim.Buddy
     monkeypatch.setattr(slim, "Buddy", lambda c, box, name: real(c, box, name, root=root))
+    monkeypatch.setattr(slim.Buddy, "room_for", real.room_for, raising=False)
     return chosen
 
 
@@ -218,6 +219,25 @@ def test_period_ignored_elsewhere(tkroot, packdir, key, name):  # noqa: F811
     _pick(bar, -1, ("Fable", 10.0), notice="시작 실패")
     plain.feed(("Fable", 10.0), notice="시작 실패")
     assert bar.run(300) == plain.run(300)
+
+
+@pytest.mark.parametrize("sec", slim.SCOPED_EVERY)
+def test_no_five_bar_always_shows(tkroot, packdir, monkeypatch, sec):  # noqa: F811
+    """5시간 한도가 없는 넓은 바는 캐릭터와 글자 자리가 따로라, 무엇을 골라 뒀든 글자가 늘 떠 있다 (12-21)."""
+    monkeypatch.setattr(slim.SlimSkin, "no_five", True, raising=False)
+    bar = Bar(tkroot, "slim")
+    assert not bar.skin.scoped_tunable() and bar.skin.claudi.fenced
+    _pick(bar, sec, ("Fable", 10.0))
+    assert set(bar.run(600)) == {"Fable 10%"}
+    bar.feed(("Fable", 12.0))
+    assert set(bar.run(600)) == {"Fable 12%"}
+    bar.feed(("Fable", 12.0), ("Claude Opus", 20.0), notice="새 버전 0.75")
+    got = bar.run(120)                                     # 여럿이면 빈 차례 없이 번갈아 뜬다
+    assert set(got) == {"Fable 12%", "Claude Opus 20%", "새 버전 0.75"} and min(got.values()) > 20
+    bar.skin.show_error("연결 실패", True, "03:07")
+    assert set(bar.run(120)) == {"연결 실패"}
+    bar.feed(("Fable", 12.0))
+    assert set(bar.run(120)) == {"Fable 12%"}
 
 
 # ---------------------------------------------------------------- 집 자리 (12-16: 왼쪽에 붙어 보인다)

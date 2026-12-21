@@ -402,7 +402,8 @@ def load_state() -> dict:
         "alpha": ALPHA,
         # 크기 배율 (메인 화면 > 위젯 모양, skins.base.ZOOMS)
         "zoom": 1.0,
-        # 넓은 바에 캐릭터가 서 있을 때 모델별 글자(`Fable 10%`)를 띄우는 주기(초, 0 늘 · -1 안 띄움)
+        # 넓은 바에 캐릭터가 서 있을 때 모델별 글자(`Fable 10%`)를 띄우는 주기(초, 0 늘 · -1 안 띄움).
+        # 5시간 한도가 없는 동안은 안 쓰고(늘 띄움) 값만 남겨 둔다
         "scoped_every": SCOPED_DEFAULT,
     }
     try:

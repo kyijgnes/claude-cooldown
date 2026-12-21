@@ -16,6 +16,7 @@
   알림 · 오류). 칸보다 긴 글자는 **좌우로 훑어(pan)** 끝까지 보여 준다. 그래서 칸 자체는
   좁아도 된다 — 창 폭을 460 까지 줄인 근거다. **글자는 게이지 아래끝에 맞춰 아래 정렬.**
   바 캐릭터가 서 있으면 모델별 한도는 고른 주기(기본 1분)에 한 번 잠깐만 뜬다(`_quiet`, 12-16 사용자: 글자가 캐릭터를 가린다).
+  5시간 한도가 없는 바는 캐릭터와 글자 자리가 따로라 늘 띄운다(12-21 사용자).
   ★ 훑는 글자가 옆 칸을 침범하지 않게, 이 칸만 **따로 캔버스**(`self.slot`)로 만들어
     거기 담는다. tk 캔버스는 제 테두리에서 잘라 주므로 이게 유일하게 깔끔한 길이다
     (한 캔버스에 그리면 도형 단위 클리핑이 없어 마스코트·게이지 위로 글자가 흘러넘친다).
@@ -295,7 +296,7 @@ class SlimSkin(Skin):
         least = self.f_small.measure(LOADING) if self.no_five else 0
         hot = any(pct >= SCOPED_HOT for _, pct in self._scoped)
         if self.scoped_tunable() and self.scoped_every < 0 and not hot:
-            return least  # 글자를 안 띄운다
+            return 0  # 글자를 안 띄운다
         long = [self.f_small.measure(f"{name} {MAX_VALUE}") for name, pct in self._scoped[:MAX_SLOTS]
                 if self.no_five or self.f_small.measure(f"{name} {pct:.0f}%") > MIN_SLOT]
         return min(MAX_SLOT, max(long + [least]))
@@ -536,13 +537,14 @@ class SlimSkin(Skin):
         return items + [("", P.faint, False)]
 
     def _quiet(self) -> bool:
-        """모델별 글자를 가끔만 띄울 때인가: 넓은 바에 바 캐릭터가 섰고, 급한 한도도 알림도 없다."""
+        """모델별 글자를 가끔만 띄울 때인가: 주기가 쓰이는 바이고, 급한 한도도 알림도 없다."""
         return bool(self.scoped_tunable() and self.scoped_every != 0 and self._slot_base
                     and not self._slot_hot and self._slot_notice is None)
 
     def scoped_tunable(self) -> bool:
-        """모델별 글자 주기가 쓰이는 모양인가 (넓은 바에 바 캐릭터가 섰을 때만). 메인 화면이 본다."""
-        return bool(self.buddy_name and not self.compact)
+        """모델별 글자 주기가 쓰이는 모양인가 (5시간 한도가 있는 넓은 바에 바 캐릭터가 섰을 때만). 메인 화면이 본다.
+        5시간 한도가 없으면 글자가 캐릭터를 가릴 일이 없어 무엇을 골라 뒀든 늘 띄운다 (12-21 사용자)."""
+        return bool(self.buddy_name and not self.compact and not self.no_five)
 
     def set_scoped_every(self, sec: int) -> None:
         """모델별 글자 주기를 바꾼다. 칸을 비워 두므로 앱이 이어서 `show()` 로 다시 채운다."""
