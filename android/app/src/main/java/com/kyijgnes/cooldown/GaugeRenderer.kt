@@ -136,37 +136,40 @@ object GaugeRenderer {
      *
      * `[5시간] [47%] [━━━━게이지━━━━] [17:32 초기화]`
      *
-     * 5시간 한도가 없으면 주간 하나가 두 줄 자리를 다 쓴다(`wideSingle`).
+     * `hPx` 는 늘 **두 줄일 때 높이**다. 5시간 한도가 없으면 주간 줄은 크기 그대로 두고 판만 한 줄로
+     * 줄여 세로 가운데 둔다. 홈 위젯은 칸이 정해져 있어 위아래를 투명하게 남기고(그림 크기가 같아야
+     * 화면에서 같은 배율이 된다), 앱 화면은 `trim` 으로 그 자리를 잘라 낸다.
      */
-    fun wide(ctx: Context, wPx: Int, hPx: Int, snap: Snapshot, now: Long, card: Boolean = true): Bitmap {
+    fun wide(
+        ctx: Context, wPx: Int, hPx: Int, snap: Snapshot, now: Long,
+        card: Boolean = true, trim: Boolean = false,
+    ): Bitmap {
         val p = Palette(ctx)
         val w = wPx.coerceAtLeast(120)
         val h = hPx.coerceAtLeast(60)
-        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        val c = Canvas(bmp)
-
-        val pad = h * 0.10f
-        plate(c, RectF(0f, 0f, w.toFloat(), h.toFloat()), (h * 0.20f).coerceAtMost(48f), p, card)
-
         val rows = snap.limits
-        if (rows.size == 1) {
-            wideSingle(c, w.toFloat(), h.toFloat(), pad, rows[0], snap.due(rows[0], now), now, p, card)
-            drawStaleMark(c, w.toFloat(), pad, snap, p)
-            return bmp
-        }
-        val rh = (h - pad * 2) / rows.size
+        val pad = h * 0.10f
+        val rh = (h - pad * 2) / 2f
+        val gap = (2 - rows.size) * rh / 2f    // 판 위아래로 비는 높이
+        val cut = if (trim) gap.toInt() else 0
+        val bmp = Bitmap.createBitmap(w, h - cut * 2, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        c.translate(0f, -cut.toFloat())
+
+        plate(c, RectF(0f, gap, w.toFloat(), h - gap), (h * 0.20f).coerceAtMost(48f), p, card)
+
         val glow = rh * 0.13f
         val labelPt = paint(rh * 0.30f, p.label, REGULAR).halo(!card, p, glow)
         val pctPt = paint(rh * 0.42f, p.title, MEDIUM).halo(!card, p, glow)
         val rightPt = paint(rh * 0.26f, p.faint, REGULAR).halo(!card, p, glow)
 
-        // 칸 폭은 가장 긴 글자를 미리 재서 잡는다 — 값이 바뀌어도 게이지가 안 흔들린다
-        val labelW = rows.maxOf { labelPt.measureText(it.label) } + rh * 0.30f
+        // 칸 폭은 가장 긴 글자를 미리 재서 잡는다 — 값이 바뀌거나 5시간 한도가 없어져도 게이지가 안 흔들린다
+        val labelW = listOf(snap.five, snap.week).maxOf { labelPt.measureText(it.label) } + rh * 0.30f
         val pctW = pctPt.measureText("100%") + rh * 0.30f
         val rightW = rightPt.measureText("7/31 09:00 초기화") + rh * 0.20f
 
         rows.forEachIndexed { i, limit ->
-            val top = pad + rh * i
+            val top = gap + pad + rh * i
             val cy = top + rh / 2f
             var x = pad
 
@@ -188,37 +191,9 @@ object GaugeRenderer {
             c.drawText(text, w - pad - rightPt.measureText(text), baseline(cy, rightPt), rightPt)
         }
 
+        c.translate(0f, gap)
         drawStaleMark(c, w.toFloat(), pad, snap, p)
         return bmp
-    }
-
-    /**
-     * 한도가 하나뿐일 때의 넓은 판. 글자 줄 밑에 게이지가 판 너비를 다 쓴다.
-     *
-     * `[주간] [62%]        [7/31 09:00 초기화]`
-     * `[━━━━━━━━━━━━게이지━━━━━━━━━━━━]`
-     */
-    private fun wideSingle(
-        c: Canvas, w: Float, h: Float, pad: Float, limit: Limit, due: Float?, now: Long,
-        p: Palette, card: Boolean,
-    ) {
-        // 크기는 높이를 따르되, 좁은 칸에서는 가장 긴 글자('100%' + '12/31 09:00 초기화')가 들어갈 만큼만
-        val u = min(h, w * 0.30f)
-        val x = pad + u * 0.04f
-        val right = w - x
-        val glow = u * 0.05f
-        val labelPt = paint(u * 0.17f, p.label, REGULAR).halo(!card, p, glow)
-        val pctPt = paint(u * 0.36f, if (limit.pct == null) p.faint else p.title, MEDIUM).halo(!card, p, glow)
-        val rightPt = paint(u * 0.15f, p.faint, REGULAR).halo(!card, p, glow)
-
-        val base = h / 2f + u * 0.02f   // 세 글자가 한 줄에 앉는다
-        c.drawText(limit.label, x, base, labelPt)
-        c.drawText(limit.pctText(), x + labelPt.measureText(limit.label) + u * 0.10f, base, pctPt)
-        val text = limit.whenText(now)
-        c.drawText(text, right - rightPt.measureText(text), base, rightPt)
-
-        val barTop = h / 2f + u * 0.15f
-        drawBar(c, RectF(x, barTop, right, barTop + u * 0.11f), limit.pct, p, due)
     }
 
     /**

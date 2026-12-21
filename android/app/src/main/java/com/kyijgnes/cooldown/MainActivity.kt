@@ -289,7 +289,7 @@ class MainActivity : Activity() {
         }
         val now = System.currentTimeMillis()
         val snap = Store.snapshot(this).settled(now)
-        gauge.setImageBitmap(GaugeRenderer.wide(this, w, (w * 0.32f).toInt(), snap, now, card = false))
+        gauge.setImageBitmap(GaugeRenderer.wide(this, w, (w * 0.32f).toInt(), snap, now, card = false, trim = true))
     }
 
     // ---------------------------------------------------------------- 동작
