@@ -36,7 +36,7 @@ object UsageText {
     fun refreshing(lines: List<String>): Boolean =
         lines.any { Regex("새로고침 중|^refreshing", RegexOption.IGNORE_CASE).containsMatchIn(it) }
 
-    fun parse(lines: List<String>, now: Long, prev: Snapshot): Relay.Result {
+    fun parse(lines: List<String>, now: Long, prev: Snapshot): Reading {
         val at = lines.firstOrNull { UPDATED.containsMatchIn(it) }?.let { clock(it, now, past = true) }
         // 시각을 못 읽었으면 앞서 알던 시각을 둔다. 새 값인 척하지 않는다
         val updated = at ?: prev.updatedAt.takeIf { it > 0 } ?: now
@@ -54,14 +54,13 @@ object UsageText {
                     week = limit("주간", value, rest, updated, now, prev.week)
             }
         }
-        if (five == null && week == null) return Relay.Result.Err(why(lines))
-        return Relay.Result.Ok(
+        if (five == null && week == null) return Reading.Err(why(lines))
+        return Reading.Ok(
             Snapshot(
                 five = five ?: Limit("5시간", null, null),
                 week = week ?: Limit("주간", null, null),
                 updatedAt = updated,
                 stale = now - updated > STALE_MS,
-                fromApp = true,
             )
         )
     }
@@ -109,7 +108,7 @@ object UsageText {
     private fun narrow(l: Limit, lo: Long, hi: Long, prev: Limit): Limit {
         val was = prev.resetAt
         if (was != null) {
-            // PC 에서 받은 정확한 시각이 구간 안이면 그것이 답이다
+            // 앞서 알던 정확한 시각이 구간 안이면 그것이 답이다
             if (prev.slack == 0L && was in (lo - 2 * MIN)..(hi + 2 * MIN)) return l.copy(resetAt = was)
             val a = maxOf(lo, was - prev.slack / 2)
             val b = minOf(hi, was + prev.slack / 2)

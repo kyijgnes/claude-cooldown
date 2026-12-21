@@ -1,7 +1,6 @@
 package com.kyijgnes.cooldown
 
 import android.content.Context
-import android.net.Uri
 
 /**
  * 설정과 마지막 값. 위젯·알림이 아무 스레드에서나 바로 읽어야 해서
@@ -10,8 +9,6 @@ import android.net.Uri
 object Store {
     private const val FILE = "cooldown"
 
-    private const val K_URL = "url"
-    private const val K_KEY = "key"
     private const val K_NOTIFY = "notify"
     private const val K_ASKED_NOTIFY = "asked_notify"
     private const val K_FIVE_PCT = "five_pct"
@@ -22,10 +19,12 @@ object Store {
     private const val K_STALE = "stale"
     private const val K_FIVE_SLACK = "five_slack"
     private const val K_WEEK_SLACK = "week_slack"
-    private const val K_FROM_APP = "from_app"
     private const val K_WIDGET = "claude_widget"
     private const val K_ERROR = "error"
     private const val K_FETCHED = "fetched"
+
+    /** v0.79 까지 PC 연결이 쓰던 값 (서버 주소·키·어디서 받았나). [dropOldPair] 가 지운다. */
+    private val OLD_PAIR = listOf("url", "key", "from_app")
 
     private const val NONE = Long.MIN_VALUE
 
@@ -34,54 +33,31 @@ object Store {
 
     // ---------------------------------------------------------------- 연결
 
-    /** 서버 주소 (끝에 /api/cooldown 없이). */
-    fun url(ctx: Context): String = prefs(ctx).getString(K_URL, "") ?: ""
-
-    fun key(ctx: Context): String = prefs(ctx).getString(K_KEY, "") ?: ""
-
-    fun paired(ctx: Context): Boolean = url(ctx).isNotEmpty() && key(ctx).length == 32
-
     /** 우리가 품은 클로드 앱 「사용량」 위젯 번호 (`ClaudeWidget`). 0 이면 안 품었다. */
     fun widgetId(ctx: Context): Int = prefs(ctx).getInt(K_WIDGET, 0)
 
     fun setWidgetId(ctx: Context, id: Int) {
-        prefs(ctx).edit().putInt(K_WIDGET, id).apply()
+        // 새로 붙였으면 `사용량 연결 필요` 같은 앞 오류는 끝난 말이다
+        prefs(ctx).edit().putInt(K_WIDGET, id).remove(K_ERROR).apply()
     }
 
-    /** 값을 받을 길이 하나라도 있나 (클로드 앱 위젯 또는 PC). */
-    fun linked(ctx: Context): Boolean = widgetId(ctx) != 0 || paired(ctx)
-
-    fun setPair(ctx: Context, url: String, key: String) {
-        prefs(ctx).edit().putString(K_URL, normalizeUrl(url)).putString(K_KEY, key.trim()).apply()
-    }
+    /** 클로드 앱에 연결돼 있나. */
+    fun linked(ctx: Context): Boolean = widgetId(ctx) != 0
 
     /**
-     * 'myapp.vercel.app' / 'https://myapp.vercel.app/' / '.../api/cooldown' 을
-     * 같은 값으로 정돈한다. cooldown_push.normalize_url 과 같은 규칙.
+     * 옛 PC 연결의 서버 주소·키를 지운다(v0.80). 마지막 값과 설정은 그대로 둔다.
+     * 클로드 앱에는 연결한 적이 없는 폰이면 그 값은 더 안 바뀌므로 오래된 값으로 표시한다.
      */
-    fun normalizeUrl(raw: String): String {
-        var text = raw.trim().trimEnd('/')
-        if (text.isEmpty()) return ""
-        if (!text.contains("://")) text = "https://$text"
-        val uri = Uri.parse(text)
-        val scheme = uri.scheme?.lowercase()
-        if ((scheme != "http" && scheme != "https") || uri.authority.isNullOrEmpty()) return ""
-        var path = (uri.path ?: "").trimEnd('/')
-        if (path.endsWith(Relay.PATH)) path = path.dropLast(Relay.PATH.length)
-        return "$scheme://${uri.authority}$path"
-    }
-
-    /**
-     * QR·링크로 들어온 claudecooldown://pair?url=..&key=.. 를 읽는다.
-     * 넣을 게 있으면 true.
-     */
-    fun applyPairUri(ctx: Context, uri: Uri?): Boolean {
-        if (uri == null || uri.scheme != "claudecooldown") return false
-        val url = normalizeUrl(uri.getQueryParameter("url") ?: "")
-        val key = (uri.getQueryParameter("key") ?: "").trim()
-        if (url.isEmpty() || key.length != 32) return false
-        setPair(ctx, url, key)
-        return true
+    fun dropOldPair(ctx: Context) {
+        val p = prefs(ctx)
+        if (OLD_PAIR.none { p.contains(it) }) return
+        val e = p.edit()
+        OLD_PAIR.forEach { e.remove(it) }
+        if (!linked(ctx)) {
+            e.remove(K_ERROR)
+            if (p.contains(K_UPDATED)) e.putBoolean(K_STALE, true)
+        }
+        e.apply()
     }
 
     // ---------------------------------------------------------------- 표시 설정
@@ -117,7 +93,6 @@ object Store {
             week = Limit("주간", p.pct(K_WEEK_PCT), p.stamp(K_WEEK_RESET), p.getLong(K_WEEK_SLACK, 0L)),
             updatedAt = p.getLong(K_UPDATED, 0L),
             stale = p.getBoolean(K_STALE, false),
-            fromApp = p.getBoolean(K_FROM_APP, false),
         )
     }
 
@@ -131,7 +106,6 @@ object Store {
             .putBoolean(K_STALE, snap.stale)
             .putLong(K_FIVE_SLACK, snap.five.slack)
             .putLong(K_WEEK_SLACK, snap.week.slack)
-            .putBoolean(K_FROM_APP, snap.fromApp)
             .putLong(K_FETCHED, System.currentTimeMillis())
             .remove(K_ERROR)
             .apply()

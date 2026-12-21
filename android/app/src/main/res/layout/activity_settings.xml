@@ -25,7 +25,7 @@
             android:layout_marginTop="8dp">
 
             <LinearLayout
-                android:id="@+id/pair_row"
+                android:id="@+id/link_row"
                 style="@style/Row"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content">
@@ -38,7 +38,7 @@
                     android:text="사용량 연결" />
 
                 <TextView
-                    android:id="@+id/pair_value"
+                    android:id="@+id/link_value"
                     style="@style/Row.Value"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content" />

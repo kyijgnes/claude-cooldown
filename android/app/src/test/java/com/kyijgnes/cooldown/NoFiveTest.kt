@@ -26,7 +26,7 @@ import org.robolectric.annotation.GraphicsMode
 import java.io.File
 
 /**
- * 5시간 한도가 없는 계정(확인이 끝난 Ultra). PC 가 5시간 %·초기화 시각을 둘 다 null 로 올린다.
+ * 5시간 한도가 없는 계정(확인이 끝난 Ultra). 5시간 %·초기화 시각이 둘 다 null 이다.
  * 값 규칙을 확인하고, 화면마다 그림을 `app/build/미리보기/한도없음_*.png` 로 남긴다.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -72,13 +72,9 @@ class NoFiveTest {
     }
 
     @Test
-    fun `서버 응답을 읽고 저장했다 읽어도 남고 값이 오면 돌아온다`() {
+    fun `저장했다 읽어도 남고 값이 오면 돌아온다`() {
         assertFalse(Store.snapshot(ctx).noFive)
-        val none = Snapshot.parse(
-            """{"five_hour_pct":null,"five_hour_reset":null,"seven_day_pct":12.0,
-                "seven_day_reset":"2026-12-24T00:00:00+00:00","updated_at":"2026-12-20T03:00:00Z",
-                "stale":false,"age_min":1}"""
-        )!!
+        val none = weekOnly(12f)
         assertTrue(none.noFive)
         Store.save(ctx, none)
         assertTrue(Store.snapshot(ctx).noFive)
@@ -478,10 +474,10 @@ class NoFiveTest {
     fun `앱 첫 화면 그림을 남긴다`() {
         try {
             androidx.work.WorkManager.initialize(ctx, androidx.work.Configuration.Builder()
-                .setExecutor(java.util.concurrent.Executors.newSingleThreadExecutor()).build())
+                .setExecutor { }.build())   // 예약된 갱신은 버린다
         } catch (_: IllegalStateException) { /* 이미 떠 있다 */ }
         val t = System.currentTimeMillis()
-        Store.setPair(ctx, "http://127.0.0.1:9", "0123456789abcdef0123456789abcdef")
+        Store.setWidgetId(ctx, 5)
         Store.save(ctx, Snapshot(Limit("5시간", null, null), Limit("주간", 62f, t + 3 * day + 4 * hour), t, false))
         for ((theme, q) in themes) {
             RuntimeEnvironment.setQualifiers(q)

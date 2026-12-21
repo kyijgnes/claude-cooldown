@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import com.kyijgnes.cooldown.Refresher
+import com.kyijgnes.cooldown.Store
 import com.kyijgnes.cooldown.update.UpdateWorker
 import com.kyijgnes.cooldown.update.Updater
 
@@ -16,6 +17,7 @@ class BootReceiver : BroadcastReceiver() {
             intent.action != Intent.ACTION_MY_PACKAGE_REPLACED
         ) return
 
+        Store.dropOldPair(ctx)
         RefreshWorker.schedule(ctx)
         ResetAlarm.schedule(ctx)
         Refresher.renderAll(ctx)  // 저장해 둔 값으로 알림·위젯을 곧바로 되살린다

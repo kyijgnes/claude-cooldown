@@ -15,7 +15,7 @@ import java.util.zip.ZipInputStream
 /**
  * 캐릭터팩 — PC 에서 만든 「폰으로 보낼 캐릭터팩」(zip)을 가져와 **앱 안에만** 둔다(2026-11-22).
  *
- * 그림은 남의 것이라 APK·서버·공개 저장소에 안 들어간다. 사용자가 PC 메인 화면 > 위젯 모양 >
+ * 그림은 남의 것이라 APK·공개 저장소에 안 들어간다. 사용자가 PC 메인 화면 > 위젯 모양 >
  * 「폰으로 보낼 팩 만들기」로 zip 을 만들고 카톡·USB 로 옮겨 옵션 > 「캐릭터팩 가져오기」로 고른다.
  * PC 가 효과까지 장면으로 구워 넣으므로(`pc/cooldown_pack_export.py`) 폰은 틀기만 한다.
  *
@@ -122,7 +122,7 @@ object BuddyPack {
      */
     fun moodOf(raw: Snapshot, now: Long): String {
         val reset = raw.main.endsBy
-        // 폰은 PC 가 새 값을 보낼 때까지 지난 창의 값을 들고 있다. 그 창이 끝난 지 10분 안이면 막 풀린 것
+        // 폰은 클로드 앱이 새 값을 받을 때까지 지난 창의 값을 들고 있다. 그 창이 끝난 지 10분 안이면 막 풀린 것
         if (reset != null && now >= reset && now - reset <= JUST_RESET_MS && (raw.main.pct ?: 0f) > 0f) {
             return "풀림:$reset"
         }

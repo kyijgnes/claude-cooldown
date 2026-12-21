@@ -222,7 +222,7 @@ object GaugeRenderer {
     }
 
     /**
-     * PC 가 꺼져 값이 오래됐다는 표시. 글로 설명하지 않고 **모서리 점 하나**로 —
+     * 값이 오래됐다는 표시. 글로 설명하지 않고 **모서리 점 하나**로 둔다.
      * 숫자 자체는(초기화 보정 덕분에) 맞으므로 크게 말할 일이 아니다.
      */
     private fun drawStaleMark(c: Canvas, w: Float, pad: Float, snap: Snapshot, p: Palette) {
