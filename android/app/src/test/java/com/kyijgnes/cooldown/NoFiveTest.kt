@@ -206,6 +206,80 @@ class NoFiveTest {
         RuntimeEnvironment.setQualifiers("+notnight")
     }
 
+    /** 넓은 홈 위젯을 실제 틀에 넣어 남긴다. 한도 둘·하나 × 4×1·4×2 × 밝게·어둡게. */
+    @Test
+    @Config(sdk = [34], qualifiers = "w360dp-h780dp-xxhdpi")
+    fun `홈 위젯을 칸 크기마다 한도 둘과 하나로 남긴다`() {
+        val far = now + 148 * day + 23 * hour
+        val snaps = listOf("둘" to both(), "하나" to weekOnly(), "하나_가득" to weekOnly(100f, far, true))
+        for ((theme, q) in themes) {
+            RuntimeEnvironment.setQualifiers(q)
+            for ((cell, hDp) in listOf("4x1" to 80, "4x2" to 180)) for ((name, snap) in snaps) {
+                val w = 320 * 3
+                val h = hDp * 3
+                val slot = 64 * 3
+                val k = Math.sqrt(maxOf(1.0, w.toDouble() * h / 230_000))   // BaseWidget.draw 가 줄이는 만큼
+                val gw = ((w - slot) / k).toInt()
+                val gh = (h / k).toInt()
+                val root = android.view.LayoutInflater.from(ctx).inflate(R.layout.widget_wide, null)
+                root.findViewById<android.widget.ImageView>(R.id.canvas)
+                    .setImageBitmap(com.kyijgnes.cooldown.widget.WideWidget().render(ctx, gw, gh, snap, now))
+                root.findViewById<android.widget.ImageView>(R.id.claudi).setImageBitmap(
+                    com.kyijgnes.cooldown.widget.WidgetClaudi.bitmap(
+                        ctx, (slot / k).toInt(), minOf(gh, (gw * 0.30f).toInt()),
+                        com.kyijgnes.cooldown.widget.WidgetClaudi.State("poke", 0),
+                    ),
+                )
+                val exact = android.view.View.MeasureSpec.EXACTLY
+                root.measure(
+                    android.view.View.MeasureSpec.makeMeasureSpec(w, exact),
+                    android.view.View.MeasureSpec.makeMeasureSpec(h, exact),
+                )
+                root.layout(0, 0, w, h)
+                val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                Canvas(bmp).drawColor(if (theme == "밝게") 0xFF9DB8CF.toInt() else 0xFF2B4059.toInt())
+                root.draw(Canvas(bmp))
+                save(bmp, "홈위젯_${cell}_${name}_$theme")
+            }
+        }
+        RuntimeEnvironment.setQualifiers("+notnight")
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w360dp-h780dp-xxhdpi")
+    fun `넓은 판의 주간 줄은 한도 둘일 때와 점 하나하나 같다`() {
+        // 높이 200 이면 판 여백 20 · 한 줄 80 → 둘일 때 주간 줄은 100~180, 하나일 때 60~140
+        val far = now + 148 * day + 23 * hour
+        for ((_, q) in themes) {
+            RuntimeEnvironment.setQualifiers(q)
+            for (week in listOf(Limit("주간", 62f, now + 3 * day), Limit("주간", 100f, far), Limit("주간", 0f, null))) {
+                val two = both().copy(week = week)
+                val one = weekOnly().copy(week = week)
+                val a = GaugeRenderer.wide(ctx, 700, 200, two, now, card = false)
+                val b = GaugeRenderer.wide(ctx, 700, 200, one, now, card = false)
+                val cut = GaugeRenderer.wide(ctx, 700, 200, one, now, card = false, trim = true)
+                assertEquals("홈 위젯은 그림 크기가 같아야 배율이 같다", a.width to a.height, b.width to b.height)
+                assertEquals("앱 화면은 한 줄 높이만", 700 to 120, cut.width to cut.height)
+                assertEquals("두 줄이면 안 자른다", 200, GaugeRenderer.wide(ctx, 700, 200, two, now, trim = true).height)
+                fun ink(bmp: Bitmap, top: Int) = IntArray(660 * 80).also { bmp.getPixels(it, 0, 660, 20, top, 660, 80) }
+                val want = ink(a, 100)
+                assertTrue("그린 것이 있다", want.toSet().size > 20)
+                for ((name, got) in listOf("홈 위젯" to ink(b, 60), "앱 화면" to ink(cut, 20))) {
+                    var off = 0
+                    for (i in want.indices) if (listOf(0, 8, 16, 24).any {
+                            Math.abs((want[i] shr it and 255) - (got[i] shr it and 255)) > 3
+                        }) off++
+                    assertEquals("$name ${week.pct}", 0, off)
+                }
+                // 판은 40~160 에만 있고 위아래는 비어 배경화면이 보인다
+                assertEquals(0, b.getPixel(350, 30))
+                assertEquals(0, b.getPixel(350, 170))
+                assertTrue(b.getPixel(350, 45) != 0 && b.getPixel(350, 155) != 0)
+            }
+        }
+        RuntimeEnvironment.setQualifiers("+notnight")
+    }
+
     private fun wall(snap: Snapshot, look: Look.Values): Bitmap =
         Bitmap.createBitmap(1080, 2340, Bitmap.Config.ARGB_8888).also {
             WallpaperArt.render(ctx, Canvas(it), snap, now, look, Mascot())
@@ -496,6 +570,17 @@ class NoFiveTest {
             val bmp = Bitmap.createBitmap(1080, 2340, Bitmap.Config.ARGB_8888)
             v.draw(Canvas(bmp))
             save(bmp, "앱첫화면_$theme")
+
+            // 게이지가 낮아져도 공룡 점프 판은 안 잘린다
+            val gauge = v.findViewById<android.view.View>(R.id.gauge)
+            val stage = v.findViewById<android.widget.FrameLayout>(R.id.stage)
+            assertEquals("앱 화면 게이지는 한 줄 높이", gauge.width * 0.32f * 0.6f, gauge.height.toFloat(), 3f)
+            val board = com.kyijgnes.cooldown.dino.DinoView(ctx, 0, 1L)
+            stage.addView(board, android.widget.FrameLayout.LayoutParams(-1, -1))
+            lay()
+            assertTrue("판이 다 보인다 (${board.top()})", board.top() >= -1f)
+            v.draw(Canvas(bmp))
+            save(bmp, "앱첫화면_공룡점프_$theme")
             c.destroy()
         }
         RuntimeEnvironment.setQualifiers("+notnight")
