@@ -15,6 +15,7 @@ import com.kyijgnes.cooldown.Palette
 import com.kyijgnes.cooldown.R
 import com.kyijgnes.cooldown.Snapshot
 import com.kyijgnes.cooldown.WallpaperGrab
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
@@ -69,7 +70,7 @@ object WallpaperArt {
         //   자리 비움·축하 폭죽이 화면 크기를 알아야 해서 `step` 에도 그릴 자리를 넘긴다.
         if (look.mascot && mascot != null) {
             val cx = look.mascotX * w
-            val cy = look.mascotY * h
+            val cy = mascotCy(w, h, look, snap)
             val u = mascotCell(w)
             com.kyijgnes.cooldown.BuddyPack.sync(ctx, mascot, now = now)   // 고른 캐릭터가 클로디 자리에
             mascot.step(cx, cy, u, w, h)
@@ -85,12 +86,65 @@ object WallpaperArt {
     fun mascotCell(w: Float): Float = w / 95f
 
     /** 누른 자리가 클로디 위인가 — 배경화면 터치와 꾸미기 화면 끌기가 같은 판정을 쓴다. */
-    fun hitsMascot(w: Float, h: Float, look: Look.Values, mascot: Mascot, x: Float, y: Float) =
-        look.mascot && mascot.hits(look.mascotX * w, look.mascotY * h, mascotCell(w), x, y)
+    fun hitsMascot(w: Float, h: Float, look: Look.Values, snap: Snapshot, mascot: Mascot, x: Float, y: Float) =
+        look.mascot && mascot.hits(look.mascotX * w, mascotCy(w, h, look, snap), mascotCell(w), x, y)
 
     /** 누른 자리가 클로디 곁의 공룡알 위인가 (알이 없으면 거짓). */
-    fun hitsEgg(w: Float, h: Float, look: Look.Values, mascot: Mascot, x: Float, y: Float) =
-        look.mascot && mascot.hitsEgg(look.mascotX * w, look.mascotY * h, mascotCell(w), x, y)
+    fun hitsEgg(w: Float, h: Float, look: Look.Values, snap: Snapshot, mascot: Mascot, x: Float, y: Float) =
+        look.mascot && mascot.hitsEgg(look.mascotX * w, mascotCy(w, h, look, snap), mascotCell(w), x, y)
+
+    /**
+     * 줄어든 판(5시간 한도 없음)이 아래로 붙은 만큼 클로디를 같이 내리는 규칙.
+     * 저장값(`mascotY`)은 언제나 '둘일 때 판' 기준이고, **그릴 때만** 여기를 거친다.
+     *
+     *  - `near`~`seat`: 판 위쪽에 앉았거나 바로 위에 섰다 → 판과 같은 만큼(`drop`) 내린다.
+     *  - `seat` 아래: 주간 글자를 안 가리는 가장 낮은 자리(`seat + drop`)까지만 내린다.
+     *    그보다 아래에 둔 것은 주간이 제자리이므로 그대로 둔다.
+     *  - `near` 위로 `fade` 만큼 가는 동안 옮기는 양이 0 으로 준다. 그 밖은 따로 놓아 둔 것이라 안 옮긴다.
+     *
+     * 끊긴 데 없이 이어지고 뒤집히지 않아서, 끌 때 `toSaved` 로 거꾸로 풀면 손가락 자리에 그대로 온다.
+     */
+    private class Seat(val drop: Float, val near: Float, val seat: Float, val fade: Float) {
+        fun toDrawn(y: Float): Float = when {
+            y >= seat -> max(y, seat + drop)
+            y >= near -> y + drop
+            y > near - fade -> y + drop * (y - near + fade) / fade
+            else -> y
+        }
+
+        fun toSaved(y: Float): Float = when {
+            y >= seat + drop -> y
+            y >= near + drop -> y - drop
+            y > near - fade -> near - fade + (y - near + fade) * fade / (fade + drop)
+            else -> y
+        }
+    }
+
+    /** `cx` 에 있는 클로디가 따를 규칙. 판이 안 줄었으면(한도 둘·링) null — 저장값 그대로 그린다. */
+    private fun seatOf(w: Float, h: Float, look: Look.Values, snap: Snapshot, cx: Float): Seat? {
+        if (snap.limits.size != 1) return null
+        val two = meterRect(w, h, look, false)
+        val one = meterRect(w, h, look, true)
+        val cell = mascotCell(w)
+        val gap = 4f * cell                 // 판에서 이만큼 안이면 붙어 있는 것으로 본다
+        val fade = 8f * cell
+        val aside = max(two.left - cx, cx - two.right) - MascotSprite.COLS / 2f * cell - gap
+        val drop = (one.top - two.top) * (1f - aside / fade).coerceIn(0f, 1f)
+        if (drop <= 0f) return null
+        val half = MascotSprite.ROWS / 2f * cell
+        val textTop = two.width() * (if (look.meter == Look.NUMBERS) 0.160f else 0.193f)   // 첫 줄 남은 시간의 윗변
+        return Seat(drop, two.top - half - gap, two.top + textTop - half, fade)
+    }
+
+    /** 클로디 한가운데가 그려지는 높이. 그리기·누르기·끌기가 모두 이 값을 본다. */
+    fun mascotCy(w: Float, h: Float, look: Look.Values, snap: Snapshot): Float {
+        val y = look.mascotY * h
+        return seatOf(w, h, look, snap, look.mascotX * w)?.toDrawn(y) ?: y
+    }
+
+    /** 클로디를 화면의 (x, y) 로 끌어 놓은 값 — 그리면 바로 그 자리에 온다. */
+    fun dragMascot(w: Float, h: Float, look: Look.Values, snap: Snapshot, x: Float, y: Float): Look.Values =
+        look.withMascotPos(x / w, (seatOf(w, h, look, snap, x)?.toSaved(y) ?: y) / h)
 
     /**
      * 알에서 깬 공룡 점프 판의 위끝 — **미터기 자리가 판이 된다**(앱 첫 화면에서 게이지 자리가
@@ -148,17 +202,20 @@ object WallpaperArt {
      * (끌기는 언제나 이 '이미 잡힌 자리'에서 시작하므로 되돌릴 때 먹통 구간이 안 생긴다)
      *
      * 5시간 한도가 없으면 판이 주간 하나만큼 작아진다. 글자·게이지 크기는 그대로다(`meterUnit`).
-     * ★ **위 변과 가로 가운데는 그대로 두고 줄인다.** 저장값(`meterX/Y`)은 언제나 '둘일 때 판'의
-     *   한가운데다. 제목 줄과 그 옆에 앉은 클로디가 안 움직이고, 한도가 돌아와도 제자리로 커진다.
+     * ★ **아래 변과 가로 가운데는 그대로 두고 줄인다.** 저장값(`meterX/Y`)은 언제나 '둘일 때 판'의
+     *   한가운데다. 주간이 둘일 때와 같은 자리에 있고, 한도가 돌아오면 그 위로 5시간 줄이 생긴다.
+     *   제목 줄 옆에 앉은 클로디는 판과 같이 내려간다(`mascotCy`).
      */
-    fun meterRect(w: Float, h: Float, look: Look.Values, snap: Snapshot): RectF {
+    fun meterRect(w: Float, h: Float, look: Look.Values, snap: Snapshot): RectF =
+        meterRect(w, h, look, snap.limits.size == 1)
+
+    private fun meterRect(w: Float, h: Float, look: Look.Values, one: Boolean): RectF {
         val pad = w * 0.03f
         val u = meterUnit(w, look)
-        val one = snap.limits.size == 1
         val bw = if (one && look.meter == Look.RINGS) u / 2f else u
         val bh = blockHeight(look.meter, u, one)
         val cx = pin(look.meterX * w, pad + bw / 2f, w - pad - bw / 2f)
-        val cy = pin(look.meterY * h - topShift(look, u, one), pad + bh / 2f, h - pad - bh / 2f)
+        val cy = pin(look.meterY * h + dropShift(look, u, one), pad + bh / 2f, h - pad - bh / 2f)
         return RectF(cx - bw / 2f, cy - bh / 2f, cx + bw / 2f, cy + bh / 2f)
     }
 
@@ -166,8 +223,8 @@ object WallpaperArt {
     private fun meterUnit(w: Float, look: Look.Values): Float =
         min(w * BLOCK_W * look.meterSize, w - w * 0.03f * 2f)
 
-    /** 위 변을 그대로 두고 줄인 판의 한가운데가 저장값보다 얼마나 위인가 (둘일 때 0). */
-    private fun topShift(look: Look.Values, u: Float, one: Boolean): Float =
+    /** 아래 변을 그대로 두고 줄인 판의 한가운데가 저장값보다 얼마나 아래인가 (둘일 때 0). */
+    private fun dropShift(look: Look.Values, u: Float, one: Boolean): Float =
         (blockHeight(look.meter, u, false) - blockHeight(look.meter, u, one)) / 2f
 
     /** 판이 화면보다 크면 가둘 수가 없다 — 그럴 땐 가운데. */
@@ -294,11 +351,17 @@ object WallpaperArt {
             y >= r.top - grab && y <= r.bottom + grab
     }
 
-    /** 미터기 판을 끈 만큼 옮긴 값. 자리 계산은 `meterRect` 한 곳에만 있다. */
+    /**
+     * 미터기 판을 끈 만큼 옮긴 값. 자리 계산은 `meterRect` 한 곳에만 있다.
+     * 판만 끌 때 클로디는 화면에서 안 움직인다 — 줄어든 판에서 멀어져 내리는 양이 바뀌면 그만큼 저장값을 맞춘다.
+     */
     fun dragMeter(w: Float, h: Float, look: Look.Values, snap: Snapshot, dx: Float, dy: Float): Look.Values {
         val r = meterRect(w, h, look, snap)
-        val shift = topShift(look, meterUnit(w, look), snap.limits.size == 1)
-        return look.withMeterPos((r.centerX() + dx) / w, (r.centerY() + shift + dy) / h)
+        val shift = dropShift(look, meterUnit(w, look), snap.limits.size == 1)
+        val moved = look.withMeterPos((r.centerX() + dx) / w, (r.centerY() - shift + dy) / h)
+        val cy = mascotCy(w, h, look, snap)
+        if (!look.mascot || abs(mascotCy(w, h, moved, snap) - cy) < 0.01f) return moved
+        return moved.copy(mascotY = dragMascot(w, h, moved, snap, look.mascotX * w, cy).mascotY)
     }
 
     /** 배경을 끈 만큼 옮긴 값 — 상어면 상어가, 사진이면 잘려 나간 쪽이 따라온다. */

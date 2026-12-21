@@ -245,6 +245,7 @@ class NoFiveTest {
             val skip = if (meter == Look.BARS) 80 else 0
             val dx = Math.round(a.left + sx * 1000f - b.left)
             val dy = Math.round(a.top + sy * 1000f - b.top)
+            if (meter != Look.RINGS) assertEquals("$meter 주간이 화면에서 안 움직인다", 0 to 0, dx to dy)
             var off = 0
             var ink = 0
             val sea = pb.getPixel(2, h - 2)
@@ -261,14 +262,14 @@ class NoFiveTest {
     }
 
     @Test
-    fun `줄어든 판은 위 변과 가운데를 지키고 화면 안에 있고 빈 줄이 없다`() {
+    fun `줄어든 판은 막대와 숫자는 아래 변을 지키고 화면 안에 있고 빈 줄이 없다`() {
         val w = 1080f
         val h = 2340f
         for (meter in styles) for (size in listOf(Look.METER_MIN, 1f, Look.METER_MAX)) {
             val look = Look.DEFAULT.copy(meter = meter, meterSize = size)
             val two = WallpaperArt.meterRect(w, h, look, both())
             val one = WallpaperArt.meterRect(w, h, look, weekOnly())
-            assertEquals(two.top, one.top, 0.01f)
+            assertEquals(two.bottom, one.bottom, 0.01f)   // 링은 높이가 같아 위 변도 같다
             assertEquals(two.centerX(), one.centerX(), 0.01f)
             val u = two.width()
             when (meter) {
@@ -280,9 +281,9 @@ class NoFiveTest {
                 val r = WallpaperArt.meterRect(w, h, look.withMeterPos(x, y), weekOnly())
                 val pad = w * 0.03f
                 assertEquals("$meter $size 가로 끝에 붙는다", if (x == 0f) pad else w - pad, if (x == 0f) r.left else r.right, 0.01f)
-                // 저장값이 0~1 이라 가장 낮은 판(숫자 하나)은 바닥 여백이 몇 px 더 남는다
-                if (y == 0f) assertEquals("$meter $size 위 끝에 붙는다", pad, r.top, 0.01f)
-                else assertTrue("$meter $size 아래 끝에 붙는다 (${r.bottom})", r.bottom <= h - pad + 0.01f && r.bottom >= h - pad - w * 0.012f)
+                // 저장값이 0~1 이라 가장 낮은 판(숫자 하나)은 위 여백이 몇 px 더 남는다
+                if (y == 1f) assertEquals("$meter $size 아래 끝에 붙는다", h - pad, r.bottom, 0.01f)
+                else assertTrue("$meter $size 위 끝에 붙는다 (${r.top})", r.top >= pad - 0.01f && r.top <= pad + w * 0.012f)
             }
         }
     }
@@ -300,7 +301,7 @@ class NoFiveTest {
             assertTrue(hit(r.centerX(), r.centerY()))
             assertTrue(hit(r.left, r.top) && hit(r.right, r.bottom))
             // 줄면서 비운 자리는 이제 배경이다
-            val (gx, gy) = if (meter == Look.RINGS) two.right - 5f to two.centerY() else two.centerX() to two.bottom - 5f
+            val (gx, gy) = if (meter == Look.RINGS) two.right - 5f to two.centerY() else two.centerX() to two.top + 5f
             assertTrue(hit(gx, gy, both()))
             assertFalse("$meter 빈 자리", hit(gx, gy))
 
@@ -318,6 +319,129 @@ class NoFiveTest {
             assertEquals(floor - 50f, back.bottom, 0.01f)
 
             assertEquals(r.centerY() - 150f, WallpaperArt.boardTop(w, h, look, s, 300f), 0.01f)
+        }
+    }
+
+    // ---------------------------------------------------------------- 판 옆에 앉은 캐릭터
+
+    private val w = 1080f
+    private val h = 2340f
+    private val cell = WallpaperArt.mascotCell(w)
+    private fun drawn(look: Look.Values, snap: Snapshot = weekOnly()) = WallpaperArt.mascotCy(w, h, look, snap)
+    private fun dropOf(look: Look.Values) =
+        WallpaperArt.meterRect(w, h, look, weekOnly()).top - WallpaperArt.meterRect(w, h, look, both()).top
+
+    @Test
+    fun `판에 앉은 캐릭터는 판과 같이 내려가고 떨어진 캐릭터와 한도 둘은 그대로다`() {
+        for (meter in styles) for (size in listOf(Look.METER_MIN, 1f, Look.METER_MAX)) {
+            val look = Look.DEFAULT.copy(meter = meter, meterSize = size, meterX = 0.7f)
+            val base = look.mascotY * h
+            assertEquals(base, drawn(look, both()), 0f)
+            assertEquals("$meter $size", base + dropOf(look), drawn(look), 0.01f)
+            // 상어 옆·화면 아래에 따로 둔 것
+            for (y in listOf(0.1f, 0.4f, 0.8f, 0.95f)) {
+                assertEquals(y * h, drawn(look.withMascotPos(0.8f, y)), 0.01f)
+            }
+        }
+        // 좁은 판에서 옆으로 멀리 둔 것
+        val aside = Look.DEFAULT.copy(meterSize = Look.METER_MIN, meterX = 0f).withMascotPos(0.95f, 0.65f)
+        assertEquals(0.65f * h, drawn(aside), 0f)
+    }
+
+    @Test
+    fun `내려온 캐릭터는 주간 글자를 안 가린다`() {
+        // 한 줄이었던 자리 어디에 두었든, 남은 시간 글자의 윗변보다 위에 발이 온다
+        for (meter in listOf(Look.BARS, Look.NUMBERS)) for (size in listOf(Look.METER_MIN, 1f, Look.METER_MAX)) {
+            val base = Look.DEFAULT.copy(meter = meter, meterSize = size)
+            val two = WallpaperArt.meterRect(w, h, base, both())
+            val one = WallpaperArt.meterRect(w, h, base, weekOnly())
+            val u = one.width()
+            val text = one.top + u * (if (meter == Look.NUMBERS) 0.204f - 0.044f else 0.2374f - 0.044f)
+            val half = com.kyijgnes.cooldown.wallpaper.MascotSprite.ROWS / 2f * cell
+            var y = two.top
+            while (y < text - half) {
+                val foot = drawn(base.withMascotPos(0.8f, y / h)) + half
+                assertTrue("$meter $size $y → $foot > $text", foot <= text + 0.01f)
+                y += 3f
+            }
+        }
+    }
+
+    @Test
+    fun `캐릭터는 끌어 놓은 손가락 자리에 그대로 있고 경계에서 안 튄다`() {
+        for (meter in styles) for (size in listOf(Look.METER_MIN, 1f, Look.METER_MAX)) for (snap in listOf(weekOnly(), both())) {
+            val look = Look.DEFAULT.copy(meter = meter, meterSize = size, meterX = 0f)
+            for (x in listOf(0f, 200f, 560f, 700f, 760f, 864f, 1080f)) {
+                var last = -1f
+                for (y in 0..2340 step 3) {
+                    val to = WallpaperArt.dragMascot(w, h, look, snap, x, y.toFloat())
+                    assertEquals("$meter $size $x", y.toFloat(), drawn(to, snap), 0.02f)
+                    assertEquals(x, to.mascotX * w, 0.01f)
+                    if (snap.limits.size == 2) assertEquals(look.withMascotPos(x / w, y / h), to)
+                    assertTrue("저장값도 거꾸로 안 간다", to.mascotY >= last)
+                    last = to.mascotY
+                }
+            }
+            // 저장값이 조금 다르면 그려지는 자리도 조금만 다르다 (위아래·옆)
+            var before = drawn(look.withMascotPos(0.6f, 0f), snap)
+            for (y in 1..2340) {
+                val at = drawn(look.withMascotPos(0.6f, y / h), snap)
+                assertTrue("$meter $size $y 에서 튄다 ($before → $at)", at - before in -0.01f..5f)
+                before = at
+            }
+            before = drawn(look.withMascotPos(0f, 0.65f), snap)
+            for (x in 1..1080) {
+                val at = drawn(look.withMascotPos(x / w, 0.65f), snap)
+                assertTrue("옆으로 $x 에서 튄다", Math.abs(at - before) < 5f)
+                before = at
+            }
+        }
+    }
+
+    @Test
+    fun `판만 끌면 캐릭터는 화면에서 안 움직인다`() {
+        for (meter in styles) {
+            var look = Look.DEFAULT.copy(meter = meter)
+            val y = drawn(look)
+            val saved = look.mascotY
+            assertEquals(saved, WallpaperArt.dragMeter(w, h, look, weekOnly(), 0f, 20f).mascotY, 1e-6f)
+            for (dy in List(60) { -20f } + List(100) { 20f }) {
+                look = WallpaperArt.dragMeter(w, h, look, weekOnly(), 0f, dy)
+                assertEquals(meter, y, drawn(look), 0.1f)
+            }
+        }
+        val two = WallpaperArt.dragMeter(w, h, Look.DEFAULT, both(), 5f, 300f)
+        assertEquals(Look.DEFAULT.mascotY, two.mascotY, 0f)
+    }
+
+    @Test
+    fun `캐릭터와 알을 누르는 자리와 알이 깨지는 자리가 그려진 자리와 맞는다`() {
+        for (meter in listOf(Look.BARS, Look.NUMBERS)) {
+            val look = Look.DEFAULT.copy(meter = meter)
+            val s = weekOnly()
+            val cx = look.mascotX * w
+            val cy = drawn(look)
+            val m = Mascot()
+            assertTrue(WallpaperArt.hitsMascot(w, h, look, s, m, cx, cy))
+            assertFalse("내려가기 전 자리", WallpaperArt.hitsMascot(w, h, look, s, m, cx, look.mascotY * h))
+            assertTrue(WallpaperArt.hitsMascot(w, h, look, both(), m, cx, look.mascotY * h))
+
+            val e = Mascot()
+            e.onHatch = {}
+            e.poseForPreview("egg")
+            val bmp = Bitmap.createBitmap(1080, 2340, Bitmap.Config.ARGB_8888)
+            WallpaperArt.render(ctx, Canvas(bmp), s, now, look, e)
+            val foot = com.kyijgnes.cooldown.wallpaper.MascotSprite.ROWS / 2f * cell
+            fun egg(y: Float) = listOf(-11f, 11f).any { WallpaperArt.hitsEgg(w, h, look, s, e, cx + it * cell, y) }
+            assertTrue("알", egg(cy + foot))
+            assertFalse("알이 있던 자리", egg(look.mascotY * h + foot))
+
+            val d = Mascot()
+            d.onHatch = {}
+            d.poseForPreview("hatch")
+            repeat(40) { WallpaperArt.render(ctx, Canvas(bmp), s, now, look, d) }
+            assertTrue(d.dino)
+            assertEquals("알에서 깬 공룡", cy, d.hatchPoint()[1], 12f * cell)
         }
     }
 
