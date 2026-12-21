@@ -92,7 +92,7 @@ def test_weak_evidence_waits_an_hour_but_week_stays(bad):
     assert not soon.no_five and soon.five.pct == 17.0 and soon.week.pct == 56.0
     assert run([raw()] + [bad] * 13).no_five
     fresh = run([bad])  # 막 켰는데 애매하면 모름
-    assert fresh.unsure and not fresh.no_five and fresh.week.pct == 56.0
+    assert fresh.five.pct is None and not fresh.no_five and fresh.week.pct == 56.0
 
 
 def test_kept_value_becomes_zero_when_its_window_ends():
@@ -126,7 +126,7 @@ def test_nothing_readable_is_still_format_change():
             parse(r)
 
 
-def test_phone_values_are_null():
+def test_exported_values_are_null():
     d = run([none()]).as_dict()
     assert d["five_hour_pct"] is None and d["five_hour_reset"] is None and d["seven_day_pct"] == 56.0
     assert set(d) == {"five_hour_pct", "five_hour_reset", "seven_day_pct", "seven_day_reset", "updated_at"}
@@ -235,7 +235,7 @@ def app(monkeypatch):
     a.warned = {"five": False, "week": False}
     said = []
     a.tray = SimpleNamespace(icon=None, title="", notify=lambda t, _n: said.append(t))
-    a.said, a.built, a.pushed, a.icons = said, [], [], []
+    a.said, a.built, a.icons = said, [], []
     monkeypatch.setattr(m, "draw_icon", lambda p: a.icons.append(p))
     a.skin = SimpleNamespace(no_five=False, fit=lambda u: False, show=lambda *x: None, notice=lambda t: None)
     a._dino_board, a._dragging, a._char_drag = None, False, False
@@ -254,7 +254,6 @@ def app(monkeypatch):
         a.skin.no_five = a.no_five
 
     a._build_body = build
-    a._start_push = a.pushed.append
     a.root = SimpleNamespace(after=lambda *x: None)
     a.alive = True
     return a
@@ -272,7 +271,7 @@ def test_app_switches_both_ways_without_restart(app):
     assert app.icons[-1] == 31.0
     assert "5시간" not in app.tray.title and "시작" not in app.tray.title and "주간 31%" in app.tray.title
     assert app._notice_text() == "" and not app.warned["five"]
-    assert app.pushed[-1].as_dict()["five_hour_pct"] is None
+    assert app.last_usage.as_dict()["five_hour_pct"] is None
     assert app.ping_cfg["enabled"] and app.ping_cfg["times"] == ["00:00", "12:00"]  # 설정은 그대로
 
     app._show(parse(raw(five=10.0)))
@@ -317,16 +316,6 @@ def test_long_model_name_rebuilds_the_bar(app):
     app._dragging = False
     app._sync_layout()
     assert app.built == [False]
-
-
-def test_unsure_is_not_pushed(app):
-    import cooldown_app as m
-
-    app._push_busy = False
-    app.push_cfg = None
-    u = run([raw(five=None, limits=False)])
-    m.App._start_push(app, u)  # 설정을 보기도 전에 돌아온다
-    assert not app._push_busy
 
 
 def test_main_screen_hides_starter_tab(app, monkeypatch):

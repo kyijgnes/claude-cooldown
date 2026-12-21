@@ -41,7 +41,7 @@ from datetime import datetime  # noqa: E402
 from tkinter import filedialog, messagebox  # noqa: E402
 
 import pystray  # noqa: E402
-from PIL import Image, ImageDraw, ImageFont, ImageTk  # noqa: E402
+from PIL import Image, ImageDraw, ImageFont  # noqa: E402
 
 from cooldown_core import (  # noqa: E402
     DAY_PP,
@@ -63,7 +63,6 @@ import cooldown_cli  # noqa: E402  클로드 코드(npm) 새 버전이 나오면
 import cooldown_job  # noqa: E402  세션에서 띄워져도 클로드 데스크톱과 같이 죽지 않게
 import cooldown_login  # noqa: E402
 import cooldown_ping  # noqa: E402
-import cooldown_push  # noqa: E402
 import cooldown_reboot  # noqa: E402  윈도우 업데이트가 묻지도 않고 재시작하는 것
 import cooldown_remote  # noqa: E402
 import cooldown_stats  # noqa: E402
@@ -240,9 +239,6 @@ class Label:
     PING = "클로드 모닝 스타터"
     PING_ON = "정한 시각에 자동으로 시작"
     PING_NOW = "지금 시작"
-    PHONE = "폰 앱"
-    PUSH = "폰에 사용량 보내기"
-    PAIR = "폰 연결하기…"
     REMOTE = "폰·웹에서 이 PC 쓰기"
     REMOTE_ON = "폰·웹에서 이 PC 에 세션 열기"
     REMOTE_DIR = "세션 열 폴더 정하기…"
@@ -424,8 +420,7 @@ def save_state(state: dict) -> None:
 
 
 def export(usage: Usage) -> None:
-    """다른 도구(Rainmeter, 폰 업로더 등)가 읽어가는 파일.
-    cooldown_agent.py 와 같은 스키마여야 한다 — Usage.as_dict() 로 통일."""
+    """다른 도구(Rainmeter 등)가 읽어가는 파일. 형태는 Usage.as_dict() 한 곳에서 정한다."""
     try:
         with open(EXPORT_PATH, "w", encoding="utf-8") as f:
             json.dump(usage.as_dict(), f, ensure_ascii=False)
@@ -910,7 +905,7 @@ class App:
         self._topmost_now: bool | None = None
         self._behind = False    # 전체화면 앞에서 물러나 있는 중인가
         self._panels: list[tk.Toplevel] = []  # 열려 있는 팝업들 (한 번에 하나만 둔다)
-        # 메인 화면(사용량 세부 + 모든 설정) — 팝업과 따로 센다. 팝업(폰 연결·로그인)을
+        # 메인 화면(사용량 세부 + 모든 설정) — 팝업과 따로 센다. 팝업(시각 설정·로그인)을
         # 메인 화면 위에 열어도 메인 화면은 안 닫힌다(`_close_panels` 는 팝업만 닫는다).
         self.main = MainScreen(self, sys.modules[__name__])
         self._autostart_locked = False  # 시작 폴더에 못 쓰는 PC — 메인 화면이 스위치를 잠근다
@@ -952,12 +947,6 @@ class App:
         self._auth_busy = False
         self._auth_at = float("-inf")  # 마지막으로 물은 때 (monotonic)
         self._auth_logged_in: bool | None = None
-
-        # 폰으로 보내기 — 조회에 성공할 때마다 퍼센트만 릴레이 서버로 올린다
-        self.push_cfg = cooldown_push.load_cfg()
-        self.push_out: queue.Queue = queue.Queue()
-        self._push_busy = False
-        self.push_error = ""  # 마지막 전송 실패 사유 (성공하면 비운다)
 
         # 원격 대기 — 폰·웹에서 이 PC 에 새 세션을 열려면 `claude rc` 가 상주해야 한다.
         # 그러자고 검은 창을 하루 종일 켜 둘 까닭이 없어서 위젯이 대신 들고 있는다.
@@ -1305,7 +1294,6 @@ class App:
         self.var_skin = tk.StringVar(self.root, self.skin.key)
         self.var_theme = tk.StringVar(self.root, self.state["theme"])
         self.var_ping = tk.BooleanVar(self.root, bool(self.ping_cfg.get("enabled")))
-        self.var_push = tk.BooleanVar(self.root, bool(self.push_cfg.get("enabled")))
         self.var_remote = tk.BooleanVar(self.root, bool(self.remote_cfg.get("enabled")))
         # [업데이트 대기]
         self.var_auto_update = tk.BooleanVar(
@@ -2016,12 +2004,6 @@ class App:
             self._auth_busy = False
             self._auth_logged_in = logged_in
             self._on_expiry()
-
-        while True:
-            try:
-                self.push_error = self.push_out.get_nowait()
-            except queue.Empty:
-                break
 
     @staticmethod
     def _stamp(usage: Usage) -> str:
@@ -3011,7 +2993,6 @@ class App:
         self._reassert_dock()
         export(usage)
         cooldown_stats.record(usage)  # 통계용 기록 (값이 그대로면 안 쌓인다)
-        self._start_push(usage)
 
         self.tray.icon = draw_icon(usage.main.pct)
         self.tray.title = self._tray_text(usage)[:127]
@@ -3542,140 +3523,6 @@ class App:
             ok, msg = self.remote.start(picked)
             self.remote_error = "" if ok else cooldown_remote.friendly_error(msg)
             self._apply_notice()
-
-    # -------------------------------------------------- 폰으로 보내기
-    def toggle_push(self):
-        self.push_cfg["enabled"] = not self.push_cfg.get("enabled")
-        cooldown_push.save_cfg(self.push_cfg)
-        self.var_push.set(bool(self.push_cfg["enabled"]))
-        if self.push_cfg["enabled"] and self.last_usage is not None:
-            self._start_push(self.last_usage)  # 켜자마자 한 번 올려 폰이 바로 받게
-
-    def _start_push(self, usage: Usage) -> None:
-        """퍼센트만 릴레이 서버로. 네트워크는 별도 스레드 — Tk 를 붙잡으면 위젯이 언다.
-        폰은 5시간 값이 둘 다 비면 한도 없음으로 읽으므로, 아직 모를 때는 올리지 않는다."""
-        if usage.unsure or self._push_busy or not cooldown_push.ready(self.push_cfg):
-            return
-        self._push_busy = True
-
-        def worker():
-            try:
-                cooldown_push.push(usage, self.push_cfg)
-                self.push_out.put("")
-            except Exception as e:  # noqa: BLE001
-                self.push_out.put(str(e) or "전송 실패")
-            finally:
-                self._push_busy = False
-
-        threading.Thread(target=worker, daemon=True).start()
-
-    def open_phone_link(self):
-        """폰 연결 — 서버 주소를 넣고, 폰 앱이 찍을 QR 을 본다."""
-        try:
-            top, body = self._open_panel("폰 연결", click_away=False)
-            wrap = tk.Frame(body, bg=P.bg)
-            wrap.pack(fill="both", expand=True, padx=PANEL_PAD, pady=(4, PANEL_PAD))
-            width = 300
-
-            row = tk.Frame(wrap, bg=P.bg)
-            row.pack(fill="x")
-            tk.Label(
-                row, text="서버 주소", bg=P.bg, fg=P.label, font=(KR, 9)
-            ).pack(side="left", padx=(0, 8))
-            entry = tk.Entry(
-                row,
-                bg=P.track,
-                fg=P.title,
-                insertbackground=P.title,
-                relief="flat",
-                highlightthickness=0,
-                font=(NUM, 9),
-            )
-            entry.pack(side="left", fill="x", expand=True, ipady=4)
-            entry.insert(0, self.push_cfg.get("url") or "")
-
-            hold = tk.Frame(wrap, bg=P.bg)  # QR 또는 안내가 들어가는 자리
-            hold.pack(fill="x", pady=(12, 0))
-
-            state = tk.Label(wrap, text="", bg=P.bg, fg=P.faint, font=(KR, 8), anchor="w")
-            state.pack(fill="x", pady=(10, 0))
-
-            def render():
-                for child in hold.winfo_children():
-                    child.destroy()
-                uri = cooldown_push.pair_uri(self.push_cfg)
-                img = cooldown_push.qr_image(uri)
-                if img is not None:
-                    photo = ImageTk.PhotoImage(img)
-                    lbl = tk.Label(hold, image=photo, bg=P.bg, bd=0)
-                    lbl.image = photo  # 참조를 잡아 두지 않으면 지워져 빈칸이 된다
-                    lbl.pack()
-                    tk.Label(
-                        hold, text="폰 앱에서 QR 스캔", bg=P.bg, fg=P.sub, font=(KR, 9)
-                    ).pack(pady=(8, 0))
-                elif uri:
-                    # qrcode 가 없어 그림을 못 만든다 — 폰에 손으로 넣을 값을 보여 준다
-                    tk.Label(
-                        hold,
-                        text=cooldown_push.read_url(self.push_cfg),
-                        bg=P.bg,
-                        fg=P.sub,
-                        font=(NUM, 8),
-                        wraplength=width - PANEL_PAD * 2,
-                        justify="left",
-                    ).pack(anchor="w")
-                else:
-                    tk.Label(
-                        hold,
-                        text="주소를 넣으면 QR 이 나와요.",
-                        bg=P.bg,
-                        fg=P.faint,
-                        font=(KR, 9),
-                    ).pack(anchor="w")
-
-                when = cooldown_push.last_ok_at(self.push_cfg)
-                if self.push_error:
-                    state.config(text=f"마지막 전송 실패 · {self.push_error}", fg=P.red)
-                elif when:
-                    state.config(text=f"마지막 전송  {self._friendly_time(when)}", fg=P.faint)
-                else:
-                    state.config(text="아직 보낸 적이 없어요.", fg=P.faint)
-                self._refit_panel(top, width)
-
-            def save():
-                url = cooldown_push.normalize_url(entry.get())
-                entry.delete(0, "end")
-                entry.insert(0, url)
-                self.push_cfg["url"] = url
-                # 주소를 넣었다는 건 보내겠다는 뜻이다 — 체크박스를 따로 켜게 하지 않는다
-                self.push_cfg["enabled"] = bool(url)
-                cooldown_push.save_cfg(self.push_cfg)
-                self.var_push.set(bool(self.push_cfg["enabled"]))
-                render()
-                if self.last_usage is not None:
-                    self._start_push(self.last_usage)
-
-            def regen():
-                self.push_cfg["key"] = cooldown_push.new_key()
-                self.push_cfg["last_ok"] = ""
-                cooldown_push.save_cfg(self.push_cfg)
-                self.push_error = ""
-                render()
-                if self.last_usage is not None:
-                    self._start_push(self.last_usage)
-
-            entry.bind("<Return>", lambda _e: save())
-
-            buttons = tk.Frame(wrap, bg=P.bg)
-            buttons.pack(fill="x", pady=(14, 0))
-            self._themed_button(buttons, "저장", save, primary=True).pack(side="right")
-            self._themed_button(buttons, "키 바꾸기", regen).pack(side="right", padx=(0, 8))
-
-            render()
-            self._finalize_panel(top, width)
-            entry.focus_set()
-        except Exception:  # noqa: BLE001
-            pass
 
     # -------------------------------------------------- 로그인 상태
     def open_login(self):
@@ -4504,7 +4351,7 @@ class App:
 
         새 팝업을 열면 먼저 떠 있던 팝업은 닫는다(한 번에 하나). `click_away` 가 참이면
         팝업 밖(위젯·바탕화면·다른 앱)을 누르면 저절로 닫힌다 — 읽기 전용 팝업용.
-        편집 팝업(시각 설정·폰 연결)은 타이핑 중 사라지지 않게 False 로 연다."""
+        편집 팝업(시각 설정)은 타이핑 중 사라지지 않게 False 로 연다."""
         self._close_panels()
         top = tk.Toplevel(self.root)
         top.withdraw()
@@ -4558,7 +4405,7 @@ class App:
         """내용을 다 채운 뒤 크기를 재고 위젯 옆에 띄운다."""
         top.update_idletasks()
         height = top.winfo_reqheight()
-        # 메인 화면에서 연 팝업(폰 연결·로그인)은 메인 화면 위에 띄운다
+        # 메인 화면에서 연 팝업(시각 설정·로그인)은 메인 화면 위에 띄운다
         ax, ay = self.main.anchor() or (self.root.winfo_x(), self.root.winfo_y())
         x, y = clamp_to_screen(ax + 28, ay + 28, width, height)
         top.geometry(f"{width}x{height}+{x}+{y}")

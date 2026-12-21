@@ -65,7 +65,6 @@ HIDDEN = [
     "cooldown_env",  # 자식에게 줄 환경변수 (내 PyInstaller 자국 걷어내기)
     "cooldown_ping",  # 자동 핑(모닝 스타터) 로직
     "cooldown_login",  # 로그인 상태 확인·잇기
-    "cooldown_push",  # 폰으로 보내기 (릴레이 업로드)
     "cooldown_remote",  # 클로드 코드 원격 대기 (claude rc 상주)
     "cooldown_cli",  # 클로드 코드(npm) 새 버전 받기
     "cooldown_api",  # API 키로 부른 것의 비용(다른 프로그램이 남긴 기록)
@@ -79,7 +78,6 @@ HIDDEN = [
     "cooldown_dino",  # 공룡 점프 규칙·그림표 (클로디를 아주 오래 꾹)
     "cooldown_dino_view",  # 공룡 점프 판 그리기
     "cooldown_main",  # 메인 화면(사용량 세부 + 모든 설정). 앱이 import 하지만 명시해 확실히
-    "qrcode",  # 폰 연결 QR. 함수 안에서 늦게 import 해 PyInstaller 가 못 찾는다
     "pystray._win32",
     "win32com.client",
 ]

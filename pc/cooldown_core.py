@@ -125,13 +125,8 @@ class Usage:
         """주인공 한도. 한 개짜리 표시(트레이 숫자·캐릭터 기분)가 보는 값."""
         return self.week if self.no_five else self.five
 
-    @property
-    def unsure(self) -> bool:
-        """5시간 값이 없는데 한도 없음인지도 아직 모른다. 폰에는 둘 다 null 이 한도 없음이라 안 올린다."""
-        return self.five.pct is None and not self.no_five
-
     def as_dict(self) -> dict:
-        """에이전트가 서버로 올리거나 파일로 저장할 때 쓰는 평평한 형태.
+        """파일로 저장할 때 쓰는 평평한 형태.
         토큰이나 원본은 절대 넣지 않는다."""
         return {
             "five_hour_pct": self.five.pct,
