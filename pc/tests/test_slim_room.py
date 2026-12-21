@@ -1,4 +1,5 @@
-"""넓은 바(5시간 한도가 없거나 모델 이름이 길 때)와 좁은 바: 바 캐릭터와 번갈아 칸(모델별 글자·알림)이 서로 안 겹치고 글자가 안 잘린다.
+"""넓은 바(모델 이름이 길 때)와 좁은 바: 바 캐릭터와 번갈아 칸(모델별 글자·알림)이 서로 안 겹치고 글자가 안 잘린다.
+5시간 한도가 없는 넓은 바는 주간 칸 오른쪽이 한도가 있을 때와 px 까지 같다.
 
 캐릭터 그림은 바에 들어가는 가장 넓은 것과 좁은 것을 섞어, 움직임마다 자리를 잰다.
 """
@@ -63,34 +64,77 @@ def test_longest_text_is_read_to_the_end(tkroot, packdir, monkeypatch, h, name):
     assert skin.c.coords(skin._slot_win)[0] <= skin.width - slim.EDGE_R
 
 
+def right_side(skin):
+    """주간 칸부터 오른쪽의 모든 자리 (주간 칸 끝에서 잰 px)."""
+    end = skin.week.x + skin.week.w
+    ch = skin.claudi
+    if skin.buddy_name:
+        spot = (ch.x0 - end, ch.x1 - end, ch.y0, ch.y1, ch.home_x - end, ch.height, ch.max_w, ch._wide(), ch.fenced)
+    else:
+        spot = (ch.cx - end,)
+    slot = skin.c.coords(skin._slot_win)
+    dot = skin.status_spot()
+    return {"주간 칸": skin.week.w, "폭": skin.width - end, "캐릭터": spot,
+            "글자 칸": (skin.right_w, slot[0] - end, slot[1]), "점": (dot[0] - end, dot[1])}
+
+
 @pytest.mark.parametrize("name", [CHAR, None])
 @pytest.mark.parametrize("h", HEIGHTS)
-def test_no_five_text_room_follows_model(tkroot, packdir, monkeypatch, h, name):  # noqa: F811
-    """5시간 한도가 없는 바: 글자 칸은 `이름 100%` 만큼이고, 퍼센트·알림·첫 값으로는 폭이 안 변한다."""
+@pytest.mark.parametrize("model", ["Fable", "Claude Opus"])
+def test_no_five_right_side_is_the_same(tkroot, packdir, monkeypatch, h, name, model):  # noqa: F811
+    """5시간 한도가 없는 바는 5시간 칸과 그 틈만 없다. 나머지는 한도가 있을 때와 똑같다 (12-21 사용자)."""
+    packdir["name"] = name
+    monkeypatch.setattr(slim.SlimSkin, "no_five", False, raising=False)
+    full, _ = build(tkroot, monkeypatch, h=h, scoped=[(model, 21.0)])
+    monkeypatch.setattr(slim.SlimSkin, "no_five", True, raising=False)
+    gone, _ = build(tkroot, monkeypatch, h=h, scoped=[(model, 21.0)])
+    assert right_side(gone) == right_side(full)
+    assert gone.week.x == full.five.x and full.width - gone.width == full.week.x - full.five.x
+
+
+@pytest.mark.parametrize("name", [CHAR, None])
+@pytest.mark.parametrize("model", ["Fable", "Claude Opus"])
+def test_no_five_width_never_moves_with_percent(tkroot, packdir, monkeypatch, name, model):  # noqa: F811
     from cooldown_core import Limit, Usage
     packdir["name"] = name
     monkeypatch.setattr(slim.SlimSkin, "no_five", True, raising=False)
-    skin, _ = build(tkroot, monkeypatch, h=h, scoped=[("Fable", 21.0)])
-    full = skin.f_small.measure("Fable 100%")
-    left = skin.width - slim.EDGE_R - full if name else skin.width - slim.PAD_R - full
-    before = skin.buddy_box[2] if name else skin.week.x + skin.week.w + slim.MGAP
-    assert 0 < left - before <= 6                            # 캐릭터 자리와 글자 사이에 빈 띠가 없다
-    width = skin.width
-    assert width < slim.SlimSkin.width                       # 5시간 칸이 있을 때보다 좁다
+    skin, _ = build(tkroot, monkeypatch, scoped=[(model, 21.0)])
     for pct in (0.0, 9.0, 79.0, 80.0, 100.0):
-        assert not skin.fit(Usage(Limit("5시간"), Limit("주간"), [Limit("Fable", pct, None)]))
-        assert build(tkroot, monkeypatch, h=h, scoped=[("Fable", pct)])[0].width == width
-    empty, _ = build(tkroot, monkeypatch, h=h)               # 아직 값이 없을 때 (불러오는 중)
-    assert abs(empty.width - width) <= 2 and empty.right_w > empty.f_small.measure(slim.LOADING)
-    assert skin.fit(Usage(Limit("5시간"), Limit("주간"), [Limit("Claude Opus", 5.0, None)]))
-    longer, _ = build(tkroot, monkeypatch, h=h, scoped=[("Fable", 9.0), ("Claude Opus", 5.0)])
-    assert longer.right_w == longer.f_small.measure("Claude Opus 100%") + 1
+        assert not skin.fit(Usage(Limit("5시간"), Limit("주간"), [Limit(model, pct, None)]))
+        assert build(tkroot, monkeypatch, scoped=[(model, pct)])[0].width == skin.width
+    if model == "Fable":                                     # 아직 값이 없을 때(불러오는 중)와도 같다
+        assert build(tkroot, monkeypatch)[0].width == skin.width
+
+
+@pytest.mark.parametrize("name", [CHAR, None])
+@pytest.mark.parametrize("h", HEIGHTS)
+def test_no_five_text_is_read_whole(tkroot, packdir, monkeypatch, h, name):  # noqa: F811
+    """`Fable 21%` 는 칸에 그대로 들어가고, 몇 px 넘치는 `Fable 100%`·`불러오는 중` 은 훑어서 끝까지 보인다."""
+    packdir["name"] = name
+    monkeypatch.setattr(slim.SlimSkin, "no_five", True, raising=False)
+    skin, usage = build(tkroot, monkeypatch, h=h, scoped=[("Fable", 21.0)])
+    assert skin.slot.itemcget(skin.model, "text") == slim.LOADING
+    assert skin._slot_moves() and skin.slot.coords(skin.model)[0] == 0   # 첫 글자부터 보이며 훑는다
+    for pct in (21.0, 100.0):
+        usage.scoped[0].pct = pct
+        skin.show(usage, "03:07")
+        skin._slot_cancel()
+        skin._slot_commit()
+        text = f"Fable {pct:.0f}%"
+        wide = skin.f_small.measure(text)
+        assert skin.slot.itemcget(skin.model, "text") == text
+        assert skin._slot_pan == max(0, wide - skin.right_w) and (pct == 100.0 or skin._slot_pan == 0)
+        skin._slot_paint(dx=-skin._slot_pan)
+        assert skin.slot.coords(skin.model)[0] + (wide if skin._slot_pan else 0) == skin.right_w
+    if name:                                                 # 글자는 집 자리 오른쪽에서만 보인다
+        assert slot_left(skin) > skin.claudi.home_x
 
 
 @pytest.mark.parametrize("h, mood", [(40, "보통"), (48, "여유"), (48, "허둥"), (72, "보통")])
 def test_character_never_reaches_text(tkroot, packdir, monkeypatch, h, mood):  # noqa: F811
     random.seed(h)
-    skin = make(tkroot, monkeypatch, h).skin
+    monkeypatch.setattr(slim.SlimSkin, "no_five", True, raising=False)
+    skin, _ = build(tkroot, monkeypatch, h=h, scoped=[("Claude Opus", 5.0)])
     b, left = skin.claudi, slot_left(skin)
     t = [1000.0]
     b.now = lambda: t[0]
@@ -121,7 +165,8 @@ def test_character_never_reaches_text(tkroot, packdir, monkeypatch, h, mood):  #
 
 
 def test_dropped_on_text_runs_home_without_jump(tkroot, packdir, monkeypatch):  # noqa: F811
-    b = make(tkroot, monkeypatch).skin.claudi
+    b = build(tkroot, monkeypatch, scoped=[("Claude Opus", 5.0)])[0].claudi
+    assert b.fenced
     t = [1000.0]
     b.now = lambda: t[0]
     b._last, b.pointer = t[0], lambda: (9999, 9999)

@@ -223,10 +223,10 @@ def test_period_ignored_elsewhere(tkroot, packdir, key, name):  # noqa: F811
 
 @pytest.mark.parametrize("sec", slim.SCOPED_EVERY)
 def test_no_five_bar_always_shows(tkroot, packdir, monkeypatch, sec):  # noqa: F811
-    """5시간 한도가 없는 넓은 바는 캐릭터와 글자 자리가 따로라, 무엇을 골라 뒀든 글자가 늘 떠 있다 (12-21)."""
+    """5시간 한도가 없는 넓은 바는 무엇을 골라 뒀든 글자가 늘 떠 있다 (12-21)."""
     monkeypatch.setattr(slim.SlimSkin, "no_five", True, raising=False)
     bar = Bar(tkroot, "slim")
-    assert not bar.skin.scoped_tunable() and bar.skin.claudi.fenced
+    assert not bar.skin.scoped_tunable()
     _pick(bar, sec, ("Fable", 10.0))
     assert set(bar.run(600)) == {"Fable 10%"}
     bar.feed(("Fable", 12.0))
