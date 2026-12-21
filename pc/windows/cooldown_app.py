@@ -163,7 +163,7 @@ def install_crash_log() -> None:
     sys.excepthook = on_uncaught
     threading.excepthook = on_thread_error
     # quit() 은 os._exit 로 끝내므로 여기까지 오면 '메뉴로 끝낸 게 아닌' 종료다
-    atexit.register(lambda: applog("종료 — 인터프리터 정리"))
+    atexit.register(lambda: applog("종료: 인터프리터 정리"))
 
 
 WARN_AT = 80  # 한도가 이 % 를 넘으면 알림
@@ -1157,7 +1157,7 @@ class App:
                 if getattr(self, "_pack_sig", None) is None:
                     self._pack_sig = sig
                 elif sig != self._pack_sig:
-                    applog("바 캐릭터 폴더가 바뀜 — 다시 그림")
+                    applog("바 캐릭터 폴더가 바뀜, 다시 그림")
                     self.reload_pack()
         except Exception:  # noqa: BLE001  지켜보기 하나 때문에 앱이 서면 안 된다
             pass
@@ -1173,7 +1173,7 @@ class App:
         if getattr(self, "_restarting", False) or not self.alive:
             return
         self._restarting = True
-        applog("다시 시작 — 앱 설정")
+        applog("다시 시작: 앱 설정")
         self._remember_spot()
         save_state(self.state)
         exe, args, cwd = launch_command()
@@ -1186,7 +1186,7 @@ class App:
             proc = subprocess.Popen(argv, cwd=cwd, env=cooldown_env.clean_env(), close_fds=True,
                                     creationflags=cooldown_selfupdate._DETACHED)
         except OSError as e:
-            applog(f"다시 시작 실패 — 못 띄움 {e}")
+            applog(f"다시 시작 실패: 못 띄움 {e}")
             already_running()  # 놓았던 뮤텍스를 다시 잡는다
             self._restarting = False
             return
@@ -1199,7 +1199,7 @@ class App:
                     if already_running():  # 늦게라도 떴다
                         self.quit("다시 시작 (늦게 뜸)")
                     else:
-                        applog("다시 시작 실패 — 새 것이 안 뜸")
+                        applog("다시 시작 실패: 새 것이 안 뜸")
                         self._restarting = False
                 self.commands.put(failed)
 
@@ -1329,7 +1329,7 @@ class App:
         return _Tray(
             "claude_cooldown",
             draw_icon(None),
-            "클로드 쿨다운 — 불러오는 중",
+            "클로드 쿨다운: 불러오는 중",
             menu=M(
                 # default=True — 아이콘을 클릭(더블클릭 포함)하면 이게 실행된다
                 I(Label.MAIN, tk_(self.open_main), default=True),
@@ -1848,7 +1848,7 @@ class App:
             self.tray.stop()
         except Exception:  # noqa: BLE001
             pass
-        applog(f"종료 — {why}")
+        applog(f"종료: {why}")
         # ★ 원격 대기(claude rc)는 **일부러 안 끈다.** 폰에서 열어 둔 세션이 돌고 있을 수
         #   있어서, 위젯을 닫았다고 그걸 죽이면 사고다. 앱을 다시 켜면 PID 파일을 보고
         #   그 놈을 이어받는다(`Remote.adopt`). 끄는 것은 메뉴에서 사람이 정한다.
@@ -2081,7 +2081,7 @@ class App:
                 self.root.attributes("-topmost", want)
             if behind != self._behind:
                 self._behind = behind
-                applog("전체화면 — 물러남" if behind else "전체화면 끝 — 돌아옴")
+                applog("전체화면: 물러남" if behind else "전체화면 끝: 돌아옴")
                 if behind:
                     # ★ '항상 위'를 내리는 것만으로는 모자란다 — 방금 위젯을 눌렀다면
                     #   그 자리에서 여전히 영상 위에 있다. 한 번 **맨 뒤로 내린다.**
@@ -2159,10 +2159,10 @@ class App:
         try:
             done, kept = cooldown_selfupdate.cleanup()
             if done or kept:
-                applog("옛 버전 폴더 정리 — 지움 " + (", ".join(done) or "없음")
+                applog("옛 버전 폴더 정리: 지움 " + (", ".join(done) or "없음")
                        + (" · 못 지움 " + ", ".join(kept) if kept else ""))
         except Exception as e:  # noqa: BLE001
-            applog(f"옛 버전 폴더 정리 실패 — {type(e).__name__}: {e}")
+            applog(f"옛 버전 폴더 정리 실패: {type(e).__name__}: {e}")
 
     def _newver_turn(self, now: float, selfup: bool) -> float:
         """감시 한 차례: 물을 때면 묻고, 받을 것이 있으면 받는다. 다음 차례까지 쉴 초를 준다."""
@@ -2176,7 +2176,7 @@ class App:
         try:
             self._selfupd_step(self._newver_rel, selfup, now)
         except Exception as e:  # noqa: BLE001 — 한 번 어긋나도 감시는 이어 간다
-            applog(f"쿨다운 업데이트 오류 — {type(e).__name__}: {e}")
+            applog(f"쿨다운 업데이트 오류: {type(e).__name__}: {e}")
         return 30.0
 
     def _ask_release(self, now: float) -> None:
@@ -2191,7 +2191,7 @@ class App:
         self._latest_at = now
         self._latest_fail = got is None
         if got is None:
-            applog(f"쿨다운 새 버전 확인 실패 — {why or '모름'}")
+            applog(f"쿨다운 새 버전 확인 실패: {why or '모름'}")
         else:
             old = self._newver_rel
             if old is not None and old.version != got.version and "실패" in self._selfupd_state:
@@ -2203,7 +2203,7 @@ class App:
         pending = newer and not rel.url
         if pending and not self._latest_pending:
             self._pending_since = now
-            applog(f"쿨다운 {rel.version} 파일 준비 중 — 릴리스에 zip 이 아직 없음")
+            applog(f"쿨다운 {rel.version} 파일 준비 중, 릴리스에 zip 이 아직 없음")
         self._latest_pending = pending
         self.newver_out.put(rel.version if newer and not pending else None)
         if pending:
@@ -2238,9 +2238,9 @@ class App:
                 self._selfupd_state, self._selfupd_why = "받기 실패", why
                 self._selfupd_now = False
                 self._selfupd_retry = now + cooldown_newver.CHECK_EVERY
-                applog(f"쿨다운 {rel.version} 받기 실패 — {why}")
+                applog(f"쿨다운 {rel.version} 받기 실패: {why}")
                 return
-            applog(f"쿨다운 {rel.version} 받아 둠 — {os.path.dirname(exe)}")
+            applog(f"쿨다운 {rel.version} 받아 둠: {os.path.dirname(exe)}")
         if self._selfupd_state != "바꿔 켜기 실패":
             self._selfupd_state, self._selfupd_why = "받아 둠", ""
         if want_now:
@@ -2285,7 +2285,7 @@ class App:
             return  # 메인 화면을 보는 중 — 다음 차례에
         self._selfupd_now = False
         self._selfupd_state = "바꿔 켜는 중"
-        applog(f"쿨다운 {ver} 로 바꿔 켬 — {'지금 업데이트' if forced else '자리 빔'}")
+        applog(f"쿨다운 {ver} 로 바꿔 켬 ({'지금 업데이트' if forced else '자리 빔'})")
         self._remember_spot()
         save_state(self.state)
         release_mutex()
@@ -2310,7 +2310,7 @@ class App:
             return
         self._selfupd_state, self._selfupd_why = "바꿔 켜기 실패", why
         self._selfupd_failed = ver
-        applog(f"쿨다운 {ver} 로 바꿔 켜기 실패 — {why}")
+        applog(f"쿨다운 {ver} 로 바꿔 켜기 실패: {why}")
 
     def _on_new_version(self, ver: str | None) -> None:
         """메뉴 맨 위 항목을 세우고, **버전마다 한 번** 트레이로 알린다.
@@ -2421,7 +2421,7 @@ class App:
             #   몇 초 걸리므로 화면 차례가 아니라 이 작업 스레드에서만 부른다.
             still, why = cooldown_update.safe_now(deep=True)
             if not still:
-                applog(f"업데이트 자동 적용 접음 — {why}")
+                applog(f"업데이트 자동 적용 접음: {why}")
                 self.update_done.put((True, True, "", target))  # 조용히 물러난다
                 return
             ok, detail = False, ""
@@ -2489,7 +2489,7 @@ class App:
     def _on_update_done(self, auto: bool, ok: bool, detail: str, target: str) -> None:
         self._update_busy = False
         if detail:
-            applog(f"업데이트 {'자동 ' if auto else ''}적용 — {target} — {detail}")
+            applog(f"업데이트 {'자동 ' if auto else ''}적용: {target} · {detail}")
             # ★ **자동은 성공만 알린다.** 자리를 비운 사이에 실패해서 뜬 오류 알림은
             #   돌아와 볼 때 할 일이 없는 잔소리다 — 어차피 30분 뒤에 다시 한다.
             #   실패는 로그(`~/.claude_cooldown_app.log`)에만 남는다.
@@ -2508,7 +2508,7 @@ class App:
             n = self._update_tries.get(target, 0) + 1
             self._update_tries[target] = n
             if not ok and n >= AUTO_TRIES:
-                applog(f"업데이트 자동 적용 그만둠 — {target} (이제 사람이 눌러야 함)")
+                applog(f"업데이트 자동 적용 그만둠: {target} (이제 사람이 눌러야 함)")
         if not ok and not auto:
             messagebox.showwarning(
                 "클로드 쿨다운", detail or "적용하지 못했습니다", parent=self.root
@@ -2599,15 +2599,15 @@ class App:
                 if res is not None:
                     self.leftover_out.put(res)
             except Exception as e:  # noqa: BLE001  못 봤으면 다음 차례에 다시
-                applog(f"남은 식구 보기 오류 — {e}")
+                applog(f"남은 식구 보기 오류: {e}")
             time.sleep(FAMILY_EVERY)
 
     def _on_leftover(self, res: cooldown_leftover.Result) -> None:
         names = " · ".join(res.names[:4])
         applog(
-            f"클로드 안 켜짐 풀기 — {res.why} — 남은 것 {names}"
-            + (f" — 안 죽은 것 {' · '.join(res.stuck)}" if res.stuck else "")
-            + f" — {'다시 켜짐' if res.ok else '안 켜짐'}"
+            f"클로드 안 켜짐 풀기: {res.why} · 남은 것 {names}"
+            + (f" · 안 죽은 것 {' · '.join(res.stuck)}" if res.stuck else "")
+            + f" · {'다시 켜짐' if res.ok else '안 켜짐'}"
         )
         if res.ok:
             self.tray.notify(
@@ -2642,7 +2642,7 @@ class App:
             try:
                 c = cooldown_cli.check()
                 if c.skip != said and c.skip not in ("", "npm 에 못 물어봄"):
-                    applog(f"클로드 코드 새 버전 받기 안 함 — {c.skip}")
+                    applog(f"클로드 코드 새 버전 받기 안 함: {c.skip}")
                 said = c.skip
                 if c.behind:
                     n = self._cli_tries.get(c.latest, 0)
@@ -2654,13 +2654,13 @@ class App:
                             # 전에 옆으로 치워 둔 옛 버전 폴더 중 이제 놓인 것을 지운다
                             gone = cooldown_cli.sweep()
                             if gone:
-                                applog(f"클로드 코드 옛 버전 폴더 지움 — {gone}개")
+                                applog(f"클로드 코드 옛 버전 폴더 지움: {gone}개")
             except Exception as e:  # noqa: BLE001  못 했으면 다음 차례에 다시
-                applog(f"클로드 코드 새 버전 받기 오류 — {e}")
+                applog(f"클로드 코드 새 버전 받기 오류: {e}")
             time.sleep(CLI_EVERY)
 
     def _on_cli(self, ok: bool, was: str, new: str, detail: str, tries: int) -> None:
-        applog(f"클로드 코드 새 버전 {'받음' if ok else '못 받음'} — {was} → {new} — {detail}")
+        applog(f"클로드 코드 새 버전 {'받음' if ok else '못 받음'}: {was} → {new} · {detail}")
         if ok:
             # ★ 성공만 알린다(업데이트 자동 적용과 같은 결). 실패는 30분 뒤 다시 하고,
             #   `CLI_TRIES` 번 다 안 되면 로그에만 남는다.
@@ -2701,7 +2701,7 @@ class App:
             if key not in self._reboot_warned:
                 self.tray.notify(
                     f"{pending.line}\n"
-                    f"{pending.when} — 돌던 작업이 통째로 날아갑니다.\n"
+                    f"{pending.when}. 돌던 작업이 통째로 날아갑니다.\n"
                     "편할 때 직접 재시작해 두세요.",
                     "클로드 쿨다운",
                 )
@@ -2817,14 +2817,14 @@ class App:
         warned[kind] = today
         self.state["login_warned"] = warned
         save_state(self.state)
-        applog(f"로그인 알림 — {line}")
+        applog(f"로그인 알림: {line}")
         self._tray_say(f"{line}\n우클릭 > {Label.RELOGIN}")
 
     def relogin(self) -> None:
         """`클로드 다시 로그인` — 장기 토큰을 뺀 파워셸 창에 `claude auth login` 을 띄운다.
         로그인은 사람이 브라우저에서 한다. 끝나면 `_expiry_tick` 이 1분 안에 알아챈다."""
         if cooldown_login.open_login_console():
-            applog("클로드 다시 로그인 — 로그인 창 열기")
+            applog("클로드 다시 로그인: 로그인 창 열기")
             self._watch_connect()
         else:
             self.install_cli()
@@ -2833,10 +2833,10 @@ class App:
         """`설치하고 로그인` — 처음 쓰는 PC. 파워셸 창에서 공식 설치기 → `auth login` 까지.
         끝나면 자격 파일이 생기고 `_tick` 이 1분 안에 알아채 조회를 다시 한다."""
         if cooldown_login.open_install_console():
-            applog("클로드 코드 설치 — 설치 창 열기")
+            applog("클로드 코드 설치: 설치 창 열기")
             self._watch_connect()
         else:
-            applog("클로드 코드 설치 — 설치 창을 못 엶")
+            applog("클로드 코드 설치: 설치 창을 못 엶")
             self._tray_say(
                 "설치 창을 못 열었어요.\n파워셸에서 irm https://claude.ai/install.ps1 | iex 실행 뒤 "
                 "claude auth login"
@@ -2875,7 +2875,7 @@ class App:
                 self._revive_fails = 0
                 self._auth_logged_in = None
                 self._expiry = cooldown_login.expiry()
-                applog("클로드 코드 연결됨 — 로그인 창에서 로그인 마침")
+                applog("클로드 코드 연결됨: 로그인 창에서 로그인 마침")
                 self._tray_say("클로드 코드와 연결됐어요")
                 self.poller.refresh_now()
                 self._on_expiry()
@@ -3081,7 +3081,7 @@ class App:
         self._sync_status()  # 상태 점을 빨강으로 (붉은 바탕에 맞춰 자리도 다시)
         self.tray.icon = draw_icon(None)
         detail = f"{type(err).__name__}: {err}" if not str(err) else text
-        self.tray.title = f"클로드 쿨다운 — {detail}"[:127]
+        self.tray.title = f"클로드 쿨다운: {detail}"[:127]
 
     # -------------------------------------------------- 로그인(토큰) 잇기
     # 위젯이 쓰는 accessToken 은 **발급 8시간 뒤 만료**되고, 새로 발급할 수 있는 건
@@ -3417,7 +3417,7 @@ class App:
             #   띄운다(아래로 내려간다). 이걸 실패로 세면 세 번 만에 스스로 꺼져 폰에서
             #   세션을 못 연다 — 2026-08-14 새벽에 업데이트 자동 적용이 `claude.exe` 를
             #   싹 죽이는 바람에 그렇게 꺼졌다(그쪽도 고쳤다: cooldown_update.PKG_MARK).
-            applog("원격 대기 끊김 — 다시 띄움")
+            applog("원격 대기 끊김, 다시 띄움")
             self.remote_error = ""
         elif why:
             self._remote_fails += 1
@@ -3489,7 +3489,7 @@ class App:
         if not ok:
             # 까닭 하나에 한 번만 적는다 — '12분 전까지 작업 중' 처럼 숫자가 바뀌어도 같은 일이다
             if self._rc_refresh_said != why:
-                applog(f"원격 대기 새로 띄우기 미룸 — {why} — {block}")
+                applog(f"원격 대기 새로 띄우기 미룸: {why} · {block}")
                 self._rc_refresh_said = why
             return
         # 재는 사이에 사람이 끄거나 다른 것으로 바뀌었으면 손대지 않는다
@@ -3502,7 +3502,7 @@ class App:
         self.remote.stop()
         started, msg = self.remote.start(self.remote_cfg["folder"])
         self._rc_refresh_said = ""
-        applog(f"원격 대기 새로 띄움 — {why}" + ("" if started else f" — 실패 {msg}"))
+        applog(f"원격 대기 새로 띄움: {why}" + ("" if started else f" (실패: {msg})"))
         if not started:
             self._remote_fails += 1
             self.remote_error = cooldown_remote.friendly_error(msg)
@@ -3513,7 +3513,7 @@ class App:
             try:
                 n = cooldown_cli.sweep()
                 if n:
-                    applog(f"클로드 코드 옛 버전 폴더 지움 — {n}개")
+                    applog(f"클로드 코드 옛 버전 폴더 지움: {n}개")
             except Exception:  # noqa: BLE001
                 pass
 
@@ -4567,17 +4567,17 @@ if __name__ == "__main__":
     old_pid = cooldown_selfupdate.after_update(sys.argv)
     if old_pid:  # 옛 버전이 바꿔 켜 준 것. 옛 것이 자리·설정을 저장하고 끝날 때까지 기다린다
         gone = cooldown_selfupdate.wait_exit(old_pid)
-        applog(f"시작 — 새 버전 {cooldown_newver.current()} 로 바뀜"
+        applog(f"시작: 새 버전 {cooldown_newver.current()} 로 바뀜"
                + ("" if gone else f" (옛 것 {old_pid} 이 안 끝남)"))
     if escaped and not in_claude:
-        applog("시작 — 클로드 묶음에서 빠져나와 다시 뜸")
+        applog("시작: 클로드 묶음에서 빠져나와 다시 뜸")
     elif escaped:
-        applog("시작 — 클로드 묶음에서 빠져나오려 다시 떴지만 아직 묶음 안")
+        applog("시작: 클로드 묶음에서 빠져나오려 다시 떴지만 아직 묶음 안")
     elif in_claude:
-        applog(f"시작 — 클로드 묶음 안, 빠져나오지 못함 ({escape_fail})")
+        applog(f"시작: 클로드 묶음 안, 빠져나오지 못함 ({escape_fail})")
     else:
         applog("시작")
     if _ENV_HEALED:  # 물려받은 남의 PyInstaller 자국을 걷어냈다
-        applog("환경 정리 — " + ", ".join(_ENV_HEALED))
+        applog("환경 정리: " + ", ".join(_ENV_HEALED))
     App().run()
-    applog("종료 — 창이 닫힘")  # quit() 을 안 거치고 mainloop 이 끝난 길
+    applog("종료: 창이 닫힘")  # quit() 을 안 거치고 mainloop 이 끝난 길

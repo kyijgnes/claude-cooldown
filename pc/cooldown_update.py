@@ -136,7 +136,7 @@ _PROBE = r"""
 $ErrorActionPreference = 'SilentlyContinue'
 # ★ 같은 앱이 여러 버전이 등록돼 있을 수 있다. 그때 Get-AppxPackage 는 여러 줄을 주고,
 #   그걸 문자열로 이어 붙이면 "1.26832.0.0 1.30096.1.0" 이 되어 _ver() 이 앞의(=옛)
-#   버전으로 읽는다 — 새 버전이 이미 등록됐는데도 '대기 중' 이 영영 안 풀린다.
+#   버전으로 읽는다. 새 버전이 이미 등록됐는데도 '대기 중' 이 영영 안 풀린다.
 #   **가장 높은 버전**을 지금 버전으로 본다.
 $cur = (Get-AppxPackage -Name Claude | Sort-Object { [version]$_.Version } |
         Select-Object -Last 1).Version
@@ -581,7 +581,7 @@ def apply(relaunch: bool = True, target: str = "") -> tuple[bool, str]:
             break
         time.sleep(0.5)
     else:
-        return False, "클로드가 안 닫힙니다 — 윈도우를 다시 시작해야 합니다"
+        return False, "클로드가 안 닫힙니다. 윈도우를 다시 시작해야 합니다"
 
     _ok, why = register(target)
 
@@ -598,8 +598,8 @@ def apply(relaunch: bool = True, target: str = "") -> tuple[bool, str]:
         start_app()  # ★ 환경을 걷어내고 켠다 (`start_app` 설명 참고)
 
     if done:
-        return True, f"업데이트 완료 — {target}"
-    return False, f"{target} 등록이 안 됐습니다 — {why or '버전이 안 바뀌었습니다'}"
+        return True, f"업데이트 완료: {target}"
+    return False, f"{target} 등록이 안 됐습니다: {why or '버전이 안 바뀌었습니다'}"
 
 
 # ---------------------------------------------------------------- 단독 확인

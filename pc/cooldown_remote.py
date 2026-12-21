@@ -469,7 +469,7 @@ def _main(argv: list[str]) -> int:
         if not r.running():
             print("죽음:", r.died())
             return 1
-    print("10초 동안 살아 있음 — 정상. 끄는 중")
+    print("10초 동안 살아 있음, 정상. 끄는 중")
     r.stop()
     return 0
 
