@@ -116,7 +116,7 @@ class RenderPreviewTest {
         val play = com.kyijgnes.cooldown.dino.DinoBoard(ctx, 312, seed = 3L)
         play.game.pressJump(); play.game.releaseJump()
         repeat(900) { if (play.game.state == "run") { dinoBot(play.game); play.game.step() } }
-        play.paint(Canvas(home), WallpaperArt.boardTop(W, H, Look.DEFAULT, play.heightFor(W)), W)
+        play.paint(Canvas(home), WallpaperArt.boardTop(W, H, Look.DEFAULT, snap(37f, 62f), play.heightFor(W)), W)
         save(home, "배경화면_공룡점프.png")
 
         // 꾸미기 — 고를 수 있는 것들을 한 장씩 (CustomizeActivity 의 선택지와 같은 순서)
@@ -451,7 +451,7 @@ class RenderPreviewTest {
             b.resume()
             b.startIntro(from[0], from[1], from[2])
             for (f in 1..frames) b.advance(t0 + f * 16_700_000L)   // 한 번에 다섯 걸음까지라 한 장씩
-            b.paint(Canvas(home), WallpaperArt.boardTop(W, H, Look.DEFAULT, b.heightFor(W)), W)
+            b.paint(Canvas(home), WallpaperArt.boardTop(W, H, Look.DEFAULT, snap(37f, 62f), b.heightFor(W)), W)
             save(home, "공룡들어오기_${i + 1}.png")
             if (frames >= 36) assertFalse("0.6초면 다 들어온다", b.inIntro)
         }
