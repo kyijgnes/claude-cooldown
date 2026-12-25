@@ -120,7 +120,7 @@ class CardSkin(Skin):
     key = "card"
     name = "카드형"
     width = 260
-    PLUS_W = 36  # 요금제를 올렸을 때 더 넓힌다 (`100%  맥스 200%  23시간 59분 후` 가 한 줄에 들어가게)
+    PLUS_W = 40  # 요금제를 올렸을 때 더 넓힌다 (`100%  맥스 200%  23시간 59분 후` 가 한 줄에 들어가게)
 
     def build(self, parent: tk.Misc) -> None:
         _rescale()
