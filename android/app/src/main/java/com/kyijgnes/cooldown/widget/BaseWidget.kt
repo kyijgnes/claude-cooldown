@@ -6,9 +6,13 @@ import android.appwidget.AppWidgetProvider
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.os.Bundle
+import android.view.View
 import android.widget.RemoteViews
 import com.kyijgnes.cooldown.MainActivity
+import com.kyijgnes.cooldown.Palette
+import com.kyijgnes.cooldown.PetRefresh
 import com.kyijgnes.cooldown.R
 import com.kyijgnes.cooldown.Snapshot
 import com.kyijgnes.cooldown.Store
@@ -75,7 +79,14 @@ abstract class BaseWidget : AppWidgetProvider() {
             // 클로디는 게이지와 같은 높이에 선다 (넓은 위젯은 세로로 늘려도 게이지가 4×1 비율이다)
             val slotH = minOf(hPx, (wPx * 0.30f).toInt()).coerceAtLeast(60)
             val state = WidgetClaudi.read(ctx, id, now)
-            views.setImageViewBitmap(R.id.claudi, WidgetClaudi.bitmap(ctx, slotPx, slotH, state))
+            val slot = WidgetClaudi.bitmap(ctx, slotPx, slotH, state)
+            val mark = PetRefresh.mark(PetRefresh.Place.WIDGET, now)
+            if (mark == PetRefresh.Mark.DONE) {   // 체크는 도는 고리(`@id/spin`)가 있던 자리에
+                val dp = slotPx / claudiDp.toFloat()
+                PetRefresh.draw(Canvas(slot), mark, 9f * dp, slotH / 2f - 16f * dp, 4.5f * dp, Palette(ctx))
+            }
+            views.setImageViewBitmap(R.id.claudi, slot)
+            views.setViewVisibility(R.id.spin, if (mark == PetRefresh.Mark.RUN) View.VISIBLE else View.GONE)
             views.setOnClickPendingIntent(R.id.claudi, WidgetClaudi.tapIntent(ctx, id, state))
         }
         try {

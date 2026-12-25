@@ -72,12 +72,15 @@ object WidgetClaudi {
             .putLong("at_$id", now).apply()
     }
 
-    /** 클로디 칸을 눌렀다 (깨지는 마지막 누르기는 여기로 안 온다 — 바로 판이 열린다). */
-    fun tap(ctx: Context, id: Int, now: Long = System.currentTimeMillis()) {
+    /**
+     * 클로디 칸을 눌렀다 (깨지는 마지막 누르기는 여기로 안 온다 — 바로 판이 열린다).
+     * 캐릭터를 누른 것이면 참, 알을 두드린 것이면 거짓(새로고침을 안 건다).
+     */
+    fun tap(ctx: Context, id: Int, now: Long = System.currentTimeMillis()): Boolean {
         val s = read(ctx, id, now)
         if (s.stage == "egg") {
             write(ctx, id, "egg", minOf(s.cracks + 1, DinoSpec.EGG_CRACKS.size), now)
-            return
+            return false
         }
         val p = prefs(ctx)
         val taps = (p.getString("taps_$id", "") ?: "").split(',').mapNotNull { it.toLongOrNull() }
@@ -89,20 +92,27 @@ object WidgetClaudi {
             p.edit().putString("taps_$id", taps.joinToString(",")).apply()
             write(ctx, id, "poke", 0, now)
         }
+        return s.stage != "away"
     }
 
     /** 판이 열리고 닫힐 때 — 모든 넓은 위젯의 클로디를 한꺼번에 (판 속으로 / 평소로). */
     fun setAll(ctx: Context, stage: String) {
-        val mgr = AppWidgetManager.getInstance(ctx)
-        val ids = try {
-            mgr.getAppWidgetIds(ComponentName(ctx, WideWidget::class.java))
-        } catch (e: Exception) {
-            IntArray(0)
-        }
         val now = System.currentTimeMillis()
-        for (id in ids) write(ctx, id, stage, 0, now)
+        for (id in ids(ctx)) write(ctx, id, stage, 0, now)
+        redraw(ctx)
+    }
+
+    /** 넓은 위젯을 모두 지금 상태로 다시 그린다. */
+    fun redraw(ctx: Context) {
+        val mgr = AppWidgetManager.getInstance(ctx) ?: return
         val w = WideWidget()
-        for (id in ids) w.draw(ctx, mgr, id)
+        for (id in ids(ctx)) w.draw(ctx, mgr, id)
+    }
+
+    private fun ids(ctx: Context): IntArray = try {
+        AppWidgetManager.getInstance(ctx).getAppWidgetIds(ComponentName(ctx, WideWidget::class.java))
+    } catch (e: Exception) {
+        IntArray(0)
     }
 
     /** 이 칸을 누르면 무엇이 일어나나 — 마지막 금까지 갔으면 **판을 바로 연다**, 아니면 방송. */

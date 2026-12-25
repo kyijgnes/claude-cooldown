@@ -261,6 +261,7 @@ class CooldownWallpaperService : WallpaperService() {
                     WallpaperArt.render(
                         ctx, canvas, snap, now, look,
                         if (b == null && !overlay) mascot else null, locked, meter = !settled,
+                        mark = com.kyijgnes.cooldown.PetRefresh.mark(com.kyijgnes.cooldown.PetRefresh.Place.WALLPAPER, now),
                     )
                     if (b != null) {
                         b.advance()
@@ -327,6 +328,10 @@ internal class WallpaperReactions(
     private val clock: () -> Long = { android.os.SystemClock.elapsedRealtime() },
     private val charging: () -> Boolean = { PhoneSense.charging(ctx) },
     private val buzz: (Haptic.Kind) -> Unit = { Haptic.vibrate(ctx, it) },
+    /** 캐릭터를 눌렀다. 뒤에서 값을 새로 받는다(연달아 눌러도 한 번, `PetRefresh`). */
+    private val refresh: () -> Unit = {
+        com.kyijgnes.cooldown.PetRefresh.tap(ctx, com.kyijgnes.cooldown.PetRefresh.Place.WALLPAPER)
+    },
 ) : PhoneSense.Listener {
 
     /** 가속도계 (시험이 등록 여부를 본다). */
@@ -379,6 +384,7 @@ internal class WallpaperReactions(
         } else {
             lastTap = now
         }
+        refresh()
     }
 
     private fun check(look: Look.Values, now: Long) {

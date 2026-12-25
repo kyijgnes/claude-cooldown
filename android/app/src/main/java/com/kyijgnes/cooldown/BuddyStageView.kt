@@ -45,6 +45,9 @@ class BuddyStageView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attr
     /** 처음 해 본 놀이 — 화면이 놀이 칸 칩을 채운다. */
     var onNewPlay: ((String) -> Unit)? = null
 
+    /** 캐릭터를 톡 눌렀다(끌기·쓸기·알 깨기는 아님). 화면이 새로고침을 건다. */
+    var onTap: (() -> Unit)? = null
+
     val sense = PhoneSense(ctx, object : PhoneSense.Listener {
         override fun onTilt(gx: Float, gy: Float, gz: Float) = mascot.tilt(gx, gy, gz)
         override fun onShake(strength: Float) = mascot.shake(strength)
@@ -111,6 +114,7 @@ class BuddyStageView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attr
         val fy = cy() + (MascotSprite.ROWS / 2f + FLOOR_UNDER) * u   // 발 바로 밑
         c.drawLine(u, fy, width - u, fy, floor)
         mascot.draw(c, cx(), cy(), u, pal.coral, pal.bg, pal.amber, pal.label, pal.green, pal.red, pal.title)
+        PetRefresh.drawBeside(c, PetRefresh.mark(PetRefresh.Place.APP), mascot, cx(), cy(), u, pal)
     }
 
     override fun onTouchEvent(ev: MotionEvent): Boolean {
@@ -118,7 +122,10 @@ class BuddyStageView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attr
         if (took && ev.actionMasked == MotionEvent.ACTION_DOWN) {
             parent?.requestDisallowInterceptTouchEvent(true)   // 끄는 동안 스크롤이 채 가지 않게
         }
-        if (took && ev.actionMasked == MotionEvent.ACTION_UP && touch.lastWasTap) performClick()
+        if (took && ev.actionMasked == MotionEvent.ACTION_UP && touch.lastWasTap) {
+            onTap?.invoke()
+            performClick()
+        }
         return took
     }
 

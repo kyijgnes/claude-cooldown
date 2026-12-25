@@ -77,6 +77,7 @@ class MainActivity : Activity() {
         placesBox = findViewById(R.id.places)
         places = PlacesSection(this, placesBox)
         claudi.mascot.onHatch = { startGame() }
+        claudi.onTap = { petReload() }
 
         connect.setOnClickListener { openConnect() }
         refresh.setOnClickListener { reload(press = true) }
@@ -305,6 +306,16 @@ class MainActivity : Activity() {
                 if (!isFinishing) showValues()
             }
         }.start()
+    }
+
+    /** 캐릭터를 눌렀다. 새로고침 단추를 누른 것과 같되 연달아 눌러도 한 번이고 오류를 안 띄운다(`PetRefresh`). */
+    private fun petReload() {
+        if (loading) return
+        loading = PetRefresh.tap(this, PetRefresh.Place.APP) {
+            loading = false
+            if (!isFinishing) showValues()
+        }
+        if (loading) showValues()
     }
 
     /**

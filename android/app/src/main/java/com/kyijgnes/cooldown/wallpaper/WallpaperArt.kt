@@ -44,12 +44,13 @@ object WallpaperArt {
      * @param look   지금 그릴 값 한 벌. 꾸미기 화면은 **저장 전 값**을 넘겨 미리보기를 그린다.
      * @param mascot 클로디를 그릴 상태 뭉치. 상태를 들고 있으므로 **그리는 쪽이 하나씩 갖고**
      *               넘겨 준다(이 파일은 상태를 안 갖는다). null 이면 안 그린다.
+     * @param mark   캐릭터 옆 새로고침 표시(`PetRefresh`). null 이면 안 그린다.
      * @param meter  미터기를 그릴지 — 공룡 점프 중에는 그 자리가 판이라 안 그린다(`boardTop`).
      */
     fun render(
         ctx: Context, c: Canvas, snap: Snapshot, now: Long,
         look: Look.Values = Look.read(ctx), mascot: Mascot? = null, locked: Boolean = true,
-        meter: Boolean = true,
+        meter: Boolean = true, mark: com.kyijgnes.cooldown.PetRefresh.Mark? = null,
     ) {
         val p = Palette(ctx)
         val w = c.width.toFloat()
@@ -77,6 +78,7 @@ object WallpaperArt {
             // 뒤 셋(초록·빨강·흰빛)은 완주 축하 폭죽에만 쓴다
             mascot.draw(c, cx, cy, u, p.coral, p.bg, p.amber, p.label,
                 p.green, p.red, p.title)
+            com.kyijgnes.cooldown.PetRefresh.drawBeside(c, mark, mascot, cx, cy, u, p, now)
         }
     }
 
