@@ -87,7 +87,6 @@ SEG_GAP = 2  # 눈금 사이
 MARK_OUT = 2  # '지금쯤' 눈금이 게이지 위아래로 삐져나오는 길이
 LV_GAP = 6  # 항목 이름 ↔ 숫자
 VR_GAP = 10  # 숫자 ↔ 남은시간 최소 간격
-PLUS_GAP = 5  # 숫자 ↔ 전 요금제 기준(`맥스 112%`)
 LBL_BASE = 2  # 9pt 글자를 큰 숫자의 기준선에 맞추는 보정
 SM_BASE = 3  # 8pt 글자 보정
 ROW_GAP = 6  # 윗줄 ↔ 게이지
@@ -191,7 +190,6 @@ class Cell:
 
     def __init__(self, skin: SlimSkin, x: int, w: int, label: str, plan=None):
         self.c = skin.c
-        self.plan = plan  # 요금제를 올렸으면 숫자 옆에 전 요금제 기준을 적는다 (주간만)
         self.f_value = skin.f_value
         self.f_small = skin.f_small
         self.x, self.w = x, w
@@ -203,9 +201,6 @@ class Cell:
         self.vx = x + skin.f_label.measure(label) + LV_GAP
         self.value = self.c.create_text(
             self.vx, skin.top_y, text="--", anchor="w", font=self.f_value, fill=P.faint
-        )
-        self.plus = None if plan is None else self.c.create_text(
-            self.vx, skin.top_y + SM_BASE, text="", anchor="w", font=self.f_small, fill=P.plus,
         )
         self.left = self.c.create_text(
             x + w, skin.top_y + SM_BASE, text="", anchor="e",
@@ -253,11 +248,6 @@ class Cell:
         self.c.itemconfigure(self.value, text=value, fill=color)
 
         end = self.vx + self.f_value.measure(value)
-        if self.plus is not None:
-            text = self.plan.text(pct)
-            self.c.coords(self.plus, end + PLUS_GAP, self.c.coords(self.plus)[1])
-            self.c.itemconfigure(self.plus, text=text)
-            end += PLUS_GAP + self.f_small.measure(text)
         room = int(self.x + self.w - (end + VR_GAP))
         self.c.itemconfigure(
             self.left,
@@ -356,9 +346,7 @@ class SlimSkin(Skin):
         # 좁은 바가 이 값으로 제 폭(`self.width`)까지 여기서 정하기 때문이다.
         num_w = self.f_value.measure(MAX_VALUE)
         five_w = self.f_label.measure("5시간") + LV_GAP + num_w  # 숫자 줄 폭
-        # 요금제를 올렸으면 주간 칸이 전 요금제 기준 글자만큼 넓어진다. 가장 긴 값으로 재서 폭이 안 흔들린다
-        plus_w = PLUS_GAP + self.f_small.measure(self.plan.longest) if self.plan is not None else 0
-        week_w = self.f_label.measure("주간") + LV_GAP + num_w + plus_w
+        week_w = self.f_label.measure("주간") + LV_GAP + num_w
         if self.compact:
             # 좁은 바: 남은 시간·모델별 칸을 들어내고 두 숫자 줄과 게이지만 남긴다.
             # 칸 폭 = 그 칸의 숫자 줄 폭 (게이지가 숫자 끝에 맞춰 끝난다).
@@ -404,8 +392,6 @@ class SlimSkin(Skin):
             avail = self.width - PAD_L - PAD_R - GAP - MGAP
             self.right_w = min(want_right, max(MIN_SLOT, avail - need_cell * 2))
             cell_1 = cell_2 = (avail - self.right_w) // 2
-            cell_2 += plus_w
-            self.width += plus_w
             x1 = PAD_L
             x2 = PAD_L + cell_1 + GAP
             # 5시간 한도가 없으면 그 칸과 틈만 걷어 낸다. 주간 칸부터 오른쪽은 아래 셈을 같이 써서

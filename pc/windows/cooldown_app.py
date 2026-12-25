@@ -3057,8 +3057,7 @@ class App:
         parts = ["클로드 쿨다운"]
         for limit in (usage.five, usage.week):
             if limit.pct is not None:
-                more = f" ({self.plan.text(limit.pct)})" if self.plan and limit is usage.week else ""
-                parts.append(f"{limit.label} {limit.pct:.0f}%{more}  {limit.left}")
+                parts.append(f"{limit.label} {limit.pct:.0f}%  {limit.left}")
         # 좁은 스킨(슬림 바)에는 눈금만 서므로, 숫자는 여기서도 읽을 수 있게 한다
         p = marks(usage).week
         if p is not None:

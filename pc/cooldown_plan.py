@@ -48,14 +48,6 @@ class Plan:
         """전 요금제 한도가 지금 게이지의 몇 % 자리인가."""
         return 100 / self.ratio
 
-    def text(self, pct: float | None) -> str:
-        """`맥스 194%`. 값이 없으면 빈 문자열."""
-        return "" if pct is None else f"{self.base} {pct * self.ratio:.0f}%"
-
-    @property
-    def longest(self) -> str:
-        return self.text(100.0)
-
 
 # ---------------------------------------------------------------- 읽기
 

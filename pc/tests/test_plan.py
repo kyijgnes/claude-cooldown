@@ -179,11 +179,12 @@ KEYS = ["card", "arc", "table", "slim", "mini"]
 
 @pytest.mark.parametrize("gone", [True, False])
 @pytest.mark.parametrize("key", KEYS)
-def test_skin_says_old_plan(tkroot, key, gone):  # noqa: F811
-    _, f = build(tkroot, key, PLAN, gone, 60.0)
-    assert ("120%" if key == "table" else "맥스 120%") in words(f)
-    _, f = build(tkroot, key, None, gone, 60.0)
+def test_skin_same_words_and_width(tkroot, key, gone):  # noqa: F811
+    """요금제를 올려도 글자와 폭은 그대로다. 게이지 색만 다르다 (12-25 사용자: `맥스 14%` 는 필요 없다)."""
+    up, f = build(tkroot, key, PLAN, gone, 60.0)
     assert not any("맥스" in x or "120%" in x for x in words(f))
+    skin, f = build(tkroot, key, None, gone, 60.0)
+    assert up.width == skin.width
     assert not colors(f) & {skins.base.P.plus, skins.base.P.plus_gauge}
 
 
@@ -200,7 +201,7 @@ def test_card_longest_fits(tkroot, zoom, gone):  # noqa: F811
     try:
         skin, _ = build(tkroot, "card", PLAN, gone)
         w = skin.week
-        assert w.value.winfo_reqwidth() + w.plus.winfo_reqwidth() + w.left.winfo_reqwidth() + 6 <= w.inner
+        assert w.value.winfo_reqwidth() + w.left.winfo_reqwidth() + 6 <= w.inner
     finally:
         skins.base.set_zoom(1.0)
 
@@ -210,10 +211,9 @@ def test_card_longest_fits(tkroot, zoom, gone):  # noqa: F811
 def test_bar_longest_fits(tkroot, key, gone):  # noqa: F811
     skin, _ = build(tkroot, key, PLAN, gone)
     c, w = skin.c, skin.week
-    plus = c.bbox(w.plus)
-    assert c.bbox(w.value)[2] <= plus[0] + 2 and plus[2] <= w.x + w.w + 2
+    assert c.bbox(w.value)[2] <= w.x + w.w + 2
     if key == "slim":
-        assert c.itemcget(w.left, "text") == usage(1).week.left and plus[2] < c.bbox(w.left)[0]
+        assert c.itemcget(w.left, "text") == usage(1).week.left and c.bbox(w.value)[2] < c.bbox(w.left)[0]
 
 
 @pytest.fixture
@@ -257,7 +257,7 @@ def test_main_screen(app, tkroot, monkeypatch, on):  # noqa: F811
     scr = cooldown_main.MainScreen(app, m)
     f = tk.Frame(tkroot)
     scr._tab_usage(f)
-    assert ("맥스 120%" in words(f)) is on
+    assert not any("맥스" in x for x in words(f))
     for name in m.STATS_TABS:
         app._stats_period = name
         g = tk.Frame(tkroot)

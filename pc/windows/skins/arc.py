@@ -40,14 +40,13 @@ _BASE = dict(
     Y_BASE=71,  # 퍼센트 숫자 베이스라인 (링 정중앙)
     Y_LABEL=92,  # 링 아래 트인 자리에 들어가는 이름
     Y_RESET=112,
-    Y_PLUS=98,  # 요금제를 올렸을 때 클로디 밑에 적는 전 요금제 기준
     Y_LINE=126,
     Y_FOOT=138,
     BAR_TOP=125,  # 오류 띠 — 구분선·꼬리말과 같은 자리를 덮는다
     BAR_H=20,
 )
 H = MARGIN = GAP_X = CY = R_OUT = W_ARC = R_MID = 0
-Y_BASE = Y_LABEL = Y_RESET = Y_PLUS = Y_LINE = Y_FOOT = BAR_TOP = BAR_H = 0
+Y_BASE = Y_LABEL = Y_RESET = Y_LINE = Y_FOOT = BAR_TOP = BAR_H = 0
 F_NUM = F_SIG = F_LABEL = F_SMALL = F_ERR = (NUM, -12)
 
 START = 135.0  # PIL 각도(시계방향, 0=3시). 135 = 왼쪽 아래
@@ -239,15 +238,12 @@ class ArcSkin(Skin):
     key = "arc"
     name = "아크형"
     width = 280
-    PLUS_GAP = 8  # 요금제를 올렸을 때 두 게이지를 이만큼씩 벌린다 (가운데에 `맥스 200%` 가 선다)
     WIDTH_ONE = 220  # 게이지가 주간 하나일 때 (5시간 한도 없음)
     _ok_stamp = ""  # 마지막으로 값을 받은 시각
 
     def build(self, parent: tk.Misc) -> None:
         _rescale()
-        wide = self.PLUS_GAP if self.plan is not None and not self.no_five else 0
-        self.width = z(self.WIDTH_ONE if self.no_five else type(self).width + wide * 2)
-        gap_x = GAP_X + z(wide)
+        self.width = z(self.WIDTH_ONE if self.no_five else type(self).width)
         self.f_num = tkfont.Font(root=parent, font=F_NUM)
         self.f_sig = tkfont.Font(root=parent, font=F_SIG)
         self.f_err = tkfont.Font(root=parent, font=F_ERR)
@@ -265,13 +261,10 @@ class ArcSkin(Skin):
             self.five = None
             gap = week_x + R_OUT + z(6), self.width - MARGIN - z(4)
         else:
-            week_x = mid + gap_x
-            self.five = Gauge(c, mid - gap_x, "5시간", fonts)
-            gap = mid - gap_x + R_OUT, mid + gap_x - R_OUT  # 링 사이 빈 가로 범위
+            week_x = mid + GAP_X
+            self.five = Gauge(c, mid - GAP_X, "5시간", fonts)
+            gap = mid - GAP_X + R_OUT, mid + GAP_X - R_OUT  # 링 사이 빈 가로 범위
         self.week = Gauge(c, week_x, "주간", fonts, self.plan)
-        self.plus = None
-        if self.plan is not None:
-            self.plus = c.create_text((gap[0] + gap[1]) / 2, Y_PLUS, text="", fill=P.plus, font=F_SMALL)
 
         x0, x1 = MARGIN, self.width - MARGIN
         self.line = c.create_line(x0, Y_LINE, x1, Y_LINE, fill=P.line)
@@ -335,8 +328,6 @@ class ArcSkin(Skin):
         if self.five is not None:
             self.five.set(usage.five.pct, usage.five.left, m.five)
         self.week.set(usage.week.pct, usage.week.left, m.week_due)
-        if self.plus is not None:
-            self.c.itemconfigure(self.plus, text=self.plan.text(usage.week.pct))
         self._error(None, stamp)
         self._foot(stamp, usage)
 
@@ -346,8 +337,6 @@ class ArcSkin(Skin):
             if self.five is not None:
                 self.five.set(None, "")
             self.week.set(None, "")
-            if self.plus is not None:
-                self.c.itemconfigure(self.plus, text="")
             self._foot(stamp, None)
             self._ok_stamp = ""
         self._error(text, stamp)

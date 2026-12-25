@@ -27,7 +27,6 @@ _BASE = dict(
 # 가장 긴 문자열('Claude Sonnet' · '100%' · '10시간 00분 후')을 재고 글자 상자 여백 6을
 # 더해 잡은 폭. 합 288 + 좌우 여백 28 = 316
 _COL = (86, 48, 72, 82)
-_PLUS = 56  # 요금제를 올렸을 때만 사용률 옆에 서는 `맥스로` 열
 SEGS, GAP = 10, 1.5
 PAD = CLAUDI_W = CLAUDI_H = CHROME = GAUGE_W = GAUGE_H = ROW_PAD = 0
 COL = _COL
@@ -46,10 +45,6 @@ class Row:
 
     def __init__(self, body: tk.Misc, r: int, name: str = "", plan=None):
         self.plan = plan
-        self.plus = None
-        if plan is not None:
-            self.plus = tk.Label(body, text="", bg=P.bg, fg=P.plus, font=(NUM, zf(10), "bold"), anchor="e")
-            self.plus.grid(row=r, column=4, sticky="e", pady=ROW_PAD)
         self.name = tk.Label(body, text=name, bg=P.bg, fg=P.sub, font=(KR, zf(9)), anchor="w")
         self.name.grid(row=r, column=0, sticky="w", pady=ROW_PAD)
 
@@ -73,8 +68,6 @@ class Row:
         color = tone(pct)
         self.pct.config(text="--" if pct is None else f"{pct:.0f}%", fg=color)
         self.left.config(text=left)
-        if self.plus is not None:
-            self.plus.config(text="" if pct is None else f"{pct * self.plan.ratio:.0f}%")
 
         # 켜진 한 칸 = 이미 넘긴 10%. 내림이라 꽉 찬 게이지는 100% 뿐이다.
         # (반올림이면 95~100%가 모두 꽉 참으로 보여 한도 소진 여부를 구분 못 한다.)
@@ -113,7 +106,7 @@ class TableSkin(Skin):
 
     def build(self, parent: tk.Misc) -> None:
         _rescale()
-        self.width = z(type(self).width + (_PLUS if self.plan is not None else 0))
+        self.width = z(type(self).width)
         self._kr9 = tkfont.Font(font=(KR, zf(9)))
 
         # 머리말 — 평소엔 제목, 오류일 땐 같은 자리가 빨간 띠가 된다.
@@ -154,15 +147,8 @@ class TableSkin(Skin):
         tk.Label(body, text="초기화까지", bg=P.bg, fg=P.label, font=hf).grid(
             row=0, column=3, sticky="e"
         )
-        span = 4
-        if self.plan is not None:
-            span = 5
-            body.grid_columnconfigure(4, minsize=z(_PLUS))
-            tk.Label(body, text=f"{self.plan.base}로", bg=P.bg, fg=P.plus, font=hf).grid(
-                row=0, column=4, sticky="e"
-            )
         tk.Frame(body, bg=P.line, height=1).grid(
-            row=1, column=0, columnspan=span, sticky="ew", pady=(z(3), z(4))
+            row=1, column=0, columnspan=4, sticky="ew", pady=(z(3), z(4))
         )
 
         self.five = None if self.no_five else Row(body, 2, "5시간")
@@ -170,7 +156,7 @@ class TableSkin(Skin):
 
         # 모델별 한도 줄과의 구분선. 그 줄이 비면 자리(1px)는 두고 색만 지운다.
         self.model_rule = tk.Frame(body, bg=P.line, height=1)
-        self.model_rule.grid(row=4, column=0, columnspan=span, sticky="ew", pady=(z(4), z(4)))
+        self.model_rule.grid(row=4, column=0, columnspan=4, sticky="ew", pady=(z(4), z(4)))
 
         # 모델별 한도 — 값이 없어도 이 줄은 사라지지 않는다 (창 높이 고정).
         self.model = Row(body, 5)

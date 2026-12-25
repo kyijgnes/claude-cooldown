@@ -38,7 +38,7 @@ class Section:
 
     def __init__(self, parent: tk.Misc, label: str, inner: int, hint: bool = False, plan=None):
         self.inner = inner
-        self.plan = plan  # 요금제를 올렸으면 전 요금제 기준도 적는다 (주간만)
+        self.plan = plan  # 요금제를 올렸으면 전 요금제 한도를 넘긴 자리를 파랗게 (주간만)
         box = tk.Frame(parent, bg=P.bg)
         box.pack(fill="x", padx=PAD)
 
@@ -59,10 +59,6 @@ class Section:
         row.pack(fill="x")
         self.value = tk.Label(row, text="--", bg=P.bg, fg=P.faint, font=(NUM, zf(24), "bold"))
         self.value.pack(side="left")
-        self.plus = None
-        if plan is not None:
-            self.plus = tk.Label(row, text="", bg=P.bg, fg=P.plus, font=(KR, zf(9), "bold"), padx=0)
-            self.plus.pack(side="left", anchor="s", padx=(z(2), 0), pady=(0, z(9)))
         self.left = tk.Label(row, text="", bg=P.bg, fg=P.sub, font=(KR, zf(10)))
         self.left.pack(side="right", anchor="s", pady=(0, z(9)))
 
@@ -85,8 +81,6 @@ class Section:
         self.value.config(text="--" if pct is None else f"{pct:.0f}%", fg=color)
         self.left.config(text=left, fg=P.sub if pct is not None else P.faint)
 
-        if self.plus is not None:
-            self.plus.config(text=self.plan.text(pct))
         if self.due is not None:
             self.due.config(text="" if p is None else f"적정선 {p.due:.0f}%")
             self.verdict.config(
@@ -120,11 +114,10 @@ class CardSkin(Skin):
     key = "card"
     name = "카드형"
     width = 260
-    PLUS_W = 40  # 요금제를 올렸을 때 더 넓힌다 (`100%  맥스 200%  23시간 59분 후` 가 한 줄에 들어가게)
 
     def build(self, parent: tk.Misc) -> None:
         _rescale()
-        self.width = z(type(self).width + (self.PLUS_W if self.plan is not None else 0))
+        self.width = z(type(self).width)
         inner = self.width - PAD * 2
 
         # 머리말 — 평소엔 제목, 오류일 땐 빨간 띠. 높이는 그대로 유지된다.

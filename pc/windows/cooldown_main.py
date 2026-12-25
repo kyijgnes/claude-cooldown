@@ -769,9 +769,6 @@ class MainScreen:
         pct = limit.pct
         tk.Label(top, text="--" if pct is None else f"{pct:.0f}%", bg=P.bg, fg=tone(pct),
                  font=(NUM, 12 if small else 18, "bold")).pack(side="right")
-        if plan is not None and pct is not None:  # 요금제를 올렸으면 전 요금제로는 몇 % 인지
-            tk.Label(top, text=plan.text(pct), bg=P.bg, fg=P.plus,
-                     font=(KR, 11, "bold")).pack(side="right", anchor="s", padx=(0, 10), pady=(0, 4))
         h = 6 if small else 10
         c = tk.Canvas(box, width=INNER, height=h + 4, bg=P.bg, highlightthickness=0, bd=0)
         c.pack(fill="x", pady=(2, 2))
