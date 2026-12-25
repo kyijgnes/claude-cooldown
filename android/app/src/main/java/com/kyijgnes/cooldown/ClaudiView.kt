@@ -33,6 +33,9 @@ class ClaudiView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) {
     private val plug = PlugEdge()
     private var hiddenAt = 0L
 
+    /** 캐릭터를 톡 눌렀다(끌기·쓸기·알 깨기는 아님). 화면이 새로고침을 건다. */
+    var onTap: (() -> Unit)? = null
+
     val sense = PhoneSense(ctx, object : PhoneSense.Listener {
         override fun onTilt(gx: Float, gy: Float, gz: Float) = mascot.tilt(gx, gy, gz)
         override fun onShake(strength: Float) = mascot.shake(strength)
@@ -88,6 +91,7 @@ class ClaudiView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) {
             postDelayed(tick, FRAME_MS)
         }
         mascot.draw(c, cx(), cy(), u, pal.coral, pal.bg, pal.amber, pal.label, pal.green, pal.red, pal.title)
+        PetRefresh.drawBeside(c, PetRefresh.mark(PetRefresh.Place.APP), mascot, cx(), cy(), u, pal)
     }
 
     override fun onTouchEvent(ev: MotionEvent): Boolean {
@@ -95,7 +99,10 @@ class ClaudiView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) {
         if (took && ev.actionMasked == MotionEvent.ACTION_DOWN) {
             parent?.requestDisallowInterceptTouchEvent(true)   // 누르고 있는 동안 스크롤이 채 가지 않게
         }
-        if (took && ev.actionMasked == MotionEvent.ACTION_UP && touch.lastWasTap) performClick()
+        if (took && ev.actionMasked == MotionEvent.ACTION_UP && touch.lastWasTap) {
+            onTap?.invoke()
+            performClick()
+        }
         return took
     }
 

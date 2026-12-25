@@ -1022,6 +1022,9 @@ class Mascot {
         return floatArrayOf(x0 + eggSide * gap * k, restY * k - 7f * 4f * k * (1f - k))
     }
 
+    /** 지금 몸이 제자리에서 밀려난 만큼 (칸, 가로·세로). 곁에 다는 표시(`PetRefresh`)가 따라다닌다. */
+    fun bodyAt(): FloatArray = floatArrayOf(posX + if (buddy != null) walkX else 0f, posY)
+
     /** 누른 자리가 알 위인가 (넉넉히). */
     fun hitsEgg(cx: Float, cy: Float, u: Float, x: Float, y: Float): Boolean {
         if (egg <= 0 || hatch > 0) return false

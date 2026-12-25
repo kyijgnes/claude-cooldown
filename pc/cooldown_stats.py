@@ -170,6 +170,16 @@ class Sample:
     week: float | None
     five_reset: int | None
     week_reset: int | None
+    scale: float = 1.0  # 이 표본의 1% 가 올리기 전 요금제로 몇 % 인가 (`rescale`)
+
+
+def rescale(samples: list[Sample], plan) -> list[Sample]:
+    """요금제를 올린 뒤의 표본에 배수를 단다. 아래 셈이 전부 **올리기 전 요금제 기준 %** 가 되어
+    앞뒤를 바로 비교할 수 있다. `plan`(`cooldown_plan.Plan`)이 없으면 그대로다."""
+    if plan is not None:
+        for s in samples:
+            s.scale = plan.ratio if s.at.timestamp() >= plan.since else 1.0
+    return samples
 
 
 def read_samples(days: int | None = None, path: str = HIST_PATH) -> list[Sample]:
@@ -230,7 +240,7 @@ def gains(samples: list[Sample]) -> list[Gain]:
             ) or s.week < prev.week
             pp = s.week if rolled else s.week - prev.week
             if pp > 0:
-                out.append(Gain(s.at, pp, s.week_reset))
+                out.append(Gain(s.at, pp * s.scale, s.week_reset))
         prev = s
     return out
 

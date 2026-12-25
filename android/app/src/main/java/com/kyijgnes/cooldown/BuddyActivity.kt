@@ -54,6 +54,7 @@ class BuddyActivity : Activity() {
 
         stage.onNewPlay = { showPlays() }
         stage.mascot.onHatch = { startGame() }
+        stage.onTap = { PetRefresh.tap(this, PetRefresh.Place.APP) }
 
         motion.setOnCheckedChangeListener { _: CompoundButton, on: Boolean ->
             PhoneSense.setEnabled(this, on)

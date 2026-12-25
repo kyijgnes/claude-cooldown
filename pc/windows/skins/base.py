@@ -45,6 +45,8 @@ DARK = Palette(
     red_bg="#2b1418",
     red_dim="#a67c83",  # red_bg 대비 4.8:1
     mascot="#d97757",  # 클로디 코랄. 바탕 5.7:1
+    plus="#79b8ff",  # 올리기 전 요금제 한도를 넘긴 몫. 바탕 8.5:1
+    plus_gauge="#2b4763",  # 그 자리의 빈 칸
     icon_text="#0d1117",  # 트레이 아이콘 숫자 (밝은 바탕 위)
 )
 
@@ -63,6 +65,8 @@ LIGHT = Palette(
     red_bg="#fff1ef",  # 위 초록 4.6 · 빨강 4.9 · faint 5.0:1
     red_dim="#8a5a5f",  # red_bg 대비 5.2:1
     mascot="#c4603f",  # 클로디 코랄을 밝은 바탕용으로 진하게. 바탕 3.8 · red_bg 3.8:1
+    plus="#0a5cc2",  # 올리기 전 요금제 한도를 넘긴 몫. 바탕 5.7:1
+    plus_gauge="#a9c8ec",  # 그 자리의 빈 칸
     icon_text="#ffffff",  # 어두운 바탕 위
 )
 
@@ -201,6 +205,12 @@ def seg_fills(pct: float | None, count: int, pitch: float, seg_w: float) -> list
     return out
 
 
+def plus_x(plan, width: float) -> float | None:
+    """올리기 전 요금제 한도가 게이지의 어디인가(px). 거기부터 끝까지는 `P.plus_gauge` 바탕에
+    `P.plus` 로 채운다. 요금제를 안 올렸으면 None."""
+    return None if plan is None else width * plan.cut / 100
+
+
 def worst(usage: Usage) -> float | None:
     """두 한도 중 더 급한 쪽 — 한 개짜리 상태 표시에 쓴다."""
     values = [x for x in (usage.five.pct, usage.week.pct) if x is not None]
@@ -230,6 +240,9 @@ class Skin:
     # 5시간 한도가 없는 계정인가(`Usage.no_five`). 앱이 `build()` 전에 정해 준다. 참이면 5시간 칸을
     # 아예 안 짓고 그만큼 창을 줄인다. 값이 바뀌면 앱이 본체를 다시 짓는다.
     no_five = False
+    # 요금제를 올린 계정이면 `cooldown_plan.Plan`, 아니면 None. `no_five` 처럼 앱이 `build()` 전에
+    # 정해 주고, 바뀌면 본체를 다시 짓는다. None 이면 화면은 앞과 똑같다.
+    plan = None
 
     def fit(self, usage) -> bool:
         """값에 따라 폭이 달라지는 스킨이 이 값을 기억한다. 앱이 `build()` 전과 새 값이 올 때 부른다.

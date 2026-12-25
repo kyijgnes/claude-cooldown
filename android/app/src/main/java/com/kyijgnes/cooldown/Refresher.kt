@@ -22,11 +22,26 @@ object Refresher {
      *
      * 길은 폰의 클로드 앱 위젯 하나다(`ClaudeWidget`).
      * `press` 는 사람이 새로고침을 눌렀다는 뜻이다. 클로드 앱에 새 값을 받으라고 시킨다.
+     * `quiet` 는 못 받아도 오류를 남기지 않는다(캐릭터를 누른 새로고침, `PetRefresh`).
      */
-    fun refresh(ctx: Context, press: Boolean = false): Boolean {
-        val app = ctx.applicationContext
+    fun refresh(ctx: Context, press: Boolean = false, quiet: Boolean = false): Boolean {
+        if (!press) return load(ctx.applicationContext, press, quiet)
+        pressing = true
+        try {
+            return load(ctx.applicationContext, press, quiet)
+        } finally {
+            Store.setPressedAt(ctx, System.currentTimeMillis())
+            pressing = false
+        }
+    }
+
+    /** 사람이 시킨 새로고침이 도는 중. */
+    @Volatile var pressing = false
+        private set
+
+    private fun load(app: Context, press: Boolean, quiet: Boolean): Boolean {
         if (!Store.linked(app)) {
-            Store.saveError(app, "사용량 연결 필요")
+            if (!quiet) Store.saveError(app, "사용량 연결 필요")
             renderAll(app)
             return false
         }
@@ -38,7 +53,7 @@ object Refresher {
             is Reading.Err -> {
                 Log.i(TAG, "못 받음: ${r.text}")
                 // 값은 지우지 않는다. 잠깐 안 될 때마다 숫자가 사라지면 정작 궁금한 걸 못 본다
-                Store.saveError(app, r.text)
+                if (!quiet) Store.saveError(app, r.text)
                 false
             }
         }

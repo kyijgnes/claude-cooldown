@@ -186,7 +186,7 @@ object ClaudeWidget {
         return ended || age >= OLD_MS
     }
 
-    private fun online(ctx: Context): Boolean =
+    internal fun online(ctx: Context): Boolean =
         ctx.getSystemService(ConnectivityManager::class.java)?.activeNetwork != null
 
     /** 앱을 열 때 눌러도 되나: 값이 [MIN_PRESS_MS] 보다 오래됐을 때만. */

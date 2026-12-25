@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 홈 위젯 도는 고리의 바탕 원. 어떤 배경화면에서도 고리가 보이게 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="oval">
+    <solid android:color="@color/bg" />
+</shape>

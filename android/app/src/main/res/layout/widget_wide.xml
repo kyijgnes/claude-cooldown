@@ -2,7 +2,8 @@
 <!-- 넓은 위젯 — 게이지 그림 한 장 + 오른쪽 끝 클로디 칸.
      클로디 칸은 누르는 곳이 따로라(`WidgetClaudi.tapIntent`) 게이지와 다른 ImageView 다.
      게이지를 누르면 전처럼 앱이 열리고, 클로디를 톡톡 하면 공룡알 → 공룡 점프로 간다.
-     ★★ `RemoteViews` 가 아는 뷰만 쓸 것(LinearLayout·FrameLayout·ImageView·TextView). -->
+     ★★ `RemoteViews` 가 아는 뷰만 쓸 것(LinearLayout·FrameLayout·ImageView·TextView·ProgressBar).
+     `spin` 은 캐릭터를 눌러 새로고침이 도는 동안만 보인다. 그림 한 장이 아니라 ProgressBar 라 홈 화면이 알아서 돌린다. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
@@ -18,10 +19,29 @@
         android:contentDescription="@string/app_name"
         android:scaleType="fitCenter" />
 
-    <ImageView
-        android:id="@+id/claudi"
+    <FrameLayout
         android:layout_width="64dp"
-        android:layout_height="match_parent"
-        android:contentDescription="@string/app_name"
-        android:scaleType="fitCenter" />
+        android:layout_height="match_parent">
+
+        <ImageView
+            android:id="@+id/claudi"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:contentDescription="@string/app_name"
+            android:scaleType="fitCenter" />
+
+        <!-- 한가운데보다 16dp 위. 체크 자리(`BaseWidget.draw`)와 같다 -->
+        <ProgressBar
+            android:id="@+id/spin"
+            android:layout_width="14dp"
+            android:layout_height="14dp"
+            android:layout_gravity="center_vertical|start"
+            android:layout_marginStart="2dp"
+            android:layout_marginBottom="16dp"
+            android:background="@drawable/spin_bg"
+            android:padding="1dp"
+            android:indeterminate="true"
+            android:indeterminateTint="@color/title"
+            android:visibility="gone" />
+    </FrameLayout>
 </LinearLayout>

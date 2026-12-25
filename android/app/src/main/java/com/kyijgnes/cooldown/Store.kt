@@ -22,6 +22,7 @@ object Store {
     private const val K_WIDGET = "claude_widget"
     private const val K_ERROR = "error"
     private const val K_FETCHED = "fetched"
+    private const val K_PRESSED = "pressed"
 
     /** v0.79 까지 PC 연결이 쓰던 값 (서버 주소·키·어디서 받았나). [dropOldPair] 가 지운다. */
     private val OLD_PAIR = listOf("url", "key", "from_app")
@@ -124,6 +125,13 @@ object Store {
 
     /** 폰이 마지막으로 값을 받으려 한 시각. 0 이면 아직 없음. */
     fun fetchedAt(ctx: Context): Long = prefs(ctx).getLong(K_FETCHED, 0L)
+
+    /** 사람이 시킨 새로고침이 마지막으로 끝난 시각 (`PetRefresh` 가 연달아 부르지 않게 본다). */
+    fun pressedAt(ctx: Context): Long = prefs(ctx).getLong(K_PRESSED, 0L)
+
+    fun setPressedAt(ctx: Context, at: Long) {
+        prefs(ctx).edit().putLong(K_PRESSED, at).apply()
+    }
 
     private fun android.content.SharedPreferences.pct(k: String): Float? {
         val v = getFloat(k, Float.NaN)

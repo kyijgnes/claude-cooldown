@@ -5,8 +5,10 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import com.kyijgnes.cooldown.GaugeRenderer
+import com.kyijgnes.cooldown.PetRefresh
 import com.kyijgnes.cooldown.R
 import com.kyijgnes.cooldown.Snapshot
+import com.kyijgnes.cooldown.work.PetWorker
 
 /**
  * 5시간·주간 두 줄 게이지(5시간 한도가 없으면 주간 하나) + 오른쪽 끝 클로디 칸.
@@ -32,8 +34,9 @@ class WideWidget : BaseWidget() {
         if (intent.action == WidgetClaudi.ACTION_TAP) {
             val id = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
             if (id != AppWidgetManager.INVALID_APPWIDGET_ID) {
-                WidgetClaudi.tap(ctx, id)
+                val pet = WidgetClaudi.tap(ctx, id)
                 draw(ctx, AppWidgetManager.getInstance(ctx), id)
+                if (pet && PetRefresh.due(ctx)) PetWorker.start(ctx)   // 놀이 그림이 먼저, 새로고침은 뒤에서
             }
             return
         }
