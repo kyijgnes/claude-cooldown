@@ -63,6 +63,7 @@ import cooldown_cli  # noqa: E402  클로드 코드(npm) 새 버전이 나오면
 import cooldown_job  # noqa: E402  세션에서 띄워져도 클로드 데스크톱과 같이 죽지 않게
 import cooldown_login  # noqa: E402
 import cooldown_ping  # noqa: E402
+import cooldown_plan  # noqa: E402  요금제가 바뀐 것 알아채기
 import cooldown_reboot  # noqa: E402  윈도우 업데이트가 묻지도 않고 재시작하는 것
 import cooldown_remote  # noqa: E402
 import cooldown_stats  # noqa: E402
@@ -1025,6 +1026,31 @@ class App:
         u = self.last_usage
         return u.no_five if u is not None else bool(self.state.get("no_five"))
 
+    @property
+    def plan(self):
+        """올린 요금제(`cooldown_plan.Plan`). 안 올렸거나 모르면 None. 설정 파일의 `plan` 이 기억이다."""
+        return cooldown_plan.plan(self.state.get("plan"))
+
+    def _plan_check(self) -> None:
+        """지금 요금제를 읽어 적어 둔 것에 잇는다. 조회가 될 때마다(5분) 본다. 못 읽으면 그대로 둔다."""
+        try:
+            saved = self.state.get("plan")
+            key, who = cooldown_plan.read()
+            fresh = not isinstance(saved, dict) or who != saved.get("who")
+            new = cooldown_plan.update(saved, key, who, cooldown_plan.past() if fresh else (),
+                                       cooldown_stats.read_samples)
+        except Exception as e:  # noqa: BLE001  요금제를 못 봐도 사용량은 보여야 한다
+            applog(f"요금제 확인 실패: {type(e).__name__}")
+            return
+        if new == saved:
+            return
+        was = self.plan
+        self.state["plan"] = new
+        save_state(self.state)
+        now = self.plan
+        if now is not None and now != was:
+            applog(f"요금제 {now.base} → {now.now} ({datetime.fromtimestamp(now.since):%m-%d %H:%M} 부터), 주간 {now.ratio:g}배")
+
     def _ping_on(self) -> bool:
         """자동 시작이 지금 도는가. 켜 뒀어도 5시간 한도가 없으면 열 창이 없어 쉰다(설정은 그대로)."""
         return bool(self.ping_cfg.get("enabled")) and not self.no_five
@@ -1046,7 +1072,8 @@ class App:
     def _sync_layout(self) -> None:
         """본체가 지금 값과 다른 모양이면 다시 짓는다(5시간 칸을 넣거나 빼고, 긴 모델 이름에 글자 칸을 맞춘다).
         공룡 점프 중이거나 끌고 있으면 미룬다. 판을 닫을 때와 1분마다 다시 본다."""
-        same = self.skin.no_five == self.no_five and not self.skin.fit(self.last_usage)
+        same = (self.skin.no_five == self.no_five and self.skin.plan == self.plan
+                and not self.skin.fit(self.last_usage))
         if (same or self._dino_board is not None
                 or self._dragging or self._char_drag):
             return
@@ -1066,6 +1093,7 @@ class App:
         # 크기 배율 — 작업표시줄 바는 띠 높이를 따르므로 늘 100%
         set_zoom(1.0 if self.skin.dockable else self._zoom())
         self.skin.no_five = self.no_five
+        self.skin.plan = self.plan
         if hasattr(self.skin, "set_scoped_every"):
             self.skin.scoped_every = self._scoped_every()  # 글자 칸 폭이 이 값에 달려 있어 짓기 전에 넣는다
         self.skin.fit(self.last_usage)
@@ -3000,6 +3028,7 @@ class App:
         self._revive_at = 0.0
         self._login_state = ""
         self._clear_busy()
+        self._plan_check()
         self._sync_layout()
         self.skin.show(usage, self._stamp(usage))
         self._apply_notice()
@@ -3028,7 +3057,8 @@ class App:
         parts = ["클로드 쿨다운"]
         for limit in (usage.five, usage.week):
             if limit.pct is not None:
-                parts.append(f"{limit.label} {limit.pct:.0f}%  {limit.left}")
+                more = f" ({self.plan.text(limit.pct)})" if self.plan and limit is usage.week else ""
+                parts.append(f"{limit.label} {limit.pct:.0f}%{more}  {limit.left}")
         # 좁은 스킨(슬림 바)에는 눈금만 서므로, 숫자는 여기서도 읽을 수 있게 한다
         p = marks(usage).week
         if p is not None:
@@ -3805,7 +3835,9 @@ class App:
         위쪽 안쪽 탭(일별·주별·요일·시간대·5시간·전체)로 갈아 가며 본다. 고른 기간은
         `self._stats_period` 에 남아 탭을 오가도 그대로다(메인 화면을 새로 열면 일별). 갈아 낀 뒤 `refit()`.
         """
-        rep = cooldown_stats.analyze(cooldown_stats.read_samples())
+        # 요금제를 올렸으면 앞뒤 1% 의 양이 다르다. 전부 올리기 전 요금제 기준으로 맞춰 센다
+        plan = self.plan
+        rep = cooldown_stats.analyze(cooldown_stats.rescale(cooldown_stats.read_samples(), plan))
         if rep.samples < 2:
             tk.Label(
                 wrap, text="쌓인 기록 없음", bg=P.bg, fg=P.title, font=(KR, 12, "bold")
@@ -3822,7 +3854,12 @@ class App:
             head = f"기록 {rep.span_days:.0f}일"
             if rep.first is not None:
                 head += f" ({rep.first:%m/%d} 부터)"
-            self._unit_line(content, f"{head} · 모든 % 는 {'5시간' if period == '5시간' else '주간'} 한도 기준")
+            five = period == "5시간"
+            if plan is None or five:
+                self._unit_line(content, f"{head} · 모든 % 는 {'5시간' if five else '주간'} 한도 기준")
+            else:
+                self._unit_line(content, f"기록 {rep.span_days:.0f}일 · 모든 % 는 {plan.base} 주간 한도 기준 · "
+                                         f"{datetime.fromtimestamp(plan.since):%m/%d} 부터 {plan.now}")
             self._draw_stats(content, rep, inner, period)
 
         # 5시간 한도가 없는 계정은 지난 기록도 없으면 그 탭을 아예 안 세운다
@@ -4026,13 +4063,13 @@ class App:
     def _stats_daily(self, wrap, rep, inner: int) -> None:
         """막대 밑 숫자는 2열 격자로 촘촘히 (11-13: 한 줄에 하나씩이면 창 높이를 이 탭이 끌어올렸다)."""
         self._section(wrap, "일별 사용량", "하루에 쓴 만큼")
-        self._chart_days(wrap, rep.days, inner)
+        self._chart_days(wrap, rep.days, inner, plan=self.plan)
         cells = [
-            ("오늘", f"{rep.today:.0f}%", pace_color(self._day_level(rep.today))),
+            ("오늘", f"{rep.today:.0f}%", pace_color(self._day_level(rep.today / self._times))),
             ("어제", f"{rep.yesterday:.0f}%", P.sub),
             ("최근 7일 하루 평균", f"{rep.avg_day:.0f}%", P.sub),
             # 차트의 점선이 무엇인지 숫자로 말해 준다 (한도를 7일에 고르게 나눈 값)
-            ("하루 적정선", f"{DAY_PP:.0f}%", P.faint),
+            ("하루 적정선", f"{DAY_PP * self._times:.0f}%", P.faint),
         ]
         if rep.busiest is not None:
             day, value = rep.busiest
@@ -4058,16 +4095,16 @@ class App:
                      font=(KR, 9)).pack(anchor="w", pady=(2, 8))
             return
         self._section(wrap, "주간 한도 창", "한 주에 쓴 만큼")
-        self._chart_weeks(wrap, rep.limits, inner)
+        self._chart_weeks(wrap, rep.limits, inner, plan=self.plan)
         if rep.week_now is not None:
             self._pair(wrap, "지금 창", f"{rep.week_now.used:.0f}%",
-                       tone(rep.week_now.used))
+                       tone(rep.week_now.used / self._times))
         if rep.week_prev is not None:
             w = rep.week_prev
             self._pair(wrap, "지난 창" + (" (도중부터)" if w.partial else ""),
                        f"{w.used:.0f}%", P.sub)
         if rep.avg_week is not None:
-            self._pair(wrap, "다 채운 창 평균", f"{rep.avg_week:.0f}%", tone(rep.avg_week))
+            self._pair(wrap, "다 채운 창 평균", f"{rep.avg_week:.0f}%", tone(rep.avg_week / self._times))
         # 지금 도는 창이 곧 최고면 바로 위 줄과 같은 말이라 적지 않는다
         if rep.busiest_week is not None and rep.busiest_week is not rep.week_now:
             w = rep.busiest_week
@@ -4078,7 +4115,7 @@ class App:
     def _stats_when(self, wrap, rep, inner: int) -> None:
         """쌓인 기록 전부로 본 '언제 쓰나': 어느 요일에, 몇 시에 몰리나."""
         self._section(wrap, "요일별", "그 요일 하루 평균")
-        self._chart_weekdays(wrap, rep.weekdays, inner)
+        self._chart_weekdays(wrap, rep.weekdays, inner, times=self._times)
         if rep.peak_weekday is not None:
             self._pair(wrap, "가장 많이 쓰는 요일",
                        f"{'월화수목금토일'[rep.peak_weekday]}요일 "
@@ -4098,16 +4135,16 @@ class App:
         """달마다 쓴 만큼 + 쌓인 기록 전부(12-20 에 달별과 합침). 이번 달·지난 달·가장 많이 쓴 달은
         막대 밑 숫자로 보이므로 줄로 또 적지 않는다."""
         self._section(wrap, "달별 사용량", "한 달에 쓴 만큼")
-        self._chart_months(wrap, rep.months, inner)
+        self._chart_months(wrap, rep.months, inner, times=self._times)
         cells = [
             ("그동안 쓴 합계", f"{rep.total:.0f}%", P.title),
-            ("하루 평균", f"{rep.total_avg_day:.0f}%", pace_color(self._day_level(rep.total_avg_day))),
-            ("이 속도면 한 주에", f"{min(999, rep.total_avg_day * 7):.0f}%", tone(rep.total_avg_day * 7)),
+            ("하루 평균", f"{rep.total_avg_day:.0f}%", pace_color(self._day_level(rep.total_avg_day / self._times))),
+            ("이 속도면 한 주에", f"{min(999, rep.total_avg_day * 7):.0f}%", tone(rep.total_avg_day * 7 / self._times)),
         ]
         cur = rep.months[-1] if rep.months else None
         if cur is not None and cur[2] >= 1:  # 기록이 하루도 안 되는 달은 평균이 뜻이 없다
             avg = cur[1] / cur[2]
-            cells.append(("이번 달 하루 평균", f"{avg:.0f}%", pace_color(self._day_level(avg))))
+            cells.append(("이번 달 하루 평균", f"{avg:.0f}%", pace_color(self._day_level(avg / self._times))))
         self._grid(wrap, cells)
         if rep.trend is not None:
             self._pair(
@@ -4141,6 +4178,11 @@ class App:
         if note:
             tk.Label(row, text=note, bg=P.bg, fg=P.faint, font=(KR, 8)).pack(side="right")
 
+    @property
+    def _times(self) -> float:
+        """기록 화면의 숫자에서 지금 한도 100% 가 몇 배인가. 요금제를 안 올렸으면 1."""
+        return self.plan.ratio if self.plan is not None else 1.0
+
     @staticmethod
     def _day_level(value: float) -> int:
         """하루 사용량을 적정선(DAY_PP)과 견준 등급 — 0 여유 · 1 조금 빠름 · 2 많이 빠름.
@@ -4150,8 +4192,8 @@ class App:
         return 1 if value <= DAY_PP * 1.5 else 2
 
     @staticmethod
-    def _chart_days(parent: tk.Misc, days: list, width: int, height: int = 62) -> None:
-        """날짜별 막대 + 하루 적정선(점선). 막대 색은 적정선과 견준 결과다 —
+    def _chart_days(parent: tk.Misc, days: list, width: int, height: int = 62, plan=None) -> None:
+        """날짜별 막대 + 하루 적정선(점선). 요금제를 올렸으면 그날부터 점선이 한 단 올라선다. 막대 색은 적정선과 견준 결과다 —
         게이지의 초록/노랑/빨강과 같은 뜻(여유·조금 빠름·많이 빠름)."""
         c = tk.Canvas(
             parent, width=width, height=height + 13, bg=P.bg, highlightthickness=0, bd=0
@@ -4161,7 +4203,9 @@ class App:
         pitch = width / n
         bar_w = max(3.0, pitch - 4)
         # 눈금(적정선)이 늘 보이도록 꼭대기는 적정선보다 반드시 높게 잡는다
-        top_v = max([v for _d, v in days] + [DAY_PP]) * 1.15
+        times = [1.0 if plan is None or day < datetime.fromtimestamp(plan.since).date() else plan.ratio
+                 for day, _v in days]
+        top_v = max([v for _d, v in days] + [DAY_PP * t for t in times] + [DAY_PP]) * 1.15
         today = datetime.now().date()
         for i, (day, value) in enumerate(days):
             x = i * pitch + (pitch - bar_w) / 2
@@ -4173,15 +4217,29 @@ class App:
             else:
                 c.create_rectangle(
                     x, height - max(2.0, h), x + bar_w, height,
-                    fill=pace_color(App._day_level(value)), width=0,
+                    fill=pace_color(App._day_level(value / times[i])), width=0,
                 )
             c.create_text(
                 x + bar_w / 2, height + 7,
                 text="월화수목금토일"[day.weekday()],
                 font=(KR, 7), fill=P.title if day == today else P.faint,
             )
+        k = times.count(1.0) if plan is not None else n  # 여기부터 올린 요금제
         y = height - DAY_PP / top_v * height
-        c.create_line(0, y, width, y, fill=P.title, width=1, dash=(3, 3))
+        if k:
+            c.create_line(0, y, k * pitch, y, fill=P.title, width=1, dash=(3, 3))
+        if k < n:
+            y = height - DAY_PP * plan.ratio / top_v * height
+            c.create_line(k * pitch, y, width, y, fill=P.title, width=1, dash=(3, 3))
+            App._mark_plan(c, k * pitch if k else None, height, plan)
+
+    @staticmethod
+    def _mark_plan(c: tk.Canvas, x: float | None, height: int, plan) -> None:
+        """요금제가 바뀐 자리의 파란 세로줄과 새 이름. 그 왼쪽에 이름이 선다."""
+        if x is None:
+            return
+        c.create_line(x, 0, x, height, fill=P.plus, width=2)
+        c.create_text(x - 4, 0, text=plan.now, anchor="ne", font=(KR, 8, "bold"), fill=P.plus)
 
     @staticmethod
     def _chart_hours(parent: tk.Misc, hours: list, width: int, height: int = 40) -> None:
@@ -4234,9 +4292,10 @@ class App:
             )
 
     @staticmethod
-    def _chart_weeks(parent: tk.Misc, weeks: list, width: int, height: int = 46) -> None:
+    def _chart_weeks(parent: tk.Misc, weeks: list, width: int, height: int = 46, plan=None) -> None:
         """주간 한도 창마다 '한 주를 얼마나 썼나' — 0~100% 고정 눈금이라 주끼리 바로 견준다.
-        도중부터 기록한 창은 **성긴 무늬**로 칠한다(그 값은 실제보다 적다)."""
+        도중부터 기록한 창은 **성긴 무늬**로 칠한다(그 값은 실제보다 적다).
+        요금제를 올렸으면 전 요금제 한도(점선)를 넘긴 몫을 파랑으로 쌓는다."""
         c = tk.Canvas(
             parent, width=width, height=height + 14, bg=P.bg, highlightthickness=0, bd=0
         )
@@ -4244,21 +4303,34 @@ class App:
         n = max(1, len(weeks))
         pitch = width / n
         bar_w = max(6.0, min(38.0, pitch - 6))
+        full = 100.0 if plan is None else max([100.0 * plan.ratio] + [w.used for w in weeks])
+        since = None if plan is None else datetime.fromtimestamp(plan.since)
         for i, w in enumerate(weeks):
             x = i * pitch + (pitch - bar_w) / 2
-            c.create_rectangle(x, 0, x + bar_w, height, fill=P.gauge, width=0)
-            filled = min(100.0, w.used) / 100 * height
+            new = since is not None and w.end > since  # 이 창에는 올린 요금제가 있었다
+            room = 100.0 * plan.ratio if new else 100.0
+            c.create_rectangle(x, height - max(room, w.used if new else 0) / full * height, x + bar_w, height,
+                               fill=P.gauge, width=0)
+            filled = min(100.0, w.used) / full * height
             c.create_rectangle(
-                x, height - max(2.0, filled), x + bar_w, height, fill=tone(w.used),
+                x, height - max(2.0, filled), x + bar_w, height, fill=tone(w.used / (room / 100)),
                 width=0, stipple="gray50" if w.partial else "",
             )
+            if new and w.used > 100:
+                c.create_rectangle(x, height - w.used / full * height, x + bar_w, height - filled,
+                                   fill=P.plus, width=0)
             c.create_text(
                 x + bar_w / 2, height + 8, text=f"{w.start.month}/{w.start.day}",
                 font=(NUM, 7), fill=P.faint,
             )
+        if plan is not None:
+            y = height - 100 / full * height
+            c.create_line(0, y, width, y, fill=P.title, width=1, dash=(3, 3))
+            if y >= 12:
+                c.create_text(0, y - 1, text=f"{plan.base} 한도", anchor="sw", font=(KR, 8), fill=P.title)
 
     @staticmethod
-    def _chart_months(parent: tk.Misc, months: list, width: int, height: int = 52) -> None:
+    def _chart_months(parent: tk.Misc, months: list, width: int, height: int = 52, times: float = 1.0) -> None:
         """달마다 쓴 %p. 막대 밑에 값까지 적는다. 달 길이가 다르고 이번 달은 아직 안 끝나서, **색은 하루 평균**으로
         정한다(막대 길이는 합계 그대로) — 잘린 달이 억울하게 빨개지지 않게."""
         c = tk.Canvas(
@@ -4277,7 +4349,7 @@ class App:
                 h = value / top_v * height
                 c.create_rectangle(
                     x, height - max(2.0, h), x + bar_w, height,
-                    fill=pace_color(App._day_level(value / max(1.0, span))), width=0,
+                    fill=pace_color(App._day_level(value / max(1.0, span) / times)), width=0,
                 )
             c.create_text(
                 x + bar_w / 2, height + 8, text=f"{when.month}월 {value:.0f}%",
@@ -4285,7 +4357,7 @@ class App:
             )
 
     @staticmethod
-    def _chart_weekdays(parent: tk.Misc, values: list, width: int, height: int = 46) -> None:
+    def _chart_weekdays(parent: tk.Misc, values: list, width: int, height: int = 46, times: float = 1.0) -> None:
         """요일별 하루 평균 + 하루 적정선(점선). 일별 막대와 같은 잣대·같은 색이다."""
         c = tk.Canvas(
             parent, width=width, height=height + 14, bg=P.bg, highlightthickness=0, bd=0
@@ -4293,7 +4365,7 @@ class App:
         c.pack(fill="x", pady=(0, 8))
         pitch = width / 7
         bar_w = max(6.0, min(34.0, pitch - 8))
-        top_v = max(list(values) + [DAY_PP]) * 1.15
+        top_v = max(list(values) + [DAY_PP * times]) * 1.15
         for i, value in enumerate(values):
             x = i * pitch + (pitch - bar_w) / 2
             if value <= 0:
@@ -4302,13 +4374,13 @@ class App:
                 h = value / top_v * height
                 c.create_rectangle(
                     x, height - max(2.0, h), x + bar_w, height,
-                    fill=pace_color(App._day_level(value)), width=0,
+                    fill=pace_color(App._day_level(value / times)), width=0,
                 )
             c.create_text(
                 x + bar_w / 2, height + 8, text="월화수목금토일"[i],
                 font=(KR, 7), fill=P.faint,
             )
-        y = height - DAY_PP / top_v * height
+        y = height - DAY_PP * times / top_v * height
         c.create_line(0, y, width, y, fill=P.title, width=1, dash=(3, 3))
 
     @staticmethod

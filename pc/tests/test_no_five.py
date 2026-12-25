@@ -237,7 +237,8 @@ def app(monkeypatch):
     a.tray = SimpleNamespace(icon=None, title="", notify=lambda t, _n: said.append(t))
     a.said, a.built, a.icons = said, [], []
     monkeypatch.setattr(m, "draw_icon", lambda p: a.icons.append(p))
-    a.skin = SimpleNamespace(no_five=False, fit=lambda u: False, show=lambda *x: None, notice=lambda t: None)
+    monkeypatch.setattr(m.cooldown_plan, "read", lambda: (None, None))  # 이 PC 의 진짜 요금제를 안 읽는다
+    a.skin = SimpleNamespace(no_five=False, plan=None, fit=lambda u: False, show=lambda *x: None, notice=lambda t: None)
     a._dino_board, a._dragging, a._char_drag = None, False, False
     a.ping_cfg = {"enabled": True, "times": ["00:00", "12:00"], "last_anchor": None, "last_missed": None}
     a._last_ping_dt = a._last_anchor_dt = a._ping_fail = None

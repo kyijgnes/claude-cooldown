@@ -69,6 +69,7 @@ HIDDEN = [
     "cooldown_cli",  # 클로드 코드(npm) 새 버전 받기
     "cooldown_api",  # API 키로 부른 것의 비용(다른 프로그램이 남긴 기록)
     "cooldown_stats",  # 사용량 기록·통계
+    "cooldown_plan",  # 요금제가 바뀐 것 알아채기
     "cooldown_update",  # [업데이트 대기] 클로드 업데이트 감시
     "cooldown_leftover",  # [남은 식구] 강제 업데이트 뒤 안 켜지는 클로드 풀기
     "cooldown_reboot",  # 윈도우 업데이트 재시작 대기 감시
