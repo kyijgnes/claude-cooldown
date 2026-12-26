@@ -256,6 +256,11 @@ class DueHover:
         """게이지의 세로 눈금 하나 (`x` 는 눈금 왼쪽)."""
         self.put(key, (x - HOVER_X, y0, x + MARK_W + HOVER_X, y1), f"적정선 {due:.0f}%", x + MARK_W / 2)
 
+    def cross(self, key, x0: float, y0: float, x1: float, y1: float, due: float) -> None:
+        """링을 가로지르는 비스듬한 눈금 하나 (양 끝 좌표)."""
+        self.put(key, (min(x0, x1) - HOVER_X, min(y0, y1) - HOVER_X, max(x0, x1) + HOVER_X, max(y0, y1) + HOVER_X),
+                 f"적정선 {due:.0f}%", (x0 + x1) / 2)
+
     def line(self, key, x0: float, x1: float, y: float, due: float) -> None:
         """그래프의 가로 점선 하나."""
         self.put(key, (x0, y - HOVER_Y, x1, y + HOVER_Y + 1), f"하루 적정선 {due:.0f}%")

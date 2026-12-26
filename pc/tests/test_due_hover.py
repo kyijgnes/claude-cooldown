@@ -52,14 +52,29 @@ def top(tkroot, monkeypatch):  # noqa: F811
     t.destroy()
 
 
+def ring_mark(g):
+    """아크 링 그림에서 적정선 눈금(가장 밝은 색)이 차지한 네모 (캔버스 좌표)."""
+    from PIL import ImageColor, ImageTk
+    im, want = ImageTk.getimage(g.image).convert("RGB"), ImageColor.getrgb(P.title)
+    hit = [(x, y) for x in range(im.width) for y in range(im.height)
+           if max(abs(a - b) for a, b in zip(im.getpixel((x, y)), want)) < 40]
+    cx, cy = g.c.coords(g.ring)
+    xs, ys = [x + cx - im.width / 2 for x, _ in hit], [y + cy - im.height / 2 for _, y in hit]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
 def bars(skin):
     """(캔버스, 눈금 가운데 x, y) 를 5시간·주간 차례로."""
     if skin.key == "card":
         return [(s.bar, s.bar.coords(s.bar.find_all()[-1])) for s in (skin.five, skin.week)]
+    if skin.key == "table":
+        return [(s.bar, s.bar.coords(s.bar.find_all()[-1])) for s in (skin.five, skin.week)]
+    if skin.key == "arc":  # 눈금이 그림에 박혀 있어, 그린 그림에서 눈금 색을 찾아 자리를 잰다
+        return [(skin.c, ring_mark(g)) for g in (skin.five, skin.week)]
     return [(skin.c, skin.c.coords(cell.mark)) for cell in (skin.five, skin.week)]
 
 
-@pytest.mark.parametrize("key", ["slim", "mini", "card"])
+@pytest.mark.parametrize("key", ["slim", "mini", "card", "arc", "table"])
 def test_widget_bars(top, key):
     skin = skins.make(key)
     skin.no_five = False
@@ -83,7 +98,7 @@ def test_widget_bars(top, key):
         assert tips(top) == []
 
 
-@pytest.mark.parametrize("key", ["slim", "card"])
+@pytest.mark.parametrize("key", ["slim", "card", "arc", "table"])
 def test_redraw_under_still_mouse(top, key):
     skin = skins.make(key)
     skin.no_five = False
