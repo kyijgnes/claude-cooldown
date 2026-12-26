@@ -44,7 +44,7 @@ import cooldown_selfupdate
 import skins
 from cooldown_core import LoginRequired, marks
 from skins import thumbs
-from skins.base import KR, MARK_W, NUM, P, fill_w, mark_x, plus_x, tone
+from skins.base import KR, MARK_W, NUM, P, fill_w, mark_x, tone
 
 W = 580  # 창 폭 (px)
 MIN_H = 400  # 창 최소 높이. 실제 높이는 모든 탭 중 가장 큰 것에 맞춰 한 번 정해 고정한다.
@@ -747,7 +747,7 @@ class MainScreen:
         m = marks(u)  # 위젯과 같은 셈(cooldown_core.marks) — 눈금이 서로 어긋나지 않는다
         if not u.no_five:
             self._limit(wrap, "5시간 한도", u.five, m.five)
-        self._limit(wrap, "주간 한도", u.week, m.week_due, after=m.week is not None, plan=a.plan)
+        self._limit(wrap, "주간 한도", u.week, m.week_due, after=m.week is not None)
         if m.week is not None:
             a._pace_lines(wrap, m.week)
             tk.Frame(wrap, bg=P.bg, height=8).pack()
@@ -759,7 +759,7 @@ class MainScreen:
                     (s.resets_at - u.week.resets_at).total_seconds()) < 120)
                 self._limit(wrap, s.label, s, None, small=True, when=not same)
 
-    def _limit(self, wrap, name, limit, due, small=False, when=True, after=False, plan=None) -> None:
+    def _limit(self, wrap, name, limit, due, small=False, when=True, after=False) -> None:
         box = tk.Frame(wrap, bg=P.bg)
         box.pack(fill="x", pady=(0, 2 if after else 6 if small else 10))  # `after`: 바로 밑에 딸린 줄이 온다
         top = tk.Frame(box, bg=P.bg)
@@ -773,14 +773,8 @@ class MainScreen:
         c = tk.Canvas(box, width=INNER, height=h + 4, bg=P.bg, highlightthickness=0, bd=0)
         c.pack(fill="x", pady=(2, 2))
         c.create_rectangle(0, 2, INNER, 2 + h, fill=P.gauge, width=0)
-        cut = plus_x(plan, INNER)
-        if cut is not None:
-            c.create_rectangle(cut, 2, INNER, 2 + h, fill=P.plus_gauge, width=0)
         if pct:
-            end = fill_w(pct, INNER)
-            c.create_rectangle(0, 2, end, 2 + h, fill=tone(pct), width=0)
-            if cut is not None and end > cut:
-                c.create_rectangle(cut, 2, end, 2 + h, fill=P.plus, width=0)
+            c.create_rectangle(0, 2, fill_w(pct, INNER), 2 + h, fill=tone(pct), width=0)
         if due is not None:
             x = mark_x(due, INNER)
             c.create_rectangle(x, 0, x + MARK_W, h + 4, fill=P.title, width=0)

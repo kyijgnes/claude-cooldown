@@ -11,7 +11,7 @@ from tkinter import font as tkfont
 
 from cooldown_core import Usage, marks
 
-from .base import KR, MARK_W, NUM, P, Skin, dot_unit, inside, mark_x, plus_x, scoped_text, seg_fills, tone, z, zf
+from .base import KR, MARK_W, NUM, P, Skin, dot_unit, inside, mark_x, scoped_text, seg_fills, tone, z, zf
 from .claudi import Claudi
 
 # 치수는 100% 기준이다. build 첫머리 `_rescale` 이 크기 배율(base.z)대로 다시 잡는다.
@@ -43,8 +43,7 @@ _rescale()
 class Row:
     """표 한 줄 — 이름 / 사용률 / 눈금 게이지 / 초기화까지."""
 
-    def __init__(self, body: tk.Misc, r: int, name: str = "", plan=None):
-        self.plan = plan
+    def __init__(self, body: tk.Misc, r: int, name: str = ""):
         self.name = tk.Label(body, text=name, bg=P.bg, fg=P.sub, font=(KR, zf(9)), anchor="w")
         self.name.grid(row=r, column=0, sticky="w", pady=ROW_PAD)
 
@@ -75,17 +74,11 @@ class Row:
         # 걸친 칸은 걸친 만큼만 채운다 — 눈금과 같은 잣대(`seg_fills`, 메인 화면과 같은 값).
         step = GAUGE_W / SEGS
         self.bar.delete("all")
-        cut = plus_x(self.plan, GAUGE_W)
         for i, w in enumerate(seg_fills(pct, SEGS, step, step - GAP)):
             x0 = i * step
             self.bar.create_rectangle(x0, 0, x0 + step - GAP, GAUGE_H, fill=P.gauge, width=0)
             if w > 0:
                 self.bar.create_rectangle(x0, 0, x0 + w, GAUGE_H, fill=color, width=0)
-            if cut is not None and x0 + step - GAP > cut:  # 전 요금제 한도를 넘긴 자리
-                at = max(x0, cut)
-                self.bar.create_rectangle(at, 0, x0 + step - GAP, GAUGE_H, fill=P.plus_gauge, width=0)
-                if x0 + w > at:
-                    self.bar.create_rectangle(at, 0, x0 + w, GAUGE_H, fill=P.plus, width=0)
         # '지금쯤' 눈금 — 칸 사이 틈에 떨어져도 보이게 맨 위에 대비색으로 긋는다
         if due is not None:
             x = mark_x(due, GAUGE_W)
@@ -152,7 +145,7 @@ class TableSkin(Skin):
         )
 
         self.five = None if self.no_five else Row(body, 2, "5시간")
-        self.week = Row(body, 3, "주간", self.plan)
+        self.week = Row(body, 3, "주간")
 
         # 모델별 한도 줄과의 구분선. 그 줄이 비면 자리(1px)는 두고 색만 지운다.
         self.model_rule = tk.Frame(body, bg=P.line, height=1)

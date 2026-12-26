@@ -49,7 +49,6 @@ from .base import (
     Skin,
     inside,
     mark_x,
-    plus_x,
     seg_fills,
     taskbar_height,
     tone,
@@ -188,7 +187,7 @@ class Cell:
     자리는 만들 때 한 번 잡고, 이후에는 글자와 색만 바꿔 끼운다.
     """
 
-    def __init__(self, skin: SlimSkin, x: int, w: int, label: str, plan=None):
+    def __init__(self, skin: SlimSkin, x: int, w: int, label: str):
         self.c = skin.c
         self.f_value = skin.f_value
         self.f_small = skin.f_small
@@ -224,15 +223,6 @@ class Cell:
             self.c.create_rectangle(0, 0, 0, 0, fill=P.gauge, width=0, state="hidden")
             for _ in range(count)
         ]
-        # 전 요금제 한도를 넘긴 자리: 바탕과 채움을 파란 계열로 한 번 더 얹는다
-        self.cut = plus_x(plan, w)
-        self.over = []
-        for i in range(count) if plan is not None else ():
-            a, b = max(i * pitch, self.cut), i * pitch + seg_w
-            if b > a:
-                self.c.create_rectangle(x + a, skin.bar_y, x + b, skin.bar_y + skin.bar_h,
-                                        fill=P.plus_gauge, width=0)
-                self.over.append((i, a, self.c.create_rectangle(0, 0, 0, 0, fill=P.plus, width=0, state="hidden")))
 
         # '지금쯤' 눈금 — 칸 사이 틈에 떨어져도 보이게 눈금들 **뒤에** 만들어(맨 위)
         # 위아래로 MARK_OUT 만큼 삐져나오게 긋는다. 안 쓸 땐 숨긴다.
@@ -247,8 +237,7 @@ class Cell:
         value = "--" if pct is None else f"{pct:.0f}%"
         self.c.itemconfigure(self.value, text=value, fill=color)
 
-        end = self.vx + self.f_value.measure(value)
-        room = int(self.x + self.w - (end + VR_GAP))
+        room = int(self.x + self.w - (self.vx + self.f_value.measure(value) + VR_GAP))
         self.c.itemconfigure(
             self.left,
             text=_clip(left, self.f_small, room),
@@ -258,12 +247,8 @@ class Cell:
         # 내림이라 꽉 찬 게이지는 100% 뿐이다. 값이 있으면 아무리 작아도 한 칸은 켠다.
         # (반올림이면 98~100%가 모두 꽉 참으로 보여 한도 소진 여부를 구분 못 한다.)
         y0, y1 = self.c.coords(self.segs[0])[1::2] if self.segs else (0, 0)
-        widths = seg_fills(pct, len(self.segs), self.pitch, self.seg_w)
-        for i, a, item in self.over:
-            b = i * self.pitch + widths[i]
-            self.c.coords(item, self.x + a, y0, self.x + max(a, b), y1)
-            self.c.itemconfigure(item, state="normal" if b > a else "hidden")
-        for i, (seg, fill, w) in enumerate(zip(self.segs, self.fills, widths)):
+        for i, (seg, fill, w) in enumerate(zip(self.segs, self.fills,
+                                               seg_fills(pct, len(self.segs), self.pitch, self.seg_w))):
             self.c.itemconfigure(seg, fill=P.gauge)
             if w <= 0:
                 self.c.itemconfigure(fill, state="hidden")
@@ -434,7 +419,7 @@ class SlimSkin(Skin):
         self.accent = self.c.create_rectangle(0, 0, ACC, self.h, fill=P.track, width=0)
 
         self.five = None if self.no_five else Cell(self, x1, cell_1, "5시간")
-        self.week = Cell(self, x2, cell_2, "주간", self.plan)
+        self.week = Cell(self, x2, cell_2, "주간")
         if not self.compact:
             # 구분선: 5시간|주간, 그리고 주간|마스코트틈 (오른쪽은 마스코트가 가른다)
             # 좁은 바에는 안 긋는다 — 틈과 클로디가 이미 가른다.

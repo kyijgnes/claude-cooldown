@@ -144,17 +144,6 @@ def usage(week, gone=True):
                  week=Limit("주간", week, now + timedelta(hours=23, minutes=59, seconds=50)), no_five=gone)
 
 
-def build(root, key, plan, gone=True, week=100.0, h=48):
-    skin = skins.make(key)
-    skin.no_five, skin.plan = gone, plan
-    f = tk.Frame(root)
-    f.place(x=0, y=0)
-    skin.build(f)
-    skin.show(usage(week, gone), "03:07")
-    root.update_idletasks()
-    return skin, f
-
-
 def words(w):
     out = [w.cget("text")] if isinstance(w, (tk.Label, tk.Button)) else []
     if isinstance(w, tk.Canvas):
@@ -172,48 +161,6 @@ def colors(w):
     for c in w.winfo_children():
         out |= colors(c)
     return out
-
-
-KEYS = ["card", "arc", "table", "slim", "mini"]
-
-
-@pytest.mark.parametrize("gone", [True, False])
-@pytest.mark.parametrize("key", KEYS)
-def test_skin_same_words_and_width(tkroot, key, gone):  # noqa: F811
-    """요금제를 올려도 글자와 폭은 그대로다. 게이지 색만 다르다 (12-25 사용자: `맥스 14%` 는 필요 없다)."""
-    up, f = build(tkroot, key, PLAN, gone, 60.0)
-    assert not any("맥스" in x or "120%" in x for x in words(f))
-    skin, f = build(tkroot, key, None, gone, 60.0)
-    assert up.width == skin.width
-    assert not colors(f) & {skins.base.P.plus, skins.base.P.plus_gauge}
-
-
-@pytest.mark.parametrize("key", ["card", "table", "slim", "mini"])
-def test_blue_only_past_old_limit(tkroot, key):  # noqa: F811
-    assert skins.base.P.plus not in colors(build(tkroot, key, PLAN, week=49.0)[1])
-    assert skins.base.P.plus in colors(build(tkroot, key, PLAN, week=60.0)[1])
-
-
-@pytest.mark.parametrize("gone", [True, False])
-@pytest.mark.parametrize("zoom", skins.base.ZOOMS)
-def test_card_longest_fits(tkroot, zoom, gone):  # noqa: F811
-    skins.base.set_zoom(zoom)
-    try:
-        skin, _ = build(tkroot, "card", PLAN, gone)
-        w = skin.week
-        assert w.value.winfo_reqwidth() + w.left.winfo_reqwidth() + 6 <= w.inner
-    finally:
-        skins.base.set_zoom(1.0)
-
-
-@pytest.mark.parametrize("gone", [True, False])
-@pytest.mark.parametrize("key", ["slim", "mini"])
-def test_bar_longest_fits(tkroot, key, gone):  # noqa: F811
-    skin, _ = build(tkroot, key, PLAN, gone)
-    c, w = skin.c, skin.week
-    assert c.bbox(w.value)[2] <= w.x + w.w + 2
-    if key == "slim":
-        assert c.itemcget(w.left, "text") == usage(1).week.left and c.bbox(w.value)[2] < c.bbox(w.left)[0]
 
 
 @pytest.fixture
@@ -257,7 +204,9 @@ def test_main_screen(app, tkroot, monkeypatch, on):  # noqa: F811
     scr = cooldown_main.MainScreen(app, m)
     f = tk.Frame(tkroot)
     scr._tab_usage(f)
+    # 게이지와 그 옆 글자는 요금제를 올려도 그대로다 (12-25 사용자: `맥스 14%` 와 하늘색 칠은 필요 없다)
     assert not any("맥스" in x for x in words(f))
+    assert skins.base.P.plus not in colors(f)
     for name in m.STATS_TABS:
         app._stats_period = name
         g = tk.Frame(tkroot)

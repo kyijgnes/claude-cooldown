@@ -13,8 +13,7 @@ nofive 를 붙이면 5시간 한도가 없는 계정으로 그린다.
     python _shot_skin.py card ok out.png nofive
 크기 배율은 zoom=1.25 처럼 준다 (작업표시줄 바는 늘 100%).
     python _shot_skin.py arc note out.png "새 버전 0.47" zoom=1.5
-plan 을 붙이면 맥스에서 울트라로 올린 계정으로 그린다. 주간 값은 week=97 처럼 바꾼다.
-    python _shot_skin.py slim ok out.png nofive plan week=97
+주간 값은 week=97 처럼 바꾼다.
 모델 이름은 model=Sonnet 처럼 바꾼다.
 작업표시줄 바에서 칸보다 긴 글자는 훑어 보여 주므로 보통은 첫머리만 찍힌다. tail 을 붙이면 다 훑은 끝을 찍는다.
     python _shot_skin.py mini err out.png "눌러서 클로드 코드 설치" nofive tail
@@ -41,7 +40,6 @@ import tkinter as tk  # noqa: E402
 from datetime import datetime, timedelta, timezone  # noqa: E402
 
 from cooldown_core import Limit, Usage  # noqa: E402
-from cooldown_plan import Plan  # noqa: E402
 
 import skins  # noqa: E402
 from skins.base import P, set_palette, set_zoom  # noqa: E402
@@ -107,7 +105,7 @@ def main() -> None:
     zoom = next((float(a[5:]) for a in extra if a.startswith("zoom=")), 1.0)
     none = "nofive" in extra
     model = next((a[6:] for a in extra if a.startswith("model=")), "")
-    words = [a for a in extra if a not in ("light", "dark", "auto", "nofive", "tail", "plan")
+    words = [a for a in extra if a not in ("light", "dark", "auto", "nofive", "tail")
              and not a.startswith(("zoom=", "model=", "week="))]
     WEEK = next((float(a[5:]) for a in extra if a.startswith("week=")), WEEK)
     set_palette(theme)
@@ -118,8 +116,6 @@ def main() -> None:
                          f"{[c.key for c in skins.SKINS]})")
 
     skin.no_five = none
-    if "plan" in extra:
-        skin.plan = Plan("울트라", "맥스", 2.0, 0)
     set_zoom(1.0 if skin.dockable else zoom)
     root = tk.Tk()
     root.withdraw()

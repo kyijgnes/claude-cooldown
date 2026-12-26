@@ -81,7 +81,7 @@ def _angle(pct: float) -> float:
     return START + SWEEP * max(0.0, min(100.0, pct)) / 100.0
 
 
-def _ring(pct: float | None, due: float | None = None, plan=None):
+def _ring(pct: float | None, due: float | None = None):
     """링 한 개를 이미지로 그린다. PIL 의 arc 는 bbox 안쪽으로 두께를 그린다.
     `due` 를 주면 그 자리에 '지금쯤' 눈금을 링을 가로질러 긋는다."""
     size = 2 * R_OUT + z(2)
@@ -98,21 +98,13 @@ def _ring(pct: float | None, due: float | None = None, plan=None):
     _cap(d, c, r, START, w, P.gauge)
     _cap(d, c, r, START + SWEEP, w, P.gauge)
 
-    cut = _angle(plan.cut) if plan is not None else None  # 전 요금제 한도 자리부터 끝까지
-    if cut is not None:
-        d.arc(box, cut, START + SWEEP, fill=P.plus_gauge, width=int(w))
-        _cap(d, c, r, START + SWEEP, w, P.plus_gauge)
-
     if pct is not None:
         color = tone(pct)
         end = _angle(pct)
         if end - START > 0.6:
             d.arc(box, START, end, fill=color, width=int(w))
         _cap(d, c, r, START, w, color)
-        over = cut is not None and end > cut
-        if over:
-            d.arc(box, cut, end, fill=P.plus, width=int(w))
-        _cap(d, c, r, end, w, P.plus if over else color)
+        _cap(d, c, r, end, w, color)
 
     if due is not None:
         # 링 두께를 한 뼘씩 넘겨 그어야 채워진 색 위에서도 눈에 걸린다
@@ -145,16 +137,15 @@ def _band(w: int, h: int, radius: int, fill: str, outline: str):
 class Gauge:
     """도넛 한 개 — 링 / 큰 숫자 / 이름 / 남은 시간."""
 
-    def __init__(self, canvas: tk.Canvas, cx: int, label: str, fonts, plan=None):
+    def __init__(self, canvas: tk.Canvas, cx: int, label: str, fonts):
         self.c = canvas
         self.cx = cx
         self.f_num, self.f_sig = fonts
-        self.plan = plan
         self.image = None  # PhotoImage 는 붙들어 두지 않으면 GC 로 사라진다
         self.drawn = None  # 마지막으로 그린 값 — 같으면 다시 그리지 않는다
 
         if HAVE_PIL:
-            self.image = _ring(None, plan=plan)
+            self.image = _ring(None)
             self.ring = canvas.create_image(cx, CY, image=self.image)
             self.track = self.arc = self.mark = None
         else:
@@ -196,7 +187,7 @@ class Gauge:
             return
         self.drawn = (pct, due)
         if HAVE_PIL:
-            image = _ring(pct, due, self.plan)  # 캔버스에 먼저 걸고 나서 참조를 옮긴다
+            image = _ring(pct, due)  # 캔버스에 먼저 걸고 나서 참조를 옮긴다
             self.c.itemconfigure(self.ring, image=image)
             self.image = image  # 놓으면 GC 로 사라진다
             return
@@ -264,7 +255,7 @@ class ArcSkin(Skin):
             week_x = mid + GAP_X
             self.five = Gauge(c, mid - GAP_X, "5시간", fonts)
             gap = mid - GAP_X + R_OUT, mid + GAP_X - R_OUT  # 링 사이 빈 가로 범위
-        self.week = Gauge(c, week_x, "주간", fonts, self.plan)
+        self.week = Gauge(c, week_x, "주간", fonts)
 
         x0, x1 = MARGIN, self.width - MARGIN
         self.line = c.create_line(x0, Y_LINE, x1, Y_LINE, fill=P.line)

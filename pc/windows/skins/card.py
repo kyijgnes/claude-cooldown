@@ -11,7 +11,7 @@ import tkinter as tk
 
 from cooldown_core import Pace, Usage, marks
 
-from .base import KR, MARK_W, NUM, P, Skin, dot_unit, fill_w, inside, mark_x, pace_color, plus_x, scoped_text, tone, z, zf
+from .base import KR, MARK_W, NUM, P, Skin, dot_unit, fill_w, inside, mark_x, pace_color, scoped_text, tone, z, zf
 from .claudi import Claudi
 
 # 치수는 100% 기준이다. build 첫머리 `_rescale` 이 크기 배율(base.z)대로 다시 잡는다.
@@ -36,9 +36,8 @@ _rescale()
 class Section:
     """한 한도 덩어리 — 이름 / 큰 숫자 + 남은시간 / 얇은 게이지."""
 
-    def __init__(self, parent: tk.Misc, label: str, inner: int, hint: bool = False, plan=None):
+    def __init__(self, parent: tk.Misc, label: str, inner: int, hint: bool = False):
         self.inner = inner
-        self.plan = plan  # 요금제를 올렸으면 전 요금제 한도를 넘긴 자리를 파랗게 (주간만)
         box = tk.Frame(parent, bg=P.bg)
         box.pack(fill="x", padx=PAD)
 
@@ -96,14 +95,8 @@ class Section:
         width = measured if measured > 1 else self.inner
         y0, y1 = BAR_TOP, BAR_TOP + BAR_H
         self.bar.create_rectangle(0, y0, width, y1, fill=P.gauge, width=0)
-        cut = plus_x(self.plan, width)
-        if cut is not None:
-            self.bar.create_rectangle(cut, y0, width, y1, fill=P.plus_gauge, width=0)
         if pct is not None:
-            end = fill_w(pct, width)
-            self.bar.create_rectangle(0, y0, end, y1, fill=color, width=0)
-            if cut is not None and end > cut:
-                self.bar.create_rectangle(cut, y0, end, y1, fill=P.plus, width=0)
+            self.bar.create_rectangle(0, y0, fill_w(pct, width), y1, fill=color, width=0)
         mark_due = p.due if p is not None else due
         if mark_due is not None:
             x = mark_x(mark_due, width)
@@ -151,7 +144,7 @@ class CardSkin(Skin):
         if not self.no_five:
             self.five = Section(parent, "5시간 한도", inner)
             tk.Frame(parent, bg=P.bg, height=z(14)).pack()
-        self.week = Section(parent, "주간 한도", inner, hint=True, plan=self.plan)
+        self.week = Section(parent, "주간 한도", inner, hint=True)
 
         tk.Frame(parent, bg=P.line, height=1).pack(fill="x", padx=PAD, pady=(z(18), 0))
 
