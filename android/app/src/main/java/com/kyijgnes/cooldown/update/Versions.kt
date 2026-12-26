@@ -5,9 +5,6 @@ package com.kyijgnes.cooldown.update
  */
 object Versions {
 
-    /** 태그 `v0.46` → `0.46`. 앞의 v 만 깎는다. */
-    fun fromTag(tag: String): String = tag.trim().trimStart('v', 'V')
-
     /**
      * `latest` 가 `mine` 보다 새로우면 true. 숫자 마디끼리 차례로 비교한다(`0.10` > `0.9`).
      * 모자란 마디는 0 으로 친다(`0.45` = `0.45.0`). 어느 쪽이든 비었거나 숫자가 없으면 false
@@ -26,14 +23,20 @@ object Versions {
     }
 
     /**
-     * 릴리스 자산(이름, 받는 주소) 가운데 폰에 깔 APK 하나를 고른다.
-     * 워크플로가 붙이는 `claude-cooldown-v0.46.apk` 를 먼저, 없으면 아무 `.apk`. 없으면 null.
+     * 릴리스 자산(이름, 받는 주소) 가운데 폰에 깔 APK 의 (버전, 주소). 없으면 null.
+     * 워크플로가 붙이는 `claude-cooldown-v0.46.apk` 꼴만 본다. 버전을 못 읽는 이름은 없는 것으로 친다.
      */
-    fun pickApk(assets: List<Pair<String, String>>): String? {
-        val apks = assets.filter { it.first.endsWith(".apk", ignoreCase = true) && it.second.startsWith("https://") }
-        return (apks.firstOrNull { it.first.startsWith("claude-cooldown", ignoreCase = true) } ?: apks.firstOrNull())
-            ?.second
+    fun pickApk(assets: List<Pair<String, String>>): Pair<String, String>? {
+        var best: Pair<String, String>? = null
+        for ((name, url) in assets) {
+            val ver = APK_NAME.matchEntire(name)?.groupValues?.get(1) ?: continue
+            if (!url.startsWith("https://")) continue
+            if (best == null || isNewer(ver, best.first)) best = ver to url
+        }
+        return best
     }
+
+    private val APK_NAME = Regex("claude-cooldown-v(\\d+(?:\\.\\d+)*)\\.apk")
 
     private fun parts(v: String): List<Int> =
         Regex("\\d+").findAll(v).mapNotNull { it.value.toIntOrNull() }.toList()

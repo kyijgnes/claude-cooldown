@@ -38,18 +38,18 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 WIN = os.path.join(ROOT, "windows")
 ICON = os.path.join(WIN, "앱아이콘.ico")
 NAME = "클로드 쿨다운"
-# ★★ **버전은 한 곳에서만 적는다 — `android/app/build.gradle.kts` 의 `versionName`.**
-#   릴리스 태그(v0.11)·apk·이 exe 이름이 전부 그걸 따른다. 예전에는 exe 이름을 손으로
-#   올려서 로컬만 0.31 인데 릴리스는 0.10 인 꼴이 났다(2026-08-04 에 고침).
-GRADLE = os.path.join(os.path.dirname(ROOT), "android", "app", "build.gradle.kts")
+# ★★ **PC 버전은 한 곳에서만 적는다: `pc/version.txt`.** 릴리스 태그(v0.11)와 이 exe·zip 이름이 그걸 따른다.
+#   폰 앱 버전은 `android/app/build.gradle.kts` 에 따로 있고 폰 앱이 바뀐 릴리스에서만 올린다(2026-12-27 에 나눔.
+#   그 전에는 하나라서 PC 만 바뀐 릴리스에도 폰에 업데이트가 떴다). 빠뜨림 검사는 `cooldown_phonever.py`.
+VERSION = os.path.join(ROOT, "version.txt")
 
 
 def version() -> str:
-    """gradle 에 적힌 버전 번호. 못 읽으면 이름에 번호를 안 붙인다(빌드는 계속)."""
+    """`version.txt` 에 적힌 PC 버전 번호. 못 읽으면 이름에 번호를 안 붙인다(빌드는 계속)."""
     try:
-        with open(GRADLE, encoding="utf-8") as f:
-            m = re.search(r'versionName\s*=\s*"([^"]+)"', f.read())
-        return m.group(1) if m else ""
+        with open(VERSION, encoding="utf-8") as f:
+            ver = f.read().strip()
+        return ver if re.fullmatch(r"\d+(\.\d+)*", ver) else ""
     except OSError:
         return ""
 
@@ -146,7 +146,7 @@ def main() -> int:
     built = os.path.join(ROOT, "dist", NAME)  # PyInstaller 가 지은 폴더 (버전 번호 없음)
     ver = version()
     if not ver:
-        print("! 버전 번호를 못 읽었다 (android/app/build.gradle.kts 의 versionName)")
+        print("! 버전 번호를 못 읽었다 (pc/version.txt)")
         print(f"완성: {built}  (버전 번호 없는 채로 둔다)")
         shutil.rmtree(os.path.join(ROOT, "build"), ignore_errors=True)
         return 0

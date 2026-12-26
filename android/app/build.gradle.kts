@@ -56,7 +56,9 @@ android {
         applicationId = "com.kyijgnes.cooldown"
         minSdk = 26
         targetSdk = 36
-        // ★ 나눠주기 전에 versionCode 를 올릴 것. 안 올리면 폰이 업데이트인지 구별을 못 한다.
+        // ★ **폰 앱이 바뀐 릴리스에서만** 둘 다 올린다(그 릴리스의 PC 버전 `pc/version.txt` 와 같은 번호로).
+        //   폰은 APK 이름의 이 버전으로 새 버전인지 안다. PC 만 바뀌었으면 그대로 둔다.
+        //   빠뜨렸는지는 `python pc/cooldown_phonever.py` 가 보고, 워크플로도 같은 검사로 막는다.
         versionCode = 83
         versionName = "0.83"
     }

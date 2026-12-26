@@ -10,7 +10,7 @@ import pytest
 from test_release_retry import BASH, YML
 
 TAG = "v9.9"
-APK, ZIP = f"claude-cooldown-{TAG}.apk", f"claude-cooldown-{TAG}.zip"
+APK, ZIP = "claude-cooldown-v9.7.apk", f"claude-cooldown-{TAG}.zip"
 GH = r'''#!/bin/bash
 echo "$*" >> calls
 cmd="$2"; shift 2
@@ -34,7 +34,7 @@ def _script():
 def _run(d):
     (d / "step.sh").write_text('gh() { bash ./gh "$@"; }\n' + _script(), encoding="utf-8", newline="\n")
     (d / "gh").write_text(GH, encoding="utf-8", newline="\n")
-    got = subprocess.run([BASH, "-e", "step.sh"], cwd=d, env={**os.environ, "TAG": TAG},
+    got = subprocess.run([BASH, "-e", "step.sh"], cwd=d, env={**os.environ, "TAG": TAG, "APK": APK},
                          stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
     return got.returncode
 
@@ -84,6 +84,6 @@ def test_lost_asset_stays_draft(box):
 def test_only_the_last_job_touches_the_release():
     text = open(YML, encoding="utf-8").read()
     build, last = text.split("\n  release:\n")
-    assert "contents: write" not in build and "gh release" not in build and "action-gh-release" not in text
+    assert "contents: write" not in build and set(re.findall(r"gh release (\w+)", build)) == {"download"} and "action-gh-release" not in text
     assert re.search(r"needs: \[apk, exe\]", last) and "refs/tags/" in last
     assert "--generate-notes" not in _script()
