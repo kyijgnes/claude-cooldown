@@ -1072,8 +1072,7 @@ class App:
     def _sync_layout(self) -> None:
         """본체가 지금 값과 다른 모양이면 다시 짓는다(5시간 칸을 넣거나 빼고, 긴 모델 이름에 글자 칸을 맞춘다).
         공룡 점프 중이거나 끌고 있으면 미룬다. 판을 닫을 때와 1분마다 다시 본다."""
-        same = (self.skin.no_five == self.no_five and self.skin.plan == self.plan
-                and not self.skin.fit(self.last_usage))
+        same = (self.skin.no_five == self.no_five and not self.skin.fit(self.last_usage))
         if (same or self._dino_board is not None
                 or self._dragging or self._char_drag):
             return
@@ -1093,7 +1092,6 @@ class App:
         # 크기 배율 — 작업표시줄 바는 띠 높이를 따르므로 늘 100%
         set_zoom(1.0 if self.skin.dockable else self._zoom())
         self.skin.no_five = self.no_five
-        self.skin.plan = self.plan
         if hasattr(self.skin, "set_scoped_every"):
             self.skin.scoped_every = self._scoped_every()  # 글자 칸 폭이 이 값에 달려 있어 짓기 전에 넣는다
         self.skin.fit(self.last_usage)
@@ -3057,8 +3055,7 @@ class App:
         parts = ["클로드 쿨다운"]
         for limit in (usage.five, usage.week):
             if limit.pct is not None:
-                more = f" ({self.plan.text(limit.pct)})" if self.plan and limit is usage.week else ""
-                parts.append(f"{limit.label} {limit.pct:.0f}%{more}  {limit.left}")
+                parts.append(f"{limit.label} {limit.pct:.0f}%  {limit.left}")
         # 좁은 스킨(슬림 바)에는 눈금만 서므로, 숫자는 여기서도 읽을 수 있게 한다
         p = marks(usage).week
         if p is not None:

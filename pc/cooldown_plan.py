@@ -36,25 +36,12 @@ NEAR_ZERO = 5.0  # 요금제가 바뀌면 주간이 0% 부터 다시 센다. 다
 
 @dataclass(frozen=True)
 class Plan:
-    """올린 요금제 하나. 화면은 이 값이 있을 때만 전 요금제 기준을 함께 보여 준다."""
+    """올린 요금제 하나. 이 값이 있으면 사용 기록을 전 요금제 기준으로 센다."""
 
     now: str  # 지금 요금제 이름
     base: str  # 올리기 전 요금제 이름
     ratio: float  # 지금 한도 ÷ 전 한도 (늘 1 보다 크다)
     since: int  # 바뀐 때 (epoch 초)
-
-    @property
-    def cut(self) -> float:
-        """전 요금제 한도가 지금 게이지의 몇 % 자리인가."""
-        return 100 / self.ratio
-
-    def text(self, pct: float | None) -> str:
-        """`맥스 194%`. 값이 없으면 빈 문자열."""
-        return "" if pct is None else f"{self.base} {pct * self.ratio:.0f}%"
-
-    @property
-    def longest(self) -> str:
-        return self.text(100.0)
 
 
 # ---------------------------------------------------------------- 읽기
