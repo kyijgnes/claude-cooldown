@@ -44,7 +44,7 @@ import cooldown_selfupdate
 import skins
 from cooldown_core import LoginRequired, marks
 from skins import thumbs
-from skins.base import KR, MARK_W, NUM, P, fill_w, mark_x, tone
+from skins.base import DueHover, KR, MARK_W, NUM, P, fill_w, mark_x, tone
 
 W = 580  # 창 폭 (px)
 MIN_H = 400  # 창 최소 높이. 실제 높이는 모든 탭 중 가장 큰 것에 맞춰 한 번 정해 고정한다.
@@ -778,6 +778,7 @@ class MainScreen:
         if due is not None:
             x = mark_x(due, INNER)
             c.create_rectangle(x, 0, x + MARK_W, h + 4, fill=P.title, width=0)
+            DueHover(c).mark("due", x, 0, h + 4, due)
         if not when:
             return
         parts = []

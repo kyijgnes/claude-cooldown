@@ -11,7 +11,7 @@ import tkinter as tk
 
 from cooldown_core import Pace, Usage, marks
 
-from .base import KR, MARK_W, NUM, P, Skin, dot_unit, fill_w, inside, mark_x, pace_color, scoped_text, tone, z, zf
+from .base import DueHover, KR, MARK_W, NUM, P, Skin, dot_unit, fill_w, inside, mark_x, pace_color, scoped_text, tone, z, zf
 from .claudi import Claudi
 
 # 치수는 100% 기준이다. build 첫머리 `_rescale` 이 크기 배율(base.z)대로 다시 잡는다.
@@ -67,6 +67,7 @@ class Section:
             box, height=BAR_BOX, width=inner, bg=P.bg, highlightthickness=0, bd=0
         )
         self.bar.pack(fill="x")
+        self.hover = DueHover(self.bar)
 
     def set(
         self,
@@ -98,9 +99,12 @@ class Section:
         if pct is not None:
             self.bar.create_rectangle(0, y0, fill_w(pct, width), y1, fill=color, width=0)
         mark_due = p.due if p is not None else due
-        if mark_due is not None:
+        if mark_due is None:
+            self.hover.drop("due")
+        else:
             x = mark_x(mark_due, width)
             self.bar.create_rectangle(x, 0, x + MARK_W, BAR_BOX, fill=P.title, width=0)
+            self.hover.mark("due", x, 0, BAR_BOX, mark_due)
 
 
 class CardSkin(Skin):

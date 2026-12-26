@@ -77,6 +77,7 @@ import skins  # noqa: E402
 from cooldown_dino_view import DinoBoard  # noqa: E402
 from cooldown_main import MainScreen  # noqa: E402  메인 화면(사용량 세부 + 모든 설정)
 from skins.base import (  # noqa: E402
+    DueHover,
     KR,
     AwayWatch,
     MARK_W,
@@ -4223,11 +4224,14 @@ class App:
             )
         k = times.count(1.0) if plan is not None else n  # 여기부터 올린 요금제
         y = height - DAY_PP / top_v * height
+        hover = DueHover(c)
         if k:
             c.create_line(0, y, k * pitch, y, fill=P.title, width=1, dash=(3, 3))
+            hover.line("day", 0, k * pitch, y, DAY_PP)
         if k < n:
             y = height - DAY_PP * plan.ratio / top_v * height
             c.create_line(k * pitch, y, width, y, fill=P.title, width=1, dash=(3, 3))
+            hover.line("up", k * pitch, width, y, DAY_PP * plan.ratio)
             App._mark_plan(c, k * pitch if k else None, height, plan)
 
     @staticmethod
@@ -4379,6 +4383,7 @@ class App:
             )
         y = height - DAY_PP * times / top_v * height
         c.create_line(0, y, width, y, fill=P.title, width=1, dash=(3, 3))
+        DueHover(c).line("day", 0, width, y, DAY_PP * times)
 
     @staticmethod
     def _gap_sentence(p) -> str:

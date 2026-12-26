@@ -203,6 +203,118 @@ def seg_fills(pct: float | None, count: int, pitch: float, seg_w: float) -> list
     return out
 
 
+# ---------------------------------------------------------------- 적정선에 마우스를 올리면 뜨는 값
+HOVER_X = 5  # 눈금은 2px 이라 좌우로 이만큼 봐준다
+HOVER_Y = 4  # 가로 점선(사용 기록)은 위아래로 이만큼 봐준다
+TIP_GAP = 4  # 선과 값 사이
+
+
+def screen_at(widget: tk.Misc, x: int, y: int) -> tuple[int, int, int, int]:
+    """(x, y) 가 있는 모니터 전체 (왼쪽, 위, 오른쪽, 아래). 못 재면 주 모니터."""
+    try:
+        import win32api
+
+        return tuple(win32api.GetMonitorInfo(win32api.MonitorFromPoint((int(x), int(y)), 2))["Monitor"])
+    except Exception:  # noqa: BLE001
+        return 0, 0, widget.winfo_screenwidth(), widget.winfo_screenheight()
+
+
+def tip_spot(x: float, top: float, bottom: float, w: int, h: int, screen) -> tuple[int, int]:
+    """값을 놓을 화면 자리. `x` 를 가운데로 `top` 위에, 위가 모자라면 `bottom` 아래에 놓는다.
+    어느 쪽이든 top~bottom 과 안 겹치므로 커서 밑에 깔려 깜빡이는 일이 없다."""
+    left, up, right, _down = screen
+    px = max(left, min(int(round(x - w / 2)), right - w))
+    py = int(top) - TIP_GAP - h
+    return px, (py if py >= up else int(bottom) + TIP_GAP)
+
+
+class DueHover:
+    """캔버스에 그은 적정선에 마우스를 올리면 바로 그 % 를 띄운다. 캔버스마다 하나.
+
+    선을 그리는 쪽이 `put` 으로 자리와 글자를 맡긴다. 마우스를 둔 채 다시 그려도 값이 따라온다.
+    누르고 있는 동안(누르기·끌기·우클릭)은 안 띄운다. 창은 캔버스의 자식이라 캔버스와 같이 없어진다.
+    """
+
+    def __init__(self, canvas: tk.Canvas, clear_window: bool = False):
+        self.c = canvas
+        self.clear_window = clear_window  # 값을 선 바로 위가 아니라 창 바깥에 놓는다 (낮은 바의 숫자를 안 가린다)
+        self.spots: dict = {}  # 이름 → (x0, y0, x1, y1, 가운데 x 또는 None, 글자)
+        self.at: tuple[int, int] | None = None  # 캔버스 안 마우스 자리
+        self.tip: tk.Toplevel | None = None
+        self.label: tk.Label | None = None
+        canvas.bind("<Enter>", self._move, add="+")
+        canvas.bind("<Motion>", self._move, add="+")
+        for seq in ("<Leave>", "<ButtonPress>", "<Unmap>"):
+            canvas.bind(seq, self._gone, add="+")
+
+    def put(self, key, box, text: str, x: float | None = None) -> None:
+        """`box` 안에 마우스가 있으면 `text` 를 띄운다. `x` 를 안 주면 값이 마우스를 따라간다(가로 점선)."""
+        self.spots[key] = (*box, x, text)
+        self._sync()
+
+    def mark(self, key, x: float, y0: float, y1: float, due: float) -> None:
+        """게이지의 세로 눈금 하나 (`x` 는 눈금 왼쪽)."""
+        self.put(key, (x - HOVER_X, y0, x + MARK_W + HOVER_X, y1), f"적정선 {due:.0f}%", x + MARK_W / 2)
+
+    def line(self, key, x0: float, x1: float, y: float, due: float) -> None:
+        """그래프의 가로 점선 하나."""
+        self.put(key, (x0, y - HOVER_Y, x1, y + HOVER_Y + 1), f"하루 적정선 {due:.0f}%")
+
+    def drop(self, key) -> None:
+        self.spots.pop(key, None)
+        self._sync()
+
+    def _move(self, e) -> None:
+        self.at = None if e.state & 0x700 else (e.x, e.y)  # 0x700 = 마우스 단추 셋 가운데 하나라도 눌림
+        self._sync()
+
+    def _gone(self, _e=None) -> None:
+        self.at = None
+        self._sync()
+
+    def _sync(self) -> None:
+        hit = None
+        if self.at is not None:
+            mx, my = self.at
+            hit = next((s for s in self.spots.values() if s[0] <= mx < s[2] and s[1] <= my < s[3]), None)
+        try:
+            if hit is None:
+                self._hide()
+            else:
+                self._show(hit)
+        except tk.TclError:  # 그리는 사이 창이 닫혔다
+            self.tip = None
+
+    def _hide(self) -> None:
+        tip, self.tip = self.tip, None
+        if tip is not None:
+            tip.destroy()
+
+    def _show(self, spot) -> None:
+        x0, y0, x1, y1, x, text = spot
+        fresh = self.tip is None
+        if fresh:
+            self.tip = tk.Toplevel(self.c, bg=P.faint)  # 바탕 1px 이 테두리로 보인다
+            self.tip.withdraw()
+            self.tip.overrideredirect(True)  # 테두리 없는 창은 Tk 가 포커스를 안 주고 편다
+            self.tip.attributes("-topmost", True)
+            self.label = tk.Label(self.tip, bg=P.track, fg=P.title, font=(KR, 9), padx=6, pady=1, bd=0)
+            self.label.pack(padx=1, pady=1)
+        self.label.config(text=text)
+        self.tip.update_idletasks()
+        rx, ry = self.c.winfo_rootx(), self.c.winfo_rooty()
+        top, bottom = ry + y0, ry + y1
+        if self.clear_window:
+            win = self.c.winfo_toplevel()
+            top, bottom = win.winfo_rooty(), win.winfo_rooty() + win.winfo_height()
+        cx = rx + (self.at[0] if x is None else x)
+        px, py = tip_spot(cx, top, bottom, self.tip.winfo_reqwidth(), self.tip.winfo_reqheight(),
+                          screen_at(self.c, rx + self.at[0], ry + self.at[1]))
+        self.tip.geometry(f"+{px}+{py}")
+        if fresh:
+            self.tip.deiconify()
+
+
 def worst(usage: Usage) -> float | None:
     """두 한도 중 더 급한 쪽 — 한 개짜리 상태 표시에 쓴다."""
     values = [x for x in (usage.five.pct, usage.week.pct) if x is not None]
