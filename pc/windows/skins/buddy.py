@@ -224,6 +224,7 @@ class Buddy:
         self.right = pack.faces_right(name, root)
         self.on_morph = None  # 앱이 건다: 5초 꾹 누르거나 알이 깨지면 불러 바를 공룡 점프 판으로 (`open_dino`)
         self.mirror: tk.Canvas | None = None  # 알림 칸: 같은 그림을 겹쳐 그린다
+        self.word_left = lambda: None  # 바가 건다: 늘 떠 있는 글자의 왼쪽 끝 x. 없으면 None (옷장 볼 때 비켜 선다)
         self.home_x = (self.x0 + self.x1) / 2
         self.x = self.home_x
         self.dir = 1 if self.right else -1

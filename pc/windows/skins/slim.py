@@ -488,6 +488,7 @@ class SlimSkin(Skin):
             self.claudi.fenced = own_room
             if not self.compact:
                 self.claudi.mirror = self.slot
+            self.claudi.word_left = self.word_left
         else:
             self.claudi = Claudi(self.c, (x1, 0, box_r, self.h))
         self.claudi.home(mascot_cx)
@@ -659,6 +660,16 @@ class SlimSkin(Skin):
             self.slot.coords(item, x + ox, y + oy)
             self.slot.itemconfigure(item, fill=bg, **cfg)
         self.slot.tag_raise(self.model)
+
+    def word_left(self) -> float | None:
+        """늘 떠 있는 모델별 글자의 왼쪽 끝(본체 x). 글자가 가끔만 뜨는 바거나 비었으면 None."""
+        if self.compact or not self.no_five:
+            return None
+        try:
+            box = self.slot.bbox(self.model)
+            return self.c.coords(self._slot_win)[0] - self.right_w + max(0, box[0]) if box else None
+        except (tk.TclError, IndexError):
+            return None
 
     def _slot_after(self, gen: int, ms: int, fn) -> None:
         try:

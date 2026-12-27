@@ -622,6 +622,12 @@ class Stage:
                 if abs(b.x - b.home_x) > 2:
                     b._go_home()
                 return
+            spot = self.look_x()
+            if b.x > spot + 1:              # 끝에 놓였다: 글자를 비켜 선다
+                self.stand_pic("비킴", "걷기")
+                b._face(-1)
+                b.x = max(spot, b.x - WALK * dt)
+                return
             b._face(1)
         self._ground(dt)
         lo, hi = self.yard()
@@ -877,13 +883,20 @@ class Stage:
         if self.rng.random() >= T.WARDROBE_P:
             return False
         self.to_closet = True
-        self.b.target = self.b._bounds()[1]
+        self.b.target = self.look_x()
         return True
+
+    def look_x(self) -> float:
+        """바 안에서 옷장을 보고 설 자리: 오른쪽 끝. 늘 떠 있는 글자가 있으면 그 왼쪽(얼굴·옷이 안 가리게)."""
+        b = self.b
+        lo, hi = b._bounds()
+        word = b.word_left()
+        return hi if word is None else max(lo, min(hi, word - b.w / 2))
 
     def arrived(self) -> None:
         """거닐던 곳에 닿았다."""
         b = self.b
-        if self.to_closet and not b.mode and abs(b.x - b._bounds()[1]) < 1 and self.things.field is not None:
+        if self.to_closet and not b.mode and abs(b.x - self.look_x()) < 3 and self.things.field is not None:
             b.mode = "놀이"
             self.open_closet()
         self.to_closet = False

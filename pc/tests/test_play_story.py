@@ -467,6 +467,15 @@ def test_closet_by_itself(world):
     assert not r.f.things.closet_up()
 
 
+def test_closet_beside_the_word_that_stays(world):
+    """오른쪽 끝에 늘 떠 있는 글자가 있으면 그 왼쪽에 서서 본다."""
+    r = world()
+    r.b.word_left = lambda: r.b.x1 - 60
+    open_closet(r)
+    r.run(1.5)
+    assert r.b.x + r.b.w / 2 <= r.b.x1 - 59 and r.f.things.closet_up()
+
+
 def test_outfit_combos(world):
     r = world()
     r.dress("곰")
