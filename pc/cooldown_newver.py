@@ -10,7 +10,7 @@
   함께 센다). 평소 6시간에 한 번, zip 이 아직 안 붙은 릴리스면 `PENDING_EVERY` 마다 다시 묻고,
   단추 연타까지 합쳐 `AskLimit` 이 시간당 `HOUR_CAP` 번을 넘지 않게 막는다(12-16).
 - 내 버전: exe 는 빌드할 때 폴더에 넣은 `version.txt`(`build_exe.py`), 소스로 돌 때는
-  `android/app/build.gradle.kts` 의 `versionName`(버전은 거기 한 곳이다).
+  `pc/version.txt`(PC 버전은 거기 한 곳이다. 폰 앱 버전은 따로라서 릴리스에 붙은 APK 이름은 안 본다).
 
 확인: `python pc/cooldown_newver.py`
 """
@@ -40,19 +40,14 @@ HOUR_CAP = 30                  # 한 시간에 묻는 한도
 FIRST_WAIT = 5 if os.environ.get(API_ENV) else 90  # 켜고 이만큼 뒤에 저절로 처음 묻는다(켜는 순간이 붐비지 않게). 단추는 안 기다린다
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
-_GRADLE = os.path.join(os.path.dirname(_HERE), "android", "app", "build.gradle.kts")
 
 
 def current() -> str:
     """지금 도는 쿨다운의 버전("0.39"). 모르면 빈 문자열 — 그러면 알리지 않는다."""
     try:
-        if getattr(sys, "frozen", False):
-            with open(os.path.join(os.path.dirname(sys.executable), VERSION_FILE),
-                      encoding="utf-8") as f:
-                return f.read().strip()
-        with open(_GRADLE, encoding="utf-8") as f:
-            m = re.search(r'versionName\s*=\s*"([^"]+)"', f.read())
-        return m.group(1) if m else ""
+        folder = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else _HERE
+        with open(os.path.join(folder, VERSION_FILE), encoding="utf-8") as f:
+            return f.read().strip()
     except OSError:
         return ""
 

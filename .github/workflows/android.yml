@@ -1,6 +1,9 @@
 # 릴리스 만들기 — 폰 APK + 윈도우 exe(zip)
 #
 # 태그를 밀면(v0.2 처럼) APK 와 exe 를 만들어 **둘 다** 릴리스에 붙인다.
+# ★ **버전이 둘이다.** 태그와 zip 은 PC 버전(pc/version.txt), APK 이름은 폰 앱 버전(build.gradle.kts).
+#   폰은 APK 이름으로 새 버전인지 안다. 폰 앱이 안 바뀐 릴리스에는 앞 릴리스의 APK 를 **그대로** 다시 붙인다
+#   (같은 버전이면 같은 파일. 부품 내려받기가 막혀 PC 릴리스까지 늦는 일도 없다).
 # ★ **exe 를 빠뜨리지 않는다.** 예전에는 exe 를 손으로 올려서 v0.14 처럼 APK 만 달린
 #   릴리스가 나왔다. 손으로 하지 말 것 — 이 워크플로가 늘 같이 올린다.
 # ★ **둘 다 붙은 뒤에 공개한다**(맨 아래 release 작업). v0.69 까지는 APK 만 붙은 채 먼저 공개돼
@@ -22,9 +25,18 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    outputs:
+      name: ${{ steps.phone.outputs.name }}
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # 폰 버전 검사가 앞 태그들과 대조한다
+
+      # 폰 앱이 바뀌었는데 버전을 안 올렸으면 여기서 멈춘다. 통과하면 APK 이름을 내준다.
+      - name: 폰 버전 확인
+        id: phone
+        run: python3 pc/cooldown_phonever.py
 
       - name: 서명 키 확인
         env:
@@ -37,14 +49,34 @@ jobs:
             exit 1
           fi
 
+      # 최신 릴리스에 같은 폰 버전의 APK 가 있으면 그것을 쓴다. 없거나 못 받으면 새로 만든다.
+      # (시험: pc/tests/test_phonever.py)
+      - name: 앞 릴리스의 APK 찾기
+        id: prev
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          APK: ${{ steps.phone.outputs.name }}
+        run: |
+          if gh release download --pattern "$APK" --dir . --clobber && [ -s "$APK" ]; then
+            echo "폰 앱이 그대로라 앞 릴리스의 $APK 를 쓴다."
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          else
+            rm -f "$APK"
+            echo "$APK 를 새로 만든다."
+          fi
+
       - uses: actions/setup-java@v4
+        if: steps.prev.outputs.found != 'true'
         with:
           distribution: temurin
           java-version: "21"
 
       - uses: gradle/actions/setup-gradle@v4
+        if: steps.prev.outputs.found != 'true'
 
       - name: 빌드
+        if: steps.prev.outputs.found != 'true'
         working-directory: android
         env:
           COOLDOWN_KEYSTORE_B64: ${{ secrets.COOLDOWN_KEYSTORE_B64 }}
@@ -76,25 +108,24 @@ jobs:
           done
 
       - name: 이름 붙이기
-        id: apk
+        if: steps.prev.outputs.found != 'true'
+        env:
+          APK: ${{ steps.phone.outputs.name }}
         run: |
-          src=android/app/build/outputs/apk/release/app-release.apk
           # ★ 이름은 ASCII 로. 한글로 지으면 GitHub 이 릴리스 자산 이름에서 통째로 깎아내
           #   '-v0.3.apk' 같은 게 붙는다 (v0.3 에서 실제로 그랬다).
-          out="claude-cooldown-${GITHUB_REF_NAME:-dev}.apk"
-          cp "$src" "$out"
-          echo "path=$out" >> "$GITHUB_OUTPUT"
+          cp android/app/build/outputs/apk/release/app-release.apk "$APK"
 
       # 서명이 정말 그 키인지 로그에 남긴다 — 지문이 매번 같아야 한다.
       - name: 서명 지문 남기기
         run: |
           signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort | tail -1)
-          "$signer" verify --print-certs "${{ steps.apk.outputs.path }}"
+          "$signer" verify --print-certs "${{ steps.phone.outputs.name }}"
 
       - uses: actions/upload-artifact@v4
         with:
           name: apk
-          path: ${{ steps.apk.outputs.path }}
+          path: ${{ steps.phone.outputs.name }}
           if-no-files-found: error
           overwrite: true  # 이 작업만 다시 돌렸을 때
 
@@ -125,13 +156,13 @@ jobs:
         run: python build_exe.py
         working-directory: pc
 
-      # 버전 번호는 gradle 의 versionName 을 따르므로 태그와 어긋날 수 있다 — 여기서 잡는다.
+      # 버전 번호는 pc/version.txt 를 따르므로 태그와 어긋날 수 있다 — 여기서 잡는다.
       - name: 버전 번호가 태그와 같은지
         shell: bash
         run: |
           want="pc/dist/claude-cooldown-${GITHUB_REF_NAME}.zip"
           if [ ! -f "$want" ]; then
-            echo "::error::$want 가 없다. build.gradle.kts 의 versionName 과 태그가 어긋났다."
+            echo "::error::$want 가 없다. pc/version.txt 와 태그가 어긋났다."
             ls -1 pc/dist || true
             exit 1
           fi
@@ -167,8 +198,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
+          APK: ${{ needs.apk.outputs.name }}
         run: |
-          apk="claude-cooldown-$TAG.apk"
+          apk="${APK:?폰 APK 이름이 비었다}"
           zip="claude-cooldown-$TAG.zip"
           for f in "$apk" "$zip"; do
             if [ ! -s "files/$f" ]; then
