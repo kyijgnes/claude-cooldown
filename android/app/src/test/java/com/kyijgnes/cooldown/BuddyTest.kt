@@ -104,11 +104,9 @@ class BuddyTest {
     private fun import(b: ByteArray) = BuddyPack.importStream(ctx, ByteArrayInputStream(b))
 
     @Test
-    fun `가져오면 고를 수 있고 고르기 전에는 클로디`() {
+    fun `가져오면 바로 서고 같은 이름은 바꿔 넣는다`() {
         assertEquals(listOf("시험떡"), import(pack()))
         assertEquals(listOf("시험떡"), BuddyPack.names(ctx))
-        assertNull(BuddyPack.current(ctx))           // 가져와도 저절로 안 바뀐다 (PC 와 같다)
-        BuddyPack.setActive(ctx, "시험떡")
         val ch = BuddyPack.current(ctx)
         assertNotNull(ch)
         assertTrue("모르는 동작은 버린다", "모르는동작" !in ch!!.motions)
@@ -119,6 +117,36 @@ class BuddyTest {
         BuddyPack.remove(ctx, "시험떡")
         assertNull(BuddyPack.current(ctx))
         assertTrue(BuddyPack.names(ctx).isEmpty())
+    }
+
+    @Test
+    fun `클로디는 가져온 캐릭터가 없을 때만 선다`() {
+        assertNull("팩이 없으면 클로디", BuddyPack.active(ctx))
+        BuddyPack.setActive(ctx, "없는 이름")
+        assertNull(BuddyPack.active(ctx))
+        BuddyPack.setActive(ctx, null)                          // 클로디로 저장돼 있음
+        import(pack("나떡"))
+        assertEquals("가져오면 바로 그 캐릭터", "나떡", BuddyPack.current(ctx)!!.name)
+        import(pack("가떡"))
+        assertEquals("고른 것이 없으면 첫 캐릭터", "가떡", BuddyPack.active(ctx))
+        BuddyPack.setActive(ctx, "나떡")
+        assertEquals("고른 것이 있으면 그것", "나떡", BuddyPack.active(ctx))
+        import(pack("다떡"))
+        assertEquals("다른 것을 가져와도 안 바뀐다", "나떡", BuddyPack.active(ctx))
+        BuddyPack.setActive(ctx, "없는 이름")
+        assertEquals("이름이 사라졌으면 첫 캐릭터", "가떡", BuddyPack.current(ctx)!!.name)
+        BuddyPack.setActive(ctx, "나떡")
+        BuddyPack.remove(ctx, "나떡")
+        assertEquals("고른 것을 빼면 첫 캐릭터", "가떡", BuddyPack.current(ctx)!!.name)
+        BuddyPack.setActive(ctx, null)
+        val m = Mascot()
+        BuddyPack.sync(ctx, m, Snapshot.EMPTY)
+        assertEquals("그리는 쪽에도 클로디가 안 선다", "가떡", m.buddy!!.character.name)
+        BuddyPack.remove(ctx, "가떡")
+        BuddyPack.remove(ctx, "다떡")
+        assertNull("마지막 팩을 빼면 클로디", BuddyPack.current(ctx))
+        BuddyPack.sync(ctx, m, Snapshot.EMPTY)
+        assertNull(m.buddy)
     }
 
     @Test
@@ -244,7 +272,41 @@ class BuddyTest {
                 }
             }
             save(bmp, "실제팩_$ci.png")
+            ch.play?.let { realPlay(ch, it, "실제팩_${ci}_차림.png") }
         }
+    }
+
+    /** 진짜 팩의 놀이: 그림을 하나도 빠짐없이 펼쳐 보고(창고는 48MB 를 안 넘음), 차림과 단계마다 네 동작을 그린다. */
+    private fun realPlay(ch: Buddy.Character, p: com.kyijgnes.cooldown.play.Play, name: String) {
+        val layers = p.outfits.values.flatMap { o -> o.stages.values + o.motions.let { listOf(it) } }
+        val clips = (p.roles.values + p.items.values.flatMap { it.roles.values } + p.outfits.values.flatMap { it.roles.values } +
+            p.outfits.values.flatMap { o -> o.bites.flatMap { listOf(it.tap, it.then) } } + layers.flatMap { it.values } +
+            ch.motions.values).flatten().distinctBy { it.file.path }
+        var peak = 0L
+        var most = 0L
+        for (c in clips) {
+            val bmp = Buddy.Sheets.get(c.file)
+            assertNotNull("${c.file}", bmp)
+            most = maxOf(most, bmp!!.byteCount.toLong())
+            peak = maxOf(peak, Buddy.Sheets.bytes)
+        }
+        assertTrue("$peak", peak <= Buddy.Sheets.MAX_BYTES)
+        val rows = listOf("" to "") + p.outfits.values.flatMap { o -> (listOf("") + o.stages.keys).map { o.name to it } }
+        val show = listOf("서기", "놀람", "걷기", "끌림", "잠", "축하")
+        val cell = 150
+        val bmp = Bitmap.createBitmap(cell * 2 * show.size, cell * 2 * rows.size, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        c.drawColor(Color.rgb(222, 236, 250))
+        rows.forEachIndexed { y, (outfit, stage) ->
+            val b = Buddy(ch)
+            b.wear(outfit, stage)
+            show.forEachIndexed { x, m ->
+                b.update(m, x, x * 300)
+                b.draw(c, cell * (2 * x + 1f), cell * 2 * (y + 1) - 8f, 110f, 1, x * 300 + 8)
+            }
+        }
+        save(bmp, name)
+        println("놀이 그림 ${clips.size}개 · 가장 큰 한 장 ${most / 1048576f}MB · 창고 최고 ${peak / 1048576f}MB · 큰 그림 ${p.tallest}배")
     }
 
     // ---------------------------------------------------------------- 손가락 놀이 · 인사 · 먹기 (12-02, 설계 8절 캐A)
@@ -445,7 +507,7 @@ class BuddyTest {
         val ch = m.buddy!!.character
         for (mo in Buddy.NEW_MOTIONS) assertTrue("$mo 그림이 있다", ch.clips(mo).isNotEmpty())
         assertEquals("헤롱은 기절을 빌린다", ch.motions["기절"], ch.clips("헤롱"))
-        assertEquals(27, Buddy.MOTIONS.size)
+        assertEquals("PC 가 아는 동작 전부", 33, Buddy.MOTIONS.size)
     }
 
     @Test

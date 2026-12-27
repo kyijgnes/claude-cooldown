@@ -3,6 +3,8 @@ package com.kyijgnes.cooldown
 import android.content.Context
 import android.graphics.BitmapFactory
 import android.net.Uri
+import com.kyijgnes.cooldown.play.PlayData
+import com.kyijgnes.cooldown.play.PlayStore
 import com.kyijgnes.cooldown.wallpaper.Buddy
 import com.kyijgnes.cooldown.wallpaper.Mascot
 import org.json.JSONArray
@@ -19,13 +21,15 @@ import java.util.zip.ZipInputStream
  * 「폰으로 보낼 팩 만들기」로 zip 을 만들고 카톡·USB 로 옮겨 옵션 > 「캐릭터팩 가져오기」로 고른다.
  * PC 가 효과까지 장면으로 구워 넣으므로(`pc/cooldown_pack_export.py`) 폰은 틀기만 한다.
  *
- *     filesDir/buddy/<캐릭터 열쇠>/캐릭터.json   PC 폰팩.json 의 캐릭터 하나 (그림 이름만 이 폴더 것으로)
+ *     filesDir/buddy/<캐릭터 열쇠>/캐릭터.json   PC 폰팩.json 의 캐릭터 하나 (그림은 이름 끝의 `<해시>.webp` 로 이 폴더에서 찾는다)
  *     filesDir/buddy/<캐릭터 열쇠>/<해시>.webp    장면 묶음 그림
  *
- * - 고른 캐릭터는 `prefs("buddy").active`. 비었거나 없는 이름이면 클로디.
+ * - 고른 캐릭터는 `prefs("buddy").active`. ★ **클로디는 가져온 캐릭터가 하나도 없을 때만 선다**(12-28 사용자, PC 와 같다).
+ *   고른 것이 없거나, 클로디로 저장돼 있거나, 없는 이름이면 첫 캐릭터(`active`).
  * - ★ 남이 만든 파일을 받는 길이라 다 의심한다: 아는 이름의 파일만(`c<n>/<16 hex>.webp`·폰팩.json),
  *   크기 한도, 그림은 크기를 열어 보고 적힌 칸 수와 맞는지까지. 하나라도 틀리면 아무것도 안 남긴다.
  * - 동작 이름은 PC 폴더 이름 그대로 읽고, 폰이 모르는 이름은 버린다(`Buddy.MOTIONS`).
+ * - 「놀이」 칸이 든 캐릭터는 `캐릭터.json` 에 그 칸까지 남긴다(`PlayData` 가 읽는다). 칸이 깨졌으면 그 캐릭터만 놀이 없이 가져온다.
  */
 object BuddyPack {
     const val CLAUDI = "클로디"
@@ -37,6 +41,7 @@ object BuddyPack {
     private const val MAX_ENTRIES = 3000
     private const val MAX_SIDE = 4096
     private const val MAX_FRAMES = 96
+    private const val MAX_PLAY = 1024 * 1024     // 놀이 칸의 글자 수 (실제 팩이 9만쯤)
     private const val PREFS = "buddy"
     private const val K_ACTIVE = "active"
     private const val K_STAMP = "stamp"
@@ -53,10 +58,11 @@ object BuddyPack {
         (root(ctx).listFiles() ?: emptyArray()).filter { it.isDirectory && !it.name.startsWith("_") }
             .mapNotNull { dir -> readChar(dir)?.name }.sorted()
 
-    /** 고른 캐릭터 이름. 클로디면 null. */
+    /** 세울 캐릭터 이름. null 이면 클로디(가져온 캐릭터가 하나도 없을 때뿐). */
     fun active(ctx: Context): String? {
-        val name = prefs(ctx).getString(K_ACTIVE, null) ?: return null
-        return name.takeIf { it != CLAUDI && File(dirOf(ctx, it), "캐릭터.json").isFile }
+        val name = prefs(ctx).getString(K_ACTIVE, null)
+        if (name != null && name != CLAUDI && readChar(dirOf(ctx, name)) != null) return name
+        return names(ctx).firstOrNull()
     }
 
     fun setActive(ctx: Context, name: String?) {
@@ -82,7 +88,7 @@ object BuddyPack {
 
     // ---------------------------------------------------------------- 읽기
 
-    /** 고른 캐릭터를 읽는다 (없으면 null = 클로디). 같은 지문이면 읽어 둔 것을 쓴다. */
+    /** 세울 캐릭터를 읽는다 (없으면 null = 클로디). 같은 지문이면 읽어 둔 것을 쓴다. */
     fun current(ctx: Context): Buddy.Character? {
         val st = stamp(ctx)
         val cached = cache
@@ -103,15 +109,26 @@ object BuddyPack {
 
     /**
      * 그리는 쪽(배경화면·첫 화면·꾸미기·위젯)이 그리기 전에 부른다 — 고른 캐릭터를 클로디 자리에
-     * 세우고(클로디면 비우고) 사용량으로 기분을 맞춘다.
+     * 세우고(클로디면 비우고) 입은 차림과 사용량 기분을 맞춘다. 차림은 한 벌이라 어디서 입혀도 다 같이 바뀐다.
      */
     fun sync(ctx: Context, mascot: Mascot, raw: Snapshot? = null, now: Long = System.currentTimeMillis()) {
         val ch = current(ctx)
         if (mascot.buddy?.character !== ch) mascot.buddy = ch?.let { Buddy(it) }
+        mascot.buddy?.let { dress(ctx, it) }
         if (ch != null && (raw != null || now - mascot.moodAt >= MOOD_EVERY_MS || now < mascot.moodAt)) {
             mascot.mood = moodOf(raw ?: Store.snapshot(ctx), now)
             mascot.moodAt = now
         }
+    }
+
+    /** 적어 둔 차림을 입힌다. 바뀐 때만 읽는다. */
+    private fun dress(ctx: Context, b: Buddy) {
+        if (b.character.play == null) return
+        val store = PlayStore(ctx, b.character.name)
+        val st = store.stamp()
+        if (b.wornStamp == st) return
+        b.wornStamp = st
+        b.wear(store.outfit(), store.stage())
     }
 
     /**
@@ -167,7 +184,7 @@ object BuddyPack {
 
     // ---------------------------------------------------------------- 가져오기
 
-    /** zip 을 가져온다. 가져온 캐릭터 이름들을 돌려준다(고른 캐릭터는 안 바꾼다). */
+    /** zip 을 가져온다. 가져온 캐릭터 이름들을 돌려준다(고른 캐릭터는 안 바꾼다. 고른 것이 없었으면 첫 캐릭터가 선다). */
     fun import(ctx: Context, uri: Uri): List<String> {
         val input = ctx.contentResolver.openInputStream(uri) ?: throw PackError("파일을 못 읽음")
         return input.use { importStream(ctx, it) }
@@ -184,20 +201,12 @@ object BuddyPack {
             val have = names(ctx).toSet()
             val after = have + chars.map { it.first }
             if (after.size > MAX_CHARS) throw PackError("캐릭터는 ${MAX_CHARS}명까지 · 하나 빼고 가져오기")
-            for ((name, obj) in chars) {
+            for ((name, obj, pics) in chars) {
                 val staging = File(tmp, "_" + keyOf(name))
                 staging.mkdirs()
-                val motions = obj.getJSONObject("동작")
-                for (m in motions.keys()) {
-                    val list = motions.getJSONArray(m)
-                    for (i in 0 until list.length()) {
-                        val e = list.getJSONObject(i)
-                        val src = File(tmp, e.getString("그림"))
-                        val leaf = src.name
-                        val dst = File(staging, leaf)
-                        if (!dst.exists()) src.copyTo(dst)
-                        e.put("그림", leaf)
-                    }
+                for (pic in pics) {
+                    val src = File(tmp, pic)
+                    src.copyTo(File(staging, src.name), overwrite = true)
                 }
                 File(staging, "캐릭터.json").writeText(obj.toString())
                 val final = dirOf(ctx, name)
@@ -261,13 +270,13 @@ object BuddyPack {
         return out.toByteArray()
     }
 
-    /** 폰팩.json 을 걸러 [(이름, 캐릭터 JSON)] 을 낸다. 그림은 크기까지 맞는지 본다. */
-    private fun plan(m: JSONObject, dir: File): List<Pair<String, JSONObject>> {
+    /** 폰팩.json 을 걸러 [(이름, 캐릭터 JSON, 쓰는 그림들)] 을 낸다. 그림은 크기까지 맞는지 본다. */
+    private fun plan(m: JSONObject, dir: File): List<Triple<String, JSONObject, Set<String>>> {
         val fmt = m.optInt("형식", -1)
         if (fmt < 1) throw PackError("팩 정보가 깨짐")
         if (fmt > FORMAT) throw PackError("더 새 버전에서 만든 팩 · 앱 업데이트 필요")
         val arr = m.optJSONArray("캐릭터") ?: throw PackError("팩 정보가 깨짐")
-        val out = ArrayList<Pair<String, JSONObject>>()
+        val out = ArrayList<Triple<String, JSONObject, Set<String>>>()
         for (i in 0 until arr.length()) {
             val c = arr.optJSONObject(i) ?: continue
             val name = c.optString("이름").trim().filter { it.code >= 32 && it !in "\\/:*?\"<>|" }.trim()
@@ -275,24 +284,48 @@ object BuddyPack {
             val folder = c.optString("폴더")
             val motions = c.optJSONObject("동작") ?: continue
             val keep = JSONObject()
+            val pics = LinkedHashSet<String>()
             for (mo in motions.keys()) {
                 if (mo !in Buddy.MOTIONS) continue   // 폰이 모르는 동작은 버린다
                 val list = motions.optJSONArray(mo) ?: continue
                 val good = JSONArray()
                 for (k in 0 until list.length()) {
                     val e = list.optJSONObject(k) ?: continue
-                    if (checkClip(e, folder, dir)) good.put(e)
+                    if (!checkClip(e, folder, dir)) continue
+                    pics.add(e.getString("그림"))
+                    good.put(e)
                 }
                 if (good.length() > 0) keep.put(mo, good)
             }
             if (keep.length() == 0) continue
-            out.add(name to JSONObject().put("이름", name)
-                .put("보는 쪽", if (c.optString("보는 쪽") == "왼쪽") "왼쪽" else "오른쪽").put("동작", keep))
+            val ch = JSONObject().put("이름", name)
+                .put("보는 쪽", if (c.optString("보는 쪽") == "왼쪽") "왼쪽" else "오른쪽").put("동작", keep)
+            playPics(c, ch, folder, dir)?.let { pics.addAll(it) }
+            out.add(Triple(name, ch, pics))
         }
         if (out.isEmpty()) throw PackError("그림 없는 팩")
         if (out.map { it.first }.toSet().size != out.size) throw PackError("이름이 겹치는 캐릭터가 든 팩")
         return out
     }
+
+    /** 놀이 칸이 쓸 만하면 `ch` 에 옮겨 담고 그 칸이 쓰는 그림들을 준다. 없거나 깨졌으면 아무것도 안 하고 null. */
+    private fun playPics(c: JSONObject, ch: JSONObject, folder: String, dir: File): Set<String>? {
+        val play = c.optJSONObject(PlayData.KEY) ?: return null
+        if (play.toString().length > MAX_PLAY) return null
+        val pics = LinkedHashSet<String>()
+        ch.put(PlayData.KEY, play)
+        PlayData.read(ch, File(dir, folder)) { e ->
+            pics.add(e.optString("그림"))
+            if (e.has("ms")) checkClip(e, folder, dir) else checkStill(e, folder, dir)
+        }?.let { return pics }
+        ch.remove(PlayData.KEY)
+        return null
+    }
+
+    /** 한 장짜리 그림(물건·옷장). */
+    private fun checkStill(e: JSONObject, folder: String, dir: File): Boolean =
+        checkClip(JSONObject().put("그림", e.optString("그림")).put("폭", e.optInt("폭")).put("높이", e.optInt("높이"))
+            .put("열", 1).put("ms", JSONArray().put(100)), folder, dir)
 
     private fun checkClip(e: JSONObject, folder: String, dir: File): Boolean {
         val pic = e.optString("그림")

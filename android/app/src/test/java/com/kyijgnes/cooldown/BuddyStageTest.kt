@@ -341,17 +341,18 @@ class BuddyStageTest {
 
     @Test
     fun `고르기 빼기가 예전 설정 칸과 같은 결과를 낸다`() {
-        BuddyPack.importStream(ctx, ByteArrayInputStream(pack("시험떡")))
         val c = open()
         val a = c.get()
         val remove = a.findViewById<Button>(R.id.buddy_remove)
-        // 처음엔 클로디, 빼기 못 누름
+        // 가져온 캐릭터가 없으면 클로디, 빼기 못 누름
         assertTrue(pickChip(a, BuddyPack.CLAUDI) != null)
         assertFalse(remove.isEnabled)
         assertEquals("고른 캐릭터 빼기", remove.text.toString())
         // 옛 팩(새 동작 없음)이 아니라 클로디라 그 줄은 없다
         assertEquals(View.GONE, a.findViewById<TextView>(R.id.buddy_lacks).visibility)
 
+        BuddyPack.importStream(ctx, ByteArrayInputStream(pack("시험떡")))
+        c.pause().resume()
         pickChip(a, "시험떡")!!.performClick()
         assertEquals("시험떡", BuddyPack.active(a))
         assertTrue(remove.isEnabled)
@@ -393,7 +394,7 @@ class BuddyStageTest {
         }
         assertEquals("「곰돌」 가져옴 · 위에서 고르기", note.text.toString())
         assertTrue(pickChip(a, "곰돌") != null)
-        assertEquals(null, BuddyPack.active(a))   // 가져오기는 고르기를 안 바꾼다
+        assertEquals("곰돌", BuddyPack.active(a))   // 가져온 캐릭터가 있으면 클로디는 안 선다 (12-28)
 
         // 이상한 파일은 빨간 줄
         val bad = android.net.Uri.parse("content://시험/아님.zip")
