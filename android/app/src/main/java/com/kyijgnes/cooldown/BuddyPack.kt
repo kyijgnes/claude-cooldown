@@ -147,7 +147,7 @@ object BuddyPack {
     fun lacksNewMotions(ch: Buddy.Character): Boolean = Buddy.NEW_MOTIONS.none { it in ch.motions }
 
     /** 놀이 칸 칩 이름 — 칩 이름이 곧 하는 법이다. `Mascot.onPlay` 가 이 이름으로 알린다. */
-    val PLAYS = listOf("톡", "두 번 톡", "쓸기", "끌기", "던지기", "기울이기", "흔들기", "거꾸로")
+    val PLAYS = listOf("톡", "두 번 톡", "쓸기", "끌기", "던지기")
 
     private const val K_PLAYED = "played"
 

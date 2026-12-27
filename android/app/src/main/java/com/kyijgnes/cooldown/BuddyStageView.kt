@@ -9,6 +9,7 @@ import android.view.View
 import com.kyijgnes.cooldown.sense.Haptic
 import com.kyijgnes.cooldown.sense.PhoneSense
 import com.kyijgnes.cooldown.sense.PlugEdge
+import com.kyijgnes.cooldown.sense.ShakeTurns
 import com.kyijgnes.cooldown.wallpaper.Buddy
 import com.kyijgnes.cooldown.wallpaper.Mascot
 import com.kyijgnes.cooldown.wallpaper.MascotSprite
@@ -19,12 +20,10 @@ import kotlin.math.hypot
 /**
  * 캐릭터 화면의 **놀이터** (2026-12-02, `docs/모바일 캐릭터 설계.md` 3절 「앱 캐릭터 화면」 칸).
  *
- * 모든 입력이 다 되는 유일한 곳이다: 톡 · 두 번 톡 · 박자 톡 · 길게 누르기 · 쓸기 · 끌기 · 던지기 ·
- * 기울이기 · 거꾸로 · 흔들기. 손가락 판정은 [StageTouch] 가, 몸(가속도계)은 [PhoneSense] 가 맡고
- * 둘 다 같은 `Mascot` 에 넣는다. 첫 화면 클로디(`ClaudiView`)도 같은 [StageTouch] 를 던지기 없이 쓴다.
+ * 모든 입력이 다 되는 유일한 곳이다: 톡 · 두 번 톡 · 박자 톡 · 길게 누르기 · 쓸기 · 끌기 · 끌며 흔들기 ·
+ * 던지기. 손가락 판정은 [StageTouch] 가 맡아 `Mascot` 에 넣는다. 첫 화면 클로디(`ClaudiView`)도 같은 [StageTouch] 를 던지기 없이 쓴다.
  *
  * - 캐릭터 크기는 배경화면의 1.3배쯤(확정 결정, 팩 그대로): 칸 = 화면 폭 / 95 × 1.3.
- * - 센서는 **보일 때만**: 화면이 `resume()`/`pause()` 를 부른다. 「폰 움직임에 반응」이 꺼져 있으면 안 건다.
  * - 진동은 `Haptic.play`(스위치와 폰 「터치 진동」을 그쪽이 본다). 해 본 놀이는 `BuddyPack.markPlayed`.
  */
 class BuddyStageView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) {
@@ -48,11 +47,6 @@ class BuddyStageView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attr
     /** 캐릭터를 톡 눌렀다(끌기·쓸기·알 깨기는 아님). 화면이 새로고침을 건다. */
     var onTap: (() -> Unit)? = null
 
-    val sense = PhoneSense(ctx, object : PhoneSense.Listener {
-        override fun onTilt(gx: Float, gy: Float, gz: Float) = mascot.tilt(gx, gy, gz)
-        override fun onShake(strength: Float) = mascot.shake(strength)
-    })
-
     val touch = StageTouch(mascot, object : StageTouch.Place {
         override fun cx() = this@BuddyStageView.cx()
         override fun cy() = this@BuddyStageView.cy()
@@ -65,7 +59,7 @@ class BuddyStageView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attr
         isClickable = true
     }
 
-    /** 보일 때 — 걸음을 다시 밟고, 스위치가 켜져 있으면 센서를 건다. 오랜만이면 인사, 막 꽂았으면 먹기. */
+    /** 보일 때 — 걸음을 다시 밟는다. 오랜만이면 인사, 막 꽂았으면 먹기. */
     fun resume() {
         running = true
         if (!mascot.dino) {
@@ -74,24 +68,16 @@ class BuddyStageView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attr
             if (hiddenAt == 0L || now - hiddenAt >= GREET_AFTER_MS) mascot.greet()
             if (plug.update(PhoneSense.charging(context))) mascot.feed()
         }
-        sensing(PhoneSense.enabled(context))
         lastStep = System.nanoTime()
         invalidate()
     }
 
-    /** 숨을 때 — 센서를 풀고 걸음을 멈춘다. 손가락에 매달려 있던 것은 내려놓는다. */
+    /** 숨을 때 — 걸음을 멈춘다. 손가락에 매달려 있던 것은 내려놓는다. */
     fun pause() {
         running = false
         removeCallbacks(tick)
-        sense.stop()
         touch.cancel()
         hiddenAt = System.currentTimeMillis()
-    }
-
-    /** 「폰 움직임에 반응」 스위치가 곧바로 먹게 — 보이는 동안만 건다. */
-    fun sensing(on: Boolean) {
-        if (on && running) sense.start() else sense.stop()
-        if (!on) mascot.tilt(0f, UPRIGHT_G, 0f)   // 기운 채로 멈추지 않게 바로 세운다
     }
 
     /** 캐릭터 한가운데 — 가로 가운데, 발이 바닥 줄에 닿게. */
@@ -140,7 +126,6 @@ class BuddyStageView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attr
         const val SCALE = 1.3f
         const val FLOOR_CELLS = 2f
         private const val FLOOR_UNDER = 0.8f
-        private const val UPRIGHT_G = 9.8f
         private const val FRAME_MS = 33L
         private const val FRAME_NS = 33_333_333L
         private const val GREET_AFTER_MS = 5 * 60_000L
@@ -157,6 +142,7 @@ class BuddyStageView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attr
  * - **두 번 톡**: 앞 톡을 뗀 뒤 [DOUBLE_MS] 안에 가까이서 또 누르면 두 번째 `press()` 뒤 `doubleTap()`.
  * - **끌기**: 들어 올리듯 세로로 키의 1/4 넘게 움직이거나, 옆으로 몸 반쪽 넘게 나가면 `dragStart()`.
  *   몸 위에서 옆으로만 문지르는 것은 끌기로 안 본다(쓸기와 안 헷갈리게).
+ * - **끌며 흔들기**: 끄는 동안 세게 방향을 바꾼 횟수([ShakeTurns])를 `shake()` 로. 쌓이면 어질 → 헤롱 → 기절(→ 알).
  * - **쓸기**: 끌기 전, 몸 위에서 [RUB_MS] 안에 좌우를 세 번 바꾸면 `rub()`. 세로로 키의 1/4 넘게 움직였으면 안 친다.
  * - **던지기**: 놓는 순간의 손 빠르기(마지막 [VEL_MS] 동안)를 `dragEnd` 로. `fling` 이 거짓이면(첫 화면) 0 으로 놓는다.
  */
@@ -183,6 +169,7 @@ class StageTouch(private val mascot: Mascot, private val at: Place, private val 
     private val turns = ArrayList<Long>()
     private var minY = 0f
     private var maxY = 0f
+    private val shake = ShakeTurns()
     // 던지기 빠르기
     private val trail = ArrayDeque<FloatArray>()   // [x, y, ms]
 
@@ -236,6 +223,7 @@ class StageTouch(private val mascot: Mascot, private val at: Place, private val 
         while (trail.size > 2 && ms - trail.first()[2] > VEL_MS) trail.removeFirst()
         if (dragging) {
             mascot.dragTo(x, y)
+            shakeAt(x, y, ms)
             return
         }
         minY = minOf(minY, y); maxY = maxOf(maxY, y)
@@ -248,9 +236,13 @@ class StageTouch(private val mascot: Mascot, private val at: Place, private val 
             if (mascot.dragStart()) {
                 dragging = true
                 mascot.dragTo(x, y)
+                shake.reset()
+                shakeAt(x, y, ms)
             }
         }
     }
+
+    private fun shakeAt(x: Float, y: Float, ms: Long) = mascot.shake(shake.feed(x / at.u(), y / at.u(), ms))
 
     /** 좌우 방향 바뀜을 센다 — 칸 하나 넘게 되돌아와야 바뀐 것으로 친다(손떨림 걸러 내기). */
     private fun watchRub(x: Float, ms: Long) {

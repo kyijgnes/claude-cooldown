@@ -99,9 +99,6 @@ class PetRefreshTest {
         repeat(5) { tap() }                 // 방금 받은 직후
         finish()
         assertEquals(1, calls)
-        r.onShake(30f)
-        finish()
-        assertEquals("흔들기는 안 부른다", 1, calls)
         Store.setPressedAt(ctx, System.currentTimeMillis() - PetRefresh.GAP_MS)
         tap()
         finish()

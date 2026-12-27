@@ -15,7 +15,6 @@
     <string name="buddy_plays">놀이</string>
     <string name="buddy_pick">캐릭터 고르기</string>
     <string name="buddy_react">반응</string>
-    <string name="buddy_motion">폰 움직임에 반응</string>
     <string name="buddy_haptic">진동</string>
     <string name="buddy_import">캐릭터팩 가져오기</string>
     <string name="buddy_remove_none">고른 캐릭터 빼기</string>

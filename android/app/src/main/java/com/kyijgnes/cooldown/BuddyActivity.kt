@@ -17,24 +17,21 @@ import android.widget.TextView
 import android.widget.Toast
 import com.kyijgnes.cooldown.dino.DinoView
 import com.kyijgnes.cooldown.sense.Haptic
-import com.kyijgnes.cooldown.sense.PhoneSense
 
 /**
  * 캐릭터 화면 (2026-12-02, `docs/모바일 캐릭터 설계.md` 3·6절, 확정 결정).
  *
  * 위에서부터 **놀이터**(`BuddyStageView`) · **놀이 칸**(해 본 놀이는 칩이 채워지고, 누르면 그 놀이를 한 번 보여 줌) ·
- * **캐릭터 고르기**(클로디 + 가져온 캐릭터, 가져오기·빼기) · **반응** 스위치 둘(`폰 움직임에 반응` 기본 켬 · `진동` 기본 끔).
+ * **캐릭터 고르기**(클로디 + 가져온 캐릭터, 가져오기·빼기) · **반응** 스위치 하나(`진동` 기본 끔).
  *
  * - 고르기·가져오기·빼기는 예전 설정 화면의 캐릭터 칸과 같은 동작이다(같은 `BuddyPack` 을 부르고 같은 문구를 낸다).
- * - 센서는 보일 때만 건다(`onResume`/`onPause` → 놀이터 `resume`/`pause`).
- * - 흔들거나 마구 두드려 기절하면 알이 나오고, 깨면 놀이터 자리가 공룡 점프 판이 된다(첫 화면과 같은 길).
+ * - 끌며 흔들거나 마구 두드려 기절하면 알이 나오고, 깨면 놀이터 자리가 공룡 점프 판이 된다(첫 화면과 같은 길).
  */
 class BuddyActivity : Activity() {
 
     private lateinit var stage: BuddyStageView
     private lateinit var stageBox: FrameLayout
     private lateinit var plays: LinearLayout
-    private lateinit var motion: Switch
     private lateinit var haptic: Switch
     private var board: DinoView? = null
     private var backCallback: Any? = null
@@ -49,17 +46,12 @@ class BuddyActivity : Activity() {
         stage = findViewById(R.id.stage)
         stageBox = findViewById(R.id.stage_box)
         plays = findViewById(R.id.plays)
-        motion = findViewById(R.id.sw_motion)
         haptic = findViewById(R.id.sw_haptic)
 
         stage.onNewPlay = { showPlays() }
         stage.mascot.onHatch = { startGame() }
         stage.onTap = { PetRefresh.tap(this, PetRefresh.Place.APP) }
 
-        motion.setOnCheckedChangeListener { _: CompoundButton, on: Boolean ->
-            PhoneSense.setEnabled(this, on)
-            stage.sensing(on)
-        }
         haptic.setOnCheckedChangeListener { _: CompoundButton, on: Boolean -> Haptic.setEnabled(this, on) }
 
         findViewById<Button>(R.id.buddy_import).setOnClickListener { pickPack() }
@@ -73,7 +65,6 @@ class BuddyActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        motion.isChecked = PhoneSense.enabled(this)
         haptic.isChecked = Haptic.enabled(this)
         showPlays()
         showBuddy()
@@ -89,19 +80,11 @@ class BuddyActivity : Activity() {
 
     // ---------------------------------------------------------------- 놀이 칸
 
-    /** 놀이 이름 칩 여덟, 한 줄에 넷. 해 본 놀이는 채우고(`isSelected`), 안 해 본 놀이는 테두리만. */
+    /** 놀이 이름 칩 다섯, 한 줄. 해 본 놀이는 채우고(`isSelected`), 안 해 본 놀이는 테두리만. */
     fun showPlays() {
         val done = BuddyPack.played(this)
         plays.removeAllViews()
-        BuddyPack.PLAYS.chunked(PER_ROW).forEachIndexed { i, part ->
-            val row = LinearLayout(this)
-            row.orientation = LinearLayout.HORIZONTAL
-            row.layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { if (i > 0) topMargin = Ui.dp(this@BuddyActivity, 8) }
-            part.forEachIndexed { k, play -> row.addView(playChip(play, play in done, k > 0)) }
-            plays.addView(row)
-        }
+        BuddyPack.PLAYS.forEachIndexed { i, play -> plays.addView(playChip(play, play in done, i > 0)) }
     }
 
     private fun playChip(play: String, done: Boolean, gap: Boolean) = TextView(this).apply {
@@ -111,7 +94,7 @@ class BuddyActivity : Activity() {
         gravity = Gravity.CENTER
         textSize = 14f
         setTextColor(getColor(if (done) R.color.bg else R.color.title))
-        setPadding(0, Ui.dp(context, 12), 0, Ui.dp(context, 12))
+        setPadding(Ui.dp(context, 6), Ui.dp(context, 12), Ui.dp(context, 6), Ui.dp(context, 12))
         background = GradientDrawable().apply {
             cornerRadius = Ui.dp(context, 12).toFloat()
             if (done) setColor(getColor(R.color.sub))
@@ -120,7 +103,8 @@ class BuddyActivity : Activity() {
         foreground = obtainStyledAttributes(intArrayOf(android.R.attr.selectableItemBackground))
             .let { a -> a.getDrawable(0).also { a.recycle() } }
         setOnClickListener { if (board == null) stage.mascot.demo(play) }
-        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        // 이름이 긴 칩이 조금 더 넓게 (글자를 키운 폰에서도 한 줄에 들어가게)
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             .apply { if (gap) marginStart = Ui.dp(context, 8) }
     }
 
@@ -255,7 +239,6 @@ class BuddyActivity : Activity() {
 
     companion object {
         const val PICK_PACK = 7
-        const val PER_ROW = 4
         const val DISABLED_ALPHA = 0.4f
         const val DINO_PREFS = "dino"   // 배경화면·첫 화면과 같은 최고 기록
         const val DINO_BEST = "best"

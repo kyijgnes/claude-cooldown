@@ -247,7 +247,7 @@ class BuddyTest {
         }
     }
 
-    // ---------------------------------------------------------------- 폰 몸짓 (12-02, 설계 8절 캐A)
+    // ---------------------------------------------------------------- 손가락 놀이 · 인사 · 먹기 (12-02, 설계 8절 캐A)
 
     private fun steps(m: Mascot, c: Canvas, n: Int, each: (Int) -> Unit = {}): List<String> {
         val seen = ArrayList<String>()
@@ -272,37 +272,56 @@ class BuddyTest {
         }
     }
 
-    @Test
-    fun `기울기 세 단계 - 작게는 무반응 살짝은 기우뚱 많이는 미끄러져 벽에 꽈당`() = bothPacks { m, c ->
-        steps(m, c, 30) { m.tilt(-1f, 9.8f, 0f) }                 // 6° 손떨림
-        assertEquals(0f, m.phoneDebug().lean, 0.001f)
-        steps(m, c, 30) { m.tilt(-2.5f, 9.4f, 0f) }               // 15° 기우뚱 (오른쪽이 낮다 → 머리는 왼쪽으로 버팀)
-        assertTrue("기우뚱: ${m.phoneDebug()}", m.phoneDebug().lean < -0.2f)
-        assertEquals("기우뚱은 안 밀린다", 0f, m.phoneDebug().x, 0.001f)
-        val slid = steps(m, c, 200) { m.tilt(-6f, 7.5f, 0f) }      // 39° 미끄러짐
-        assertTrue("미끄러짐 → 벽에 꽈당: $slid", slid.indexOf("허우적") in 0 until slid.indexOf("꽈당"))
-        assertTrue("오른쪽 끝까지: ${m.phoneDebug()}", m.phoneDebug().x > 30f)
-        val back = steps(m, c, 400) { m.tilt(0f, 9.8f, 0f) }       // 바로 세우면 걸어서 돌아온다
-        assertTrue("걸어 돌아옴: $back", "걷기" in back)
-        assertEquals(0f, m.phoneDebug().x, 0.001f)
+    /** 손에 매단 채 초에 7~8번씩 방향을 바꾸며 흔든다. 기절해서 떨어지면 손을 놓은 것으로 본다. */
+    private fun shakeHeld(m: Mascot, c: Canvas, n: Int): List<String> {
+        frame(m, c)
+        assertTrue(m.dragStart())
+        return steps(m, c, n) { if (m.phoneDebug().dragging) { m.dragTo(540f, 1300f); if (it % 4 == 0) m.shake(1) } }
     }
 
     @Test
-    fun `눕힌 폰은 기울어도 무반응`() {
+    fun `끌며 흔들면 어질 헤롱 기절 차례로 오르고 알이 나온다`() = bothPacks { m, c ->
+        m.onHatch = {}
+        val seen = shakeHeld(m, c, 260)
+        val order = listOf("끌림", "어질", "헤롱", "기절")
+        assertEquals("$seen", order, seen.take(4))
+        assertTrue("흔들어 기절해도 공룡알", m.hasEgg)
+        assertEquals("손에서 떨어져 바닥에", 0f, m.phoneDebug().y, 0.001f)
+    }
+
+    @Test
+    fun `끌지 않을 때는 흔들어도 안 어지럽고 멈추면 식는다`() {
         val m = buddyMascot()
         val c = canvas()
-        steps(m, c, 120) { m.tilt(-3f, 0.5f, 9.3f) }               // 책상 위 (살짝 기운 책상)
-        assertEquals(0f, m.phoneDebug().lean, 0.001f)
-        assertEquals(0f, m.phoneDebug().x, 0.001f)
+        frame(m, c)
+        m.shake(20)
+        assertEquals(0f, m.phoneDebug().dizzy, 0f)
+        m.dragStart()
+        steps(m, c, 3) { m.dragTo(640f, 1300f) }
+        m.shake(24)
+        assertEquals("헤롱", steps(m, c, 5).last())
+        assertTrue("매달린 채 멈추면 한 단계씩 내려온다", steps(m, c, 600).containsAll(listOf("헤롱", "어질", "끌림")))
+        m.shake(24)
+        m.dragEnd(4000f, -2500f)
+        val seen = steps(m, c, 95)
+        assertTrue("어지러우면 던져도 그냥 떨어진다: $seen", "날아감" !in seen && "헤롱" in seen)
+        assertEquals("놓으면 3초 안에 깬다", 0f, m.phoneDebug().dizzy, 0.001f)
+        steps(m, c, 400)
+        assertEquals("제자리로", 0f, m.phoneDebug().x, 0.001f)
     }
 
     @Test
-    fun `흔들면 어질 헤롱 기절 차례로 오르고 알이 나온다`() = bothPacks { m, c ->
-        m.onHatch = {}
-        val seen = steps(m, c, 200) { if (it % 3 == 0 && !m.debug().fainted && !m.hasEgg) m.shake(1.5f) }
-        val order = listOf("어질", "헤롱", "기절")
-        assertEquals("$seen", order, seen.filter { it in order }.take(3))
-        assertTrue("흔들어 기절해도 공룡알", m.hasEgg)
+    fun `자는 캐릭터도 끌며 흔들면 어지럽고 놓으면 다시 잔다`() {
+        val m = buddyMascot()
+        m.mood = "잠"; m.moodAt = Long.MAX_VALUE / 2
+        val c = canvas()
+        steps(m, c, 10)
+        assertEquals("잠", m.buddy!!.showing)
+        m.dragStart()
+        m.shake(12)
+        assertEquals("어질", steps(m, c, 3) { m.dragTo(560f, 1400f) }.last())
+        m.dragEnd(0f, 0f)
+        assertEquals("잠", steps(m, c, 300).last())
     }
 
     /** 캐릭터도 알을 깨면 공룡이 되어 판을 부르고, 판이 닫히면 캐릭터로 돌아온다 (12-18 사용자). */
@@ -310,7 +329,7 @@ class BuddyTest {
     fun `캐릭터 알을 깨면 공룡이 판을 부르고 닫으면 캐릭터로 돌아온다`() = bothPacks { m, c ->
         var opened = 0
         m.onHatch = { opened++ }
-        steps(m, c, 200) { if (it % 3 == 0 && !m.debug().fainted && !m.hasEgg) m.shake(1.5f) }
+        shakeHeld(m, c, 260)
         assertTrue(m.hasEgg)
         repeat(com.kyijgnes.cooldown.dino.DinoSpec.EGG_CRACKS.size + 1) { m.crackEgg(); steps(m, c, 4) }
         steps(m, c, 60)
@@ -319,41 +338,6 @@ class BuddyTest {
         m.unmorph()
         val back = steps(m, c, 90)
         assertTrue("닫으면 캐릭터로: $back", !m.dino && back.isNotEmpty())
-    }
-
-    @Test
-    fun `잠금화면은 헤롱까지만 간다`() {
-        val m = buddyMascot()
-        m.onHatch = {}
-        val c = canvas()
-        val seen = steps(m, c, 200) { if (it % 2 == 0) m.shake(2.5f, allowFaint = false) }
-        assertTrue("$seen", "헤롱" in seen && "기절" !in seen)
-        assertTrue(!m.hasEgg)
-    }
-
-    @Test
-    fun `멈추면 3초에 걸쳐 식는다`() {
-        val m = buddyMascot()
-        val c = canvas()
-        repeat(4) { m.shake(2f); frame(m, c) }
-        assertTrue("${m.phoneDebug()}", m.phoneDebug().dizzy > 1f)
-        steps(m, c, 95)
-        assertEquals(0f, m.phoneDebug().dizzy, 0.001f)
-    }
-
-    @Test
-    fun `자는 중에 흔들면 깼다가 다시 잔다`() {
-        val m = buddyMascot()
-        m.mood = "잠"; m.moodAt = Long.MAX_VALUE / 2
-        val c = canvas()
-        steps(m, c, 10)
-        assertEquals("잠", m.buddy!!.showing)
-        m.shake(2f)
-        val seen = steps(m, c, 200)
-        assertEquals("$seen", listOf("깸", "잠"), seen.take(2))
-        assertEquals("흔들기가 쌓이지 않는다", 0f, m.phoneDebug().dizzy, 0.001f)
-        steps(m, c, 60) { m.tilt(-6f, 7.5f, 0f) }
-        assertEquals("자는 중엔 안 미끄러진다", 0f, m.phoneDebug().x, 0.001f)
     }
 
     @Test
@@ -407,18 +391,6 @@ class BuddyTest {
     }
 
     @Test
-    fun `거꾸로 들면 허우적 바로 하면 헉헉`() {
-        val m = buddyMascot()
-        val c = canvas()
-        val early = steps(m, c, 20) { m.tilt(0f, -9.8f, 0f) }
-        assertTrue("1초 안엔 아직: $early", "허우적" !in early)
-        val up = steps(m, c, 30) { m.tilt(0f, -9.8f, 0f) }
-        assertTrue("$up", "허우적" in up)
-        val back = steps(m, c, 30) { m.tilt(0f, 9.8f, 0f) }
-        assertEquals("헉헉", back.first())
-    }
-
-    @Test
     fun `진동과 놀이 기록은 밖으로 알린다`() {
         val m = buddyMascot()
         val c = canvas()
@@ -432,13 +404,14 @@ class BuddyTest {
         assertEquals(Haptic.Kind.TICK, buzz.last())
         m.doubleTap()
         assertEquals(Haptic.Kind.CLICK, buzz.last())
-        steps(m, c, 200) { m.tilt(-6f, 7.5f, 0f) }
-        steps(m, c, 3) { m.tilt(6f, 7.5f, 0f) }
-        assertEquals("벽에 쿵은 묵직하게 한 번", 1, buzz.count { it == Haptic.Kind.HEAVY })
-        steps(m, c, 300) { m.tilt(0f, 9.8f, 0f) }
-        steps(m, c, 200) { if (it % 3 == 0 && !m.debug().fainted && !m.hasEgg) m.shake(2f) }
+        steps(m, c, 60)
+        m.dragStart(); m.dragTo(700f, 1300f)
+        m.dragEnd(4000f, -2500f)
+        steps(m, c, 700)
+        assertTrue("벽에 쿵은 묵직하게: $buzz", Haptic.Kind.HEAVY in buzz)
+        shakeHeld(m, c, 200)
         assertEquals(Haptic.Kind.DOUBLE, buzz.last())
-        assertEquals(setOf("톡", "두 번 톡", "기울이기", "흔들기"), plays)
+        assertEquals(setOf("톡", "두 번 톡", "끌기", "던지기"), plays)
         assertEquals(plays, BuddyPack.played(ctx))
         assertTrue("또 해도 처음이 아니다", !BuddyPack.markPlayed(ctx, "톡"))
         // 칩 보여 주기는 기록을 안 남기고 진동도 안 낸다
@@ -446,9 +419,8 @@ class BuddyTest {
         val before = buzz.size
         for (p in BuddyPack.PLAYS) { m.demo(p); steps(m, c, 150) }
         assertEquals("$buzz", before, buzz.size)
-        assertEquals(setOf("톡", "두 번 톡", "기울이기", "흔들기"), BuddyPack.played(ctx))
+        assertEquals(setOf("톡", "두 번 톡", "끌기", "던지기"), BuddyPack.played(ctx))
         assertTrue("진동 스위치는 기본 끔", !Haptic.enabled(ctx))
-        assertTrue("폰 움직임 스위치는 기본 켬", com.kyijgnes.cooldown.sense.PhoneSense.enabled(ctx))
     }
 
     @Test
@@ -456,17 +428,15 @@ class BuddyTest {
         val m = buddyMascot(withNew = true)
         val c = canvas()
         frame(m, c)
-        val want = linkedMapOf("쓸기" to "간지럼", "끌기" to "끌림", "던지기" to "날아감", "흔들기" to "헤롱",
-            "거꾸로" to "허우적", "두 번 톡" to "깡충")
+        val want = linkedMapOf("쓸기" to "간지럼", "끌기" to "끌림", "던지기" to "날아감",
+            "톡" to "놀람", "두 번 톡" to "깡충")
+        assertEquals("칩은 다섯", BuddyPack.PLAYS.toSet(), want.keys)
         for ((play, motion) in want) {
             m.demo(play)
             val seen = steps(m, c, 150)
             assertTrue("$play → $seen", motion in seen)
             assertTrue("$play 는 기절까지 안 간다", "기절" !in seen)
         }
-        m.demo("기울이기")
-        steps(m, c, 20)
-        assertTrue(m.phoneDebug().lean != 0f)
     }
 
     @Test
@@ -494,15 +464,8 @@ class BuddyTest {
         }
         fun shot(name: String) = save(bmp, "캐릭터_$name.png")
         repeat(5) { WallpaperArt.render(ctx, Canvas(bmp), snap, 0L, Look.DEFAULT, m) }
-        repeat(20) { m.tilt(-2.8f, 9.3f, 0f); WallpaperArt.render(ctx, Canvas(bmp), snap, 0L, Look.DEFAULT, m) }
-        assertTrue(m.phoneDebug().lean < -0.2f)
-        shot("기우뚱")
-        until("허우적") { m.tilt(-6f, 7.5f, 0f) }; repeat(6) { m.tilt(-6f, 7.5f, 0f); WallpaperArt.render(ctx, Canvas(bmp), snap, 0L, Look.DEFAULT, m) }
-        shot("미끄러짐")
-        until("꽈당") { m.tilt(-6f, 7.5f, 0f) }; shot("꽈당")
-        m.tilt(0f, 9.8f, 0f); m.rest()
-        until("어질") { if (it == 0) m.shake(1.5f) }; shot("어질")
-        until("헤롱") { if (it % 3 == 0) m.shake(1.5f) }; shot("헤롱")
+        m.dragStart(); m.shake(12); until("어질") { m.dragTo(760f, 1150f) }; shot("어질")
+        m.shake(12); until("헤롱"); shot("헤롱")
         m.rest()
         m.dragStart(); until("끌림") { m.dragTo(760f, 1150f) }; shot("끌림")
         m.dragEnd(-3000f, -1500f); until("날아감"); repeat(3) { WallpaperArt.render(ctx, Canvas(bmp), snap, 0L, Look.DEFAULT, m) }
@@ -511,21 +474,6 @@ class BuddyTest {
         m.rub(); until("간지럼"); shot("간지럼")
         m.rest()
         m.feed(); until("먹기"); shot("먹기")
-    }
-
-    @Test
-    fun `입력이 없으면 바로 든 폰의 기울기를 받아도 예전과 똑같이 움직인다`() {
-        val a = buddyMascot()
-        val b = Mascot().also { BuddyPack.sync(ctx, it, Snapshot.EMPTY) }
-        val ca = Bitmap.createBitmap(540, 1170, Bitmap.Config.ARGB_8888)
-        val cb = Bitmap.createBitmap(540, 1170, Bitmap.Config.ARGB_8888)
-        for (i in 0 until 900) {
-            b.tilt(-0.8f, 9.8f, 0.3f)                                 // 손떨림 5° · 아무 몸짓 없음
-            a.step(270f, 750f, 6f, 540f, 1170f); a.draw(Canvas(ca), 270f, 750f, 6f, Color.RED, Color.WHITE)
-            b.step(270f, 750f, 6f, 540f, 1170f); b.draw(Canvas(cb), 270f, 750f, 6f, Color.RED, Color.WHITE)
-            assertEquals("프레임 $i", a.buddyMotion(), b.buddyMotion())
-        }
-        assertTrue(ca.sameAs(cb))
     }
 
     private fun save(bmp: Bitmap, name: String) {
