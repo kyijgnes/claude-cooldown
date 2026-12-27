@@ -37,6 +37,10 @@ import kotlin.math.sin
  *  `greet()` 인사 · `feed()` 먹기 · `demo(놀이)` 칩 보여 주기. 진동은 `onHaptic`, 해 본 놀이는 `onPlay` 로 밖에 알린다.
  *  아무도 안 부르면 예전과 똑같이 움직인다.
  *
+ * **놀이 무대(`play/PlayStage.kt`, 12-28)**: 놀이가 있는 캐릭터에만 무대가 붙는다. 여기는 문만 있고 판단은 전부 무대가 한다:
+ *  눌림·꾹·집힘·놓임·흔들림을 `onPlay…` 로 먼저 묻고, 무대는 `playHold`·`playShow`·`playAt` 으로 그림과 자리를 정한다.
+ *  무대가 없으면 이 줄들은 하나도 안 돈다(자리 난수 차례도 그대로).
+ *
  * ★ **터치는 배경화면이 직접 받는다** — 런처가 흘려 준 좌표가 클로디 위면 반응.
  *   아이콘·위젯 위를 누르면 그쪽이 먹으므로 우리에게는 안 온다.
  *
@@ -196,6 +200,22 @@ class Mascot {
     private var demoing = false         // 보여 주기 중에는 놀이 기록을 안 남긴다
     private var eggX0 = 0f              // 알이 놓인 몸 자리 (칸, 낳을 때 잰다)
 
+    // -------------------------------------------------- 놀이 무대의 문 (2026-12-28, `docs/모바일 놀기 설계.md` 8.3)
+    /** 캐릭터를 눌렀다. 장면이 받았으면 참(원래 톡 반응이 안 나온다). */
+    var onPlayTap: (() -> Boolean)? = null
+    /** 누른 채 1.2초 지났다. */
+    var onPlayHold: (() -> Unit)? = null
+    /** 끌기 시작했다. */
+    var onPlayGrab: (() -> Unit)? = null
+    /** 끌던 것을 놓았다: 발 자리(칸, 몸 한가운데 기준)와 빠르기(칸/초, 던진 것이 아니면 0). 놀이가 받았으면 참. */
+    var onPlayPut: ((Float, Float, Float, Float) -> Boolean)? = null
+    /** 끌며 흔들어 한 단계 올랐다 (어질 · 헤롱). */
+    var onPlayShake: (() -> Unit)? = null
+    private var playing = false         // 무대가 그림과 자리를 쥐고 있다
+    private var playGone = false        // 물건 속에 숨어 안 보인다
+    private var playTook = false        // 지금 누르고 있는 것은 놀이가 받았다
+    private var playHeld = 0            // 누른 채 흐른 프레임
+
     /** 반짝이 한 알. 색은 **번호로만** 들고 있다 — 팔레트는 그리는 쪽에만 있다. */
     private class Spark(
         var x: Float, var y: Float, var vx: Float, var vy: Float,
@@ -221,7 +241,7 @@ class Mascot {
         }
         t++
         stepPhysics()
-        if (faint == 0 && !dino) idleStep()
+        if (faint == 0 && !dino && !playing) idleStep()
         stepEgg()
         if (buddy != null) stepBuddy()
         if (u > 0f) { stepCx = cx; stepCy = cy; stepU = u }
@@ -279,7 +299,7 @@ class Mascot {
                 if (trick > 0 || combo > 0) "깡충" else TAP_STAGES[stage]
             exit > 0 -> "서기"
             act.isNotEmpty() -> "딴짓"
-            abs(posX) > 0.01f -> "걷기"                 // 밀려난 자리에서 제자리로 걸어 돌아온다
+            abs(posX) > 0.01f && !playing -> "걷기"                 // 밀려난 자리에서 제자리로 걸어 돌아온다
             mood == "잠" -> "잠"
             abs(walkTo - walkX) > WALK_SPEED -> "걷기"
             wave > 0 -> "인사"
@@ -294,6 +314,79 @@ class Mascot {
     /** 클로디·캐릭터 공통의 지금 동작 이름 (`buddyMotion` 과 같다. 클로디도 같은 이름으로 시험한다). */
     fun motion(): String = buddyMotion()
 
+    // -------------------------------------------------- 놀이 무대가 부르는 것
+    /** 놀이가 끼면 안 되는 때: 공룡과 알 · 기절 · 축하 · 자리 비움. 무대는 이때 물건을 거둔다. */
+    fun playOff(): Boolean = dino || faint > 0 || party || away > 0 || hasEgg
+
+    /** 지금 놀이를 받을 수 있나. */
+    fun playFree(): Boolean = !playOff() && !dragging && !flying && demoDrag == 0 && running == 0 && !rushing
+
+    /** 원래 반응(톡·쓸기·꾹·먹기…)이 아직 보이는 중인가. 그림이 끝까지 돌 때까지다(1모션). */
+    fun playBusy(): Boolean {
+        val b = buddy ?: return false
+        return surprise > 0 || trick > 0 || pressed || tickle > 0 || eat > 0 || woke > 0 || wokeNap || pant > 0 || thud > 0 ||
+            dizzyStage > 0 || abs(vy) + abs(yoff) > 0.6f && touchedLately() || b.playing == null && b.showing in Buddy.STEADY
+    }
+
+    /** 무대가 캐릭터를 쥔다: 거닐기·딴짓·인사를 쉬고 그림과 자리를 무대가 정한다. 놓으면 제자리로 걸어 돌아온다. */
+    fun playHold(on: Boolean) {
+        if (on == playing) return
+        playing = on
+        quiet = 0
+        if (on) {
+            endAct()
+            walkTo = walkX
+            blink = 0; look = 0; headTilt = 0; stretch = 0; wave = 0
+        } else {
+            playGone = false
+            buddy?.endPlay()
+        }
+    }
+
+    /**
+     * 장면 하나를 처음부터 튼다. `dir` 은 보는 쪽(0 이면 그대로). 아직 안 펼쳐졌으면 거짓이고 지금 그림이 그대로 돈다.
+     * `clip` 이 null 이면 장면을 접고 원래 그림으로 돌린다.
+     */
+    fun playShow(clip: Buddy.Clip?, pace: Float = 1f, dir: Int = 0): Boolean {
+        val b = buddy ?: return false
+        if (dir != 0) faceDir = dir
+        if (clip == null) {
+            b.endPlay()
+            return true
+        }
+        if (!b.play(clip, t, pace)) return false
+        surprise = 0; trick = 0; tickle = 0; eat = 0; woke = 0; pant = 0; thud = 0      // 남은 원래 반응은 여기서 끝
+        dizzy = 0f; dizzyStage = 0
+        wokeNap = false; pressed = false
+        press = 0f; vy = 0f; yoff = 0f
+        return true
+    }
+
+    /** 발을 (x, y) 에 둔다 (칸, 몸 한가운데 기준. 바닥은 `MascotSprite.ROWS / 2`). `dir` 은 보는 쪽(0 이면 그대로). */
+    fun playAt(x: Float, y: Float, dir: Int = 0) {
+        posX = x - walkX - runx
+        posY = min(0f, y - MascotSprite.ROWS / 2f)
+        if (dir != 0) faceDir = dir
+    }
+
+    /** 물건 속에 숨었다: 캐릭터를 안 그린다. */
+    fun playHide(on: Boolean) { playGone = on }
+
+    /** 이 차림을 입힌다: 원래 동작도 그 차림의 표에서 찾는다. */
+    fun wear(outfit: String, stage: String = "") = buddy?.wear(outfit, stage)
+
+    /** 보는 쪽 (-1 왼쪽 / 1 오른쪽). */
+    val facing: Int get() = faceDir
+
+    /** 무대가 놓아주면 설 자리 (칸). */
+    val playHome: Float get() = walkX
+
+    /** 거닐 차례가 온 횟수 (기분이 「여유」면 거니는 대신 손을 흔들지만 그것도 센다). 무대가 이때 가끔 옷장을 꺼낸다. */
+    var strolls = 0
+        private set
+
+    /** 마지막으로 걸은 자리: 몸 한가운데 `x`·`y` 와 칸 크기 (px). 아직 안 걸었으면 칸이 0. */
+    fun playSpot(): FloatArray = floatArrayOf(stepCx, stepCy, stepU)
 
     /** 용수철 한 걸음. 눌림으로 생긴 속도를 제자리(0)로 부드럽게 당긴다. */
     private fun stepPhysics() {
@@ -311,8 +404,10 @@ class Mascot {
             return
         }
 
+        if (touching && onPlayHold != null && ++playHeld == PLAY_HOLD) onPlayHold?.invoke()
+
         // 얹은 채로 HOLD_FRAMES 를 넘기면 '꾹 누름' — 그전까지는 그냥 콕 찌른 것이다
-        if (touching && !pressed) {
+        if (touching && !pressed && !playTook) {
             holdF++
             if (holdF >= HOLD_FRAMES) pressed = true
         }
@@ -437,6 +532,7 @@ class Mascot {
     /** 잔동작 하나 고르기. 깜빡·손 흔들기는 자주. */
     private fun beginGesture() {
         var pick = rndInt(0, 9)
+        if (buddy != null && (pick == 4 || pick == 5) && mood != "잠") strolls++
         // 사용량 기분(캐릭터만): 여유면 거닐 차례에 손을 흔들고, 보통이면 기지개·반짝이 차례에도 거닌다
         if (buddy != null && mood == "여유" && (pick == 4 || pick == 5)) pick = 2
         else if (buddy != null && mood == "보통" && (pick == 6 || pick == 7)) pick = 4
@@ -514,7 +610,16 @@ class Mascot {
      * ★ 홈 화면에서는 런처가 떼기(UP)를 채 갈 수 있어, 반응을 여기서 내야 놀 수 있다.
      */
     fun press() {
+        playHeld = 0
+        playTook = playFree() && onPlayTap?.invoke() == true
         quiet = 0
+        if (playTook) {                                    // 장면이 받았다: 원래 반응은 안 나온다
+            touching = true
+            holdF = 0
+            played("톡")
+            haptic(Haptic.Kind.TICK)
+            return
+        }
         pokeSeq++
         if (act == "nap" && buddy != null) wokeNap = true   // 자다가 눌렸다 (캐릭터는 깸)
         walkTo = walkX                                     // 거닐던 캐릭터는 그 자리에 선다
@@ -609,6 +714,7 @@ class Mascot {
      */
     fun release() {
         touching = false
+        playTook = false
         holdF = 0
         if (!pressed) return
         pressed = false
@@ -626,6 +732,7 @@ class Mascot {
     /** 끌기 등으로 반응을 물릴 때 — 눌린 것은 그냥 펴진다(튕기지 않는다). */
     fun cancel() {
         touching = false
+        playTook = false
         holdF = 0
         pressed = false
         press = 0f
@@ -640,7 +747,9 @@ class Mascot {
         if (!dragging || turns <= 0) return
         quiet = 0
         dizzy = min(dizzy + turns, FAINT_DIZZY)
+        val was = dizzyStage
         stepDizzy()
+        if (dizzyStage > was) onPlayShake?.invoke()
         if (dizzy < FAINT_DIZZY) return
         dragging = false
         flying = true
@@ -658,6 +767,7 @@ class Mascot {
 
     /** 두 번 톡 — 깡충(앞구르기 한 바퀴). 두 번째 `press` 뒤에 부른다. */
     fun doubleTap() {
+        if (playTook) return                   // 둘째 톡도 놀이가 받았다 (빠르게 파먹기)
         if (dino || faint > 0 || party || away > 0 || dragging || flying) return
         played("두 번 톡")
         quiet = 0
@@ -683,6 +793,7 @@ class Mascot {
         flying = false
         velX = 0f; velY = 0f
         vy = 0f; yoff = 0f
+        onPlayGrab?.invoke()
         return true
     }
 
@@ -710,6 +821,11 @@ class Mascot {
         thrown = kotlin.math.hypot(velX, velY) >= FLING_MIN && dizzyStage == 0
         if (!thrown) { velX = 0f; velY = 0f }
         if (thrown) played("던지기")
+        if (onPlayPut?.invoke(bodyAt()[0], MascotSprite.ROWS / 2f + posY, velX * FPS, velY * FPS) == true) {
+            velX = 0f; velY = 0f
+            thrown = false
+            return
+        }
         flyHard = false
         flying = true
     }
@@ -728,7 +844,7 @@ class Mascot {
 
     /** 화면 켜짐(오랜만에 보임) — 인사 한 번. 부르는 쪽은 보통 `rest()` 뒤에 부른다. 자는 중엔 그대로 잔다. */
     fun greet() {
-        if (dino || faint > 0 || party || away > 0 || mood == "잠") return
+        if (dino || faint > 0 || party || away > 0 || mood == "잠" || playing) return
         quiet = 0
         walkTo = walkX
         wave = GREET_FRAMES
@@ -831,7 +947,7 @@ class Mascot {
         when {
             dragging -> Unit                   // 손끝이 자리를 정한다
             flying -> stepFly()
-            faint > 0 || away > 0 || party || hatch > 0 -> velX = 0f
+            faint > 0 || away > 0 || party || hatch > 0 || playing -> velX = 0f
             else -> {                          // 제자리로 걸어 돌아온다 (어지러우면 다 깬 뒤에)
                 velX = 0f
                 if (abs(posX) > 0.01f && thud == 0 && pant == 0 && dizzyStage == 0) {
@@ -1019,6 +1135,7 @@ class Mascot {
         shot = 0
         popDrop = 0
         zzz.clear()
+        playHold(false)
         resetPhone()
     }
 
@@ -1171,7 +1288,7 @@ class Mascot {
         val b = buddy
         if (b != null) {                       // 캐릭터: 그려지는 네모 (거니는 자리까지)
             val h = BUDDY_H * u
-            val halfW = max(b.widthAt(h) / 2f, 3f * u)
+            val halfW = max(b.widthAt(h) / b.size / 2f, 3f * u)   // 큰 모자는 빼고 몸만
             val foot = cy + (MascotSprite.ROWS / 2f + yoff + posY) * u
             return abs(x - (cx + (walkX + runx + posX) * u)) <= halfW + u && y in foot - h - u..foot + u
         }
@@ -1450,8 +1567,9 @@ class Mascot {
         val fx = cx + (walkX + runx + posX) * u
         val fy = cy + (MascotSprite.ROWS / 2f + yoff + posY) * u + sink * (edgeB + BUDDY_H) * u
         val want = buddyMotion()
-        if (sink < 1f) {
-            if (stillAt >= 0f) Buddy.still(b.character, want, c, fx, fy, h, stillAt)
+        if (sink < 1f && !playGone) {
+            if (stillAt >= 0f) Buddy.still(b.character, want, c, fx, fy, h, stillAt, b.outfit, b.stage,
+                room = if (b.outfit.isEmpty()) Float.MAX_VALUE else fy)          // 큰 모자는 그림 위 끝을 안 넘게
             else {
                 b.update(want, pokeSeq, t)
                 // 그림이 없는 옛 팩이면 빌린 그림을 눌러서라도 티를 낸다 (먹기 = 씹기, 꽈당 = 납작)
@@ -1832,6 +1950,8 @@ class Mascot {
         const val DEMO_FRAMES = 45       // 놀이 칸 보여 주기 길이
         const val DEMO_LIFT = 3f
         const val DEMO_QUIET = 150       // 보여 주기 뒤 이만큼(5초)은 진동 없음
+
+        const val PLAY_HOLD = 36         // 차림을 벗기는 꾹 (1.2초, PC `TUNE.STRIP_HOLD`)
 
         // 캐릭터팩 캐릭터 (`buddy`)
         const val BUDDY_H = 13f          // 캐릭터 키 (칸). 클로디(10칸)보다 조금 크게 — 그림이 잘 보이게
