@@ -461,6 +461,11 @@ class Stage:
         if r.i == r.scene.when and not r.applied:
             self._apply(r)
         self.pic("놀이·" + st.role, r.clips[r.i], restart=r.i > 0)
+        if self.closet_on and not self.up:      # 옷장 앞에서 옷을 펄럭인다: 넓은 그림이 양옆 글자를 덮지 않게
+            word = b.word_left()
+            if b.w > max(b.height * 1.2, (b.x1 if word is None else word) - b.x0) and self.climb():
+                return                          # 바 안에는 설 자리가 없다: 바 위에 올라가서 처음부터 튼다
+            b.x = max(b._bounds()[0], min(b.x, self.look_x()))
         r.on, r.t = True, 0.0
         r.x0, r.way = self.x, b.dir
         cyc = b._cycle() / st.pace
@@ -508,7 +513,7 @@ class Stage:
                 self._ground(dt)
                 return
             self._enter(r)
-            if self.run is not r:
+            if self.run is not r or not r.on:
                 return
         st = r.step
         b._pace = st.pace
@@ -621,8 +626,8 @@ class Stage:
         if self.things.field is None:   # 바가 안 보인다
             self.fold()
             return True
-        if b.held or b._pending is not None:
-            self.reacting = True
+        if b.held or b._pending is not None:    # 누르는 중: 뗄 때 `tapped` 가 정한다. 눌림이 보였으면 원래 반응이다
+            self.reacting = self.reacting or b.held and b._hold_show is None
             return True
         if self.hop is not None:
             self._hop(dt)

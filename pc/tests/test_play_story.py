@@ -1466,6 +1466,63 @@ def test_bites_on_top_of_the_bar_and_on_the_way_home(world):
     r.drop()
 
 
+def slow_bite(r):
+    """진짜 손처럼 눌러서 두 틱 있다가 뗀다."""
+    r.grab()
+    r.run(2 * DT)
+    r.lift_off()
+    r.run(0.1)
+
+
+def test_real_presses_in_the_middle_of_a_scene_bite(world):
+    """입은 직후나 파먹는 장면이 도는 중에 눌러도 놀라지 않고 다음 단계로 간다."""
+    td.bitten(world.root)
+    r = world()
+    open_closet(r)
+    wear(r, "찐빵 옷")
+    r.until(lambda: r.role == "입음", 3)
+    r.run(0.2)
+    for stage in ("1", "2", "먹음"):
+        assert r.f.run is not None
+        slow_bite(r)
+        assert r.f.state.stage == stage and r.b.motion != "놀람"
+    r.until(lambda: r.f.run is None, 10)
+
+
+def test_drag_while_putting_on_lets_go_of_the_scene(world):
+    td.bitten(world.root)
+    r = world()
+    open_closet(r)
+    wear(r, "찐빵 옷")
+    r.until(lambda: r.role == "입음", 3)
+    r.run(0.2)
+    r.grab()
+    r.haul(OX + 100, OY - 200)
+    r.let()
+    r.until(lambda: r.b.mode == "" and r.f.run is None, 30)
+    assert r.f.state.outfit == "찐빵" and r.f.state.stage == ""
+    bite(r)
+    assert r.f.state.stage == "1"
+
+
+@pytest.mark.parametrize("room, up", [(200, False), (50, True)])
+def test_wide_putting_on_does_not_cover_the_words(world, room, up):
+    """옷장 앞에서 펄럭이는 넓은 그림: 자리가 있으면 비켜 서고, 없으면 바 위에 올라가서 처음부터 튼다."""
+    path = td.png(world.root, "차림/찐빵/장면/입음.png")
+    td.Image.new("RGBA", (200, 100), (200, 90, 90, 255)).save(path)
+    d = td.data()
+    d["차림"]["찐빵"]["구실"]["입음"] = ["장면/입음.png"]
+    td.write(world.root, d)
+    r = world()
+    open_closet(r)
+    r.b.word_left = lambda: r.b.x0 + room
+    wear(r, "찐빵 옷")
+    r.until(lambda: r.role == "입음" and r.f.run.on, 4)
+    assert r.f.up is up and r.f.run.t < 0.2
+    assert up or r.b.x <= r.f.look_x() + 0.01
+    r.until(lambda: r.f.run is None, 10)
+
+
 # ------------------------------------------------ 바보다 큰 차림 그림
 def big_hat(world, size=1.6):
     d = td.data()

@@ -269,19 +269,16 @@ class Play:
     def motion(self, name: str, outfit: str = "", stage: str = ""):
         """원래 동작 하나의 그림. 차림을 입었으면 차림 층에서만 찾는다."""
         layer = outfit if outfit in self._outfits else ""
-        if name == "먹기" and not pack.own(self.char, name, self.root, layer=layer):
+        if stage == EATEN and layer and (then := self._own("다음 " + name, outfit, "")):
+            return then[0]      # 다 파먹은 뒤의 제 그림
+        if name == "먹기" and (stage and self._after(outfit, stage) or not pack.own(self.char, name, self.root, layer=layer)):
             rest = self.rest(outfit, stage)  # 원래 냠냠: 서기 한 장을 쭈그렸다 폈다
             return rest and pack.Clip(f"냠냠<{rest.key}", rest.files[:1], "쭈그러짐", 3, rest.gap,
                                       rest.faces, True, rest.size)
-        clip = pack.pick_clip(self.char, name, self.root, stable=name in pack.INTERACT, layer=layer)
         after = self._after(outfit, stage)
-        if clip and after and (name == "서기" or self._from_rest(clip)):
+        if after:       # 파먹던 모습을 지킨다: 차림의 다른 동작 그림은 파먹기 전 모습이라 안 쓴다
             return after[0] if name == "서기" else pack.borrowed(after[0], name, still=True)
-        return clip
-
-    @staticmethod
-    def _from_rest(clip) -> bool:
-        return os.path.basename(os.path.dirname(clip.files[0])) == "서기"
+        return pack.pick_clip(self.char, name, self.root, stable=name in pack.INTERACT, layer=layer)
 
     def bites(self, outfit: str) -> tuple:
         """제 몸을 먹는 차림을 누를 때마다 파먹는 차례. 팩이 안 적었으면 「제 몸 먹음」 한 번."""
