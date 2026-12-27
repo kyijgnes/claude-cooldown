@@ -1099,6 +1099,127 @@ class PlayStageTest {
         }
     }
 
+    @Test
+    fun `아무렇게나 만져도 안 갇히고 평소 그림이 안 낀다`() {
+        for (hands in Hands.values()) for (seed in 1..6) {
+            clean()
+            val r = Rig(hands, Fixed(0.3))
+            val rnd = kotlin.random.Random(seed)
+            fun spot(): Pair<Float, Float> {
+                val all = r.look.things.values.toList()
+                return when (rnd.nextInt(4)) {
+                    0 -> r.look.x to r.look.y - 9f
+                    1 -> if (all.isEmpty()) 0f to 0f else all[rnd.nextInt(all.size)].let { it.cx to it.cy }
+                    2 -> r.look.shut.let { it.cx to it.cy }
+                    else -> rnd.nextFloat() * 80f - 40f to rnd.nextFloat() * 50f - 44f
+                }
+            }
+            val names = r.stage.play.items.keys.toList()
+            repeat(150) {
+                r.dice.u = rnd.nextDouble()
+                if (hands != Hands.WEAR && rnd.nextInt(3) == 0) r.stage.place(names[rnd.nextInt(names.size)], rnd.nextFloat() * 60f - 30f)
+                if (hands == Hands.WEAR && rnd.nextInt(20) == 0) r.wear(r.stage.play.outfits.keys.random(rnd), 5.0)
+                val (x, y) = spot()
+                val (tx, ty) = spot()
+                when (rnd.nextInt(5)) {
+                    0, 1 -> r.tapAt(x, y)
+                    2 -> if (hands == Hands.TAP) r.tapAt(x, y) else {
+                        r.drag(x, y, tx, ty, 1 + rnd.nextInt(12))
+                        if (rnd.nextInt(6) == 0) { r.stage.touch(MotionEvent.ACTION_CANCEL, 0f, 0f, r.now); r.up(tx, ty) } else r.drop(tx, ty)
+                    }
+                    3 -> { r.down(x, y); r.sec(rnd.nextDouble() * 2); r.up(x, y) }
+                    else -> if (rnd.nextInt(12) == 0) { r.stage.hidden(); r.away(100.0); r.stage.shown() } else r.sec(rnd.nextDouble() * 4)
+                }
+                r.frame(1 + rnd.nextInt(20))
+                val l = r.look
+                val why = "$hands $seed · $it · ${r.text()}"
+                assertTrue(why, l.y.isFinite() && l.x.isFinite() && abs(l.x) < 60f && l.y <= PlayStage.FLOOR + 0.01f)
+                assertTrue(why, l.things.size <= 4 && l.things.values.all { b -> b.cx.isFinite() && b.b <= PlayStage.FLOOR + 14f })
+                assertEquals(why, 0, r.bare)
+            }
+            r.stage.play.items.keys.size
+            r.dice.u = 0.99
+            r.until("$hands $seed · 놓아준다", 90.0) { !r.look.hold && r.look.act.isEmpty() && !r.mascot.playBusy() }
+            assertFalse(r.state.rain)
+            r.stage.detach()
+        }
+    }
+
+    // ================================================================ 비
+    @Test
+    fun `탈 것을 잡고 흔들면 비가 오고 젖고 캐릭터를 흔들면 마른다`() {
+        val r = Rig()
+        r.place("양털 구름", -20f)
+        r.rest()
+        r.carry("양털 구름", -10f, -16f)
+        var x = -10f
+        for (i in 0 until 40) { x = if (i / 2 % 2 == 0) 8f else -14f; r.frame(2); r.move(x, -16f) }
+        r.until("비구름이 된다", 3.0) { "비구름" in r.look.things }
+        r.drop(x, -16f)
+        r.until("비가 온다", 6.0) { r.state.rain && r.look.raining }
+        assertTrue("허겁지겁" in r.roles)
+        assertTrue(r.state.wet > 30)
+        r.sec(2.0)
+        near("구름이 따라온다", r.look.things.getValue("비구름").cx, r.look.x, 11f)
+        assertTrue("떠 있다", r.look.things.getValue("비구름").b < PlayStage.FLOOR - 13f)
+        r.until("그친다", 15.0) { !r.state.rain }
+        r.rest()
+        assertTrue("아직 젖었다", r.state.wet > 0)
+        r.carryBody(0f, -10f)
+        for (i in 0 until 40) { r.frame(2); r.move(if (i / 2 % 2 == 0) 14f else -14f, -10f); if (r.state.wet == 0.0) break }
+        assertEquals("마른다", 0.0, r.state.wet, 0.0)
+        assertTrue("물이 튄다", r.look.bits > 0)
+    }
+
+    @Test
+    fun `비가 오면 숨을 곳으로 뛰고 가리는 것을 쥐었으면 쓴다`() {
+        val r = Rig()
+        r.place("덤불", -25f)
+        r.rest()
+        r.place("비구름", 5f)
+        assertFalse("그냥 떠 있으면 비가 안 온다", r.state.rain)
+        r.tap("비구름")
+        r.until("비", 8.0) { r.look.role == "허겁지겁" && r.state.rain }
+        r.until("숨는다", 10.0) { r.look.gone }
+        r.until("그치면 나온다", 20.0) { !r.state.rain && !r.look.gone }
+        r.rest()
+        clean()
+        val s = Rig()
+        s.place("우산", -14f)
+        s.tap("우산")
+        s.until("쥔다") { s.state.held == "우산" && s.look.act.isEmpty() }
+        s.place("비구름", 14f)
+        s.carry("비구름", s.look.x, -18f)
+        s.drop(s.look.x, -18f)
+        s.until("가린다", 8.0) { s.look.role == "가림" }
+        assertEquals("안 젖는다", 0.0, s.state.wet, 0.0)
+        s.rest()
+    }
+
+    @Test
+    fun `비구름을 자라는 것 위에 놓으면 자란다`() {
+        val r = Rig()
+        r.place("새싹", -25f)
+        r.rest()
+        r.place("비구름", 10f)
+        val b = r.look.things.getValue("새싹")
+        r.carry("비구름", b.cx, -8f)
+        r.drop(b.cx, -8f)
+        r.until("자란다", 8.0) { "꽃" in r.look.things }
+        assertFalse("새싹" in r.look.things)
+    }
+
+    @Test
+    fun `비가 오는 채로 숨기면 다 그친다`() {
+        val r = Rig()
+        r.place("비구름", 5f)
+        r.carry("비구름", r.look.x, -18f)
+        r.drop(r.look.x, -18f)
+        r.until("비", 8.0) { r.look.raining }
+        r.stage.hidden()
+        assertFalse(r.state.rain || r.look.raining)
+        assertEquals(0.0, r.state.wet, 0.0)
+    }
 
     companion object {
         private var packed: File? = null

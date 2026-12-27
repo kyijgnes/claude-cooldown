@@ -1352,19 +1352,95 @@ class PlayStage(
     }
 
     // ================================================================ 비
-    // ================================================================ 비 (다음 커밋)
+    private val rain = Yard.Rain { dice.pick(it) }
+    private var cloudT = 0f
     private var pouring = false
 
-    private fun cloud(dt: Float) = Unit
+    /** 비구름은 떨어지지 않고 떠 있고, 비가 오는 동안 캐릭터를 따라온다. */
+    private fun cloud(dt: Float) {
+        val clouds = things.filter { PlayWords.WETS in it.item.props && !it.leaving && !it.cloth }
+        val top = FLOOR - TALL - Yard.CLOUD_UP
+        for (t in clouds) if (!t.aloft) {
+            t.aloft = true
+            t.fresh = false
+            if (t.mode == Mode.HAND) continue
+            t.mode = Mode.FLOAT
+            t.body.stand(t.body.x, min(t.body.y, top))
+            if (!state.rain && run?.scene?.then?.kind != PlayWords.RAIN) tell(PlayWords.PUT, t, PlayWords.AIR)
+        }
+        if (!state.rain) {
+            cloudT = 0f
+            return
+        }
+        val t = clouds.firstOrNull()
+        if (t != null && t.mode == Mode.FLOAT) {
+            cloudT += dt
+            val k = min(1f, dt * 4)
+            t.body.stand(t.body.x + (foot.first - t.body.x) * k, t.body.y + (top - t.body.y) * k)
+            t.touched = now
+            if (cloudT < CLOUD_SEC) return
+            remove(t)
+            gave()
+        } else if (t != null) {
+            cloudT = 0f
+            return
+        }
+        if (can() && soft()) start(Act(PlayWords.DRY, at = seconds()))     // 구름이 갔다: 그친다
+        state = state.copy(rain = false)
+    }
 
-    private fun letFloat(t: Thing, who: Yard.Box?, near: Boolean) = back(t)
+    /** 뜨는 것을 손에서 놓았다. */
+    private fun letFloat(t: Thing, who: Yard.Box?, near: Boolean) {
+        t.mode = Mode.FLOAT
+        val low = things.firstOrNull { it !== t && it.mode == Mode.STAND && !it.cloth && !it.leaving &&
+            abs(it.body.x - t.body.x) <= (it.body.w + t.body.w) / 2 && t.body.y <= it.body.y }
+        val raining = state.rain || run?.scene?.then?.kind == PlayWords.RAIN
+        when {
+            low != null -> tell(PlayWords.MIX, t, PlayWords.AIR, low.name)
+            raining -> Unit
+            near || who != null && Yard.overHead(t.body.box, who) -> tell(PlayWords.GIVE, t, PlayWords.AIR)
+            else -> tell(PlayWords.PUT, t, PlayWords.AIR)
+        }
+    }
 
-    private fun pour(dt: Float) = Unit
+    private fun pour(dt: Float) {
+        val rows = play.rain ?: return
+        val had = rain.seen
+        pouring = rain.tick(dt, state.rain, rows.lines.size, rows.pools.size, foot.first)
+        if (had && !rain.seen) art.drop(PlayArt.Kind.RAIN)
+    }
 
-    private fun drawRain(c: Canvas, ox: Float, oy: Float, u: Float) = Unit
+    private fun drawRain(c: Canvas, ox: Float, oy: Float, u: Float) {
+        val rows = play.rain ?: return
+        if (!rain.seen) return
+        val floor = oy + FLOOR * u
+        rows.pools.getOrNull(rain.pool)?.let {
+            art.pool(c, reel(it.reel), ox + rain.poolX * u, floor, it.height * PX * u * rain.poolSize, rain.ms, rain.alpha)
+        }
+        if (!pouring) return
+        val (fx, fy) = foot
+        val t = things.firstOrNull { PlayWords.WETS in it.item.props && !it.leaving }
+        val cloud = t?.body?.x ?: fx
+        val at = if (abs(cloud - fx) > Yard.RAIN_LOW) cloud else fx         // 구름을 멀리 들고 있다: 비는 구름을 따라간다
+        val head = t?.let { it.body.y - 4 * PX } ?: (FLOOR - TALL - Yard.CLOUD_UP)
+        val shape = Yard.rainShape(at, cloud, head, FLOOR)
+        for (i in shape.indices) shape[i] = (if (i % 2 == 0) ox else oy) + shape[i] * u
+        val r = run
+        val cover = if (r != null && r.on && r.step.role == "가림")
+            PlayArt.rect(Yard.Box(fx - bodyW * 0.42f, fy - TALL * 0.72f, fx + bodyW * 0.42f, FLOOR), ox, oy, u) else null
+        fun pick(it: RainArt.Tile) = reel(if (art.ink.dark) it.dark else it.light)
+        val line = rows.lines[rain.kind]
+        pouring = art.rain(c, pick(line), line.height * PX * u, rows.drops?.let { pick(it) }, (rows.drops?.height ?: 1) * PX * u,
+            shape, ox + field.left * u, rain.ms, cover)
+    }
 
-    private fun dropRain() { pouring = false }
+    private fun reel(it: Buddy.Clip) = PlayArt.Reel(it.file, it.w, it.h, it.cols, it.ms)
 
+    private fun dropRain() {
+        rain.clear()
+        pouring = false
+        cloudT = 0f
+    }
 
     // ================================================================ 그리기
     /** 젖은 물방울 · 반짝 · 오르는 글자. */
@@ -1455,7 +1531,7 @@ class PlayStage(
     fun look(): Look = foot.let { (fx, fy) ->
         Look(run?.step?.role ?: "", run?.i ?: -1, run?.on == true, run?.act?.kind ?: "", asked(), out, hold, gone, fx, fy,
             things.filter { !it.leaving }.associate { it.name to it.body.box }, closet, opened, goods.map { it.first.name to it.second }, shut,
-            false, bits.all.size, mem, things.firstOrNull { it.mode == Mode.HAND }?.name ?: "", run?.act?.item ?: "")
+            rain.seen, bits.all.size, mem, things.firstOrNull { it.mode == Mode.HAND }?.name ?: "", run?.act?.item ?: "")
     }
 
     companion object {
