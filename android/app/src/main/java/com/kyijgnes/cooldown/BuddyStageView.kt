@@ -3,9 +3,13 @@ package com.kyijgnes.cooldown
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.os.SystemClock
 import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.View
+import com.kyijgnes.cooldown.play.PlayArt
+import com.kyijgnes.cooldown.play.PlayStage
+import com.kyijgnes.cooldown.play.PlayWords
 import com.kyijgnes.cooldown.sense.Haptic
 import com.kyijgnes.cooldown.sense.PhoneSense
 import com.kyijgnes.cooldown.sense.PlugEdge
@@ -24,6 +28,7 @@ import kotlin.math.hypot
  * 던지기. 손가락 판정은 [StageTouch] 가 맡아 `Mascot` 에 넣는다. 첫 화면 클로디(`ClaudiView`)도 같은 [StageTouch] 를 던지기 없이 쓴다.
  *
  * - 캐릭터 크기는 배경화면의 1.3배쯤(확정 결정, 팩 그대로): 칸 = 화면 폭 / 95 × 1.3.
+ * - 물건·옷장·차림·비(12-28)는 놀이 무대가 맡고 여기는 [PlaySpot] 으로 잇기만 한다. 놀이가 없는 캐릭터와 클로디는 전과 같다.
  * - 진동은 `Haptic.play`(스위치와 폰 「터치 진동」을 그쪽이 본다). 해 본 놀이는 `BuddyPack.markPlayed`.
  */
 class BuddyStageView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) {
@@ -53,6 +58,8 @@ class BuddyStageView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attr
         override fun u() = u
     }, fling = true)
 
+    val play = PlaySpot(mascot, touch, pal, PlayStage.Hands.ALL)
+
     init {
         mascot.onHaptic = { Haptic.play(this, it) }
         mascot.onPlay = { play -> if (BuddyPack.markPlayed(context, play)) onNewPlay?.invoke(play) }
@@ -76,7 +83,7 @@ class BuddyStageView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attr
     fun pause() {
         running = false
         removeCallbacks(tick)
-        touch.cancel()
+        play.hide()
         hiddenAt = System.currentTimeMillis()
     }
 
@@ -86,6 +93,7 @@ class BuddyStageView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attr
 
     override fun onDraw(c: Canvas) {
         BuddyPack.sync(context, mascot)
+        play.frame(context, cx(), cy(), u, width.toFloat(), height.toFloat(), running, side = u)
         if (running) {
             val now = System.nanoTime()
             var n = 0
@@ -99,27 +107,38 @@ class BuddyStageView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attr
         }
         val fy = cy() + (MascotSprite.ROWS / 2f + FLOOR_UNDER) * u   // 발 바로 밑
         c.drawLine(u, fy, width - u, fy, floor)
+        play.stage?.drawBack(c)
         mascot.draw(c, cx(), cy(), u, pal.coral, pal.bg, pal.amber, pal.label, pal.green, pal.red, pal.title)
+        play.stage?.drawFront(c)
         PetRefresh.drawBeside(c, PetRefresh.mark(PetRefresh.Place.APP), mascot, cx(), cy(), u, pal)
     }
 
     override fun onTouchEvent(ev: MotionEvent): Boolean {
-        val took = touch.onEvent(ev.actionMasked, ev.x, ev.y, ev.eventTime)
+        val took = play.touch(ev)
         if (took && ev.actionMasked == MotionEvent.ACTION_DOWN) {
             parent?.requestDisallowInterceptTouchEvent(true)   // 끄는 동안 스크롤이 채 가지 않게
         }
-        if (took && ev.actionMasked == MotionEvent.ACTION_UP && touch.lastWasTap) {
+        if (play.tapped) {
             onTap?.invoke()
             performClick()
         }
         return took
     }
 
+    /** 놀이 칩: 그 놀이를 한 번 보여 준다. 무대가 쥐고 있던 캐릭터는 집을 때처럼 먼저 놓아준다. */
+    fun demo(name: String) {
+        if (name == "쓸기" || name == "끌기" || name == "던지기") mascot.onPlayGrab?.invoke()
+        mascot.demo(name)
+    }
+
     override fun performClick(): Boolean = super.performClick()
 
     /** 테스트 — 폰 없이 몇 걸음 굴린다. */
     fun stepForPreview(frames: Int) {
-        repeat(frames) { mascot.step(cx(), cy(), u, width.toFloat(), height.toFloat()) }
+        repeat(frames) {
+            play.frame(context, cx(), cy(), u, width.toFloat(), height.toFloat(), running, side = u)
+            mascot.step(cx(), cy(), u, width.toFloat(), height.toFloat())
+        }
     }
 
     companion object {
@@ -132,6 +151,78 @@ class BuddyStageView(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attr
 
         /** 캐릭터 화면이 마지막으로 숨은 때 (화면을 새로 열어도 남게 프로세스에 둔다). 0 = 처음. */
         @Volatile var hiddenAt = 0L
+    }
+}
+
+/**
+ * 앱 화면의 캐릭터 뷰(놀이터·첫 화면)를 놀이 무대(`PlayStage`)에 잇는 자리. 부르는 차례는 `PlayStage` 머리말 그대로다.
+ *
+ * 손가락은 무대에 먼저 주고 안 받으면 [StageTouch] 로 간다. 누를 때 받은 쪽이 뗄 때까지 갖는다.
+ * 손가락은 처음 닿은 하나만 본다: 그 손가락을 떼면 남은 손가락은 안 본다(물건이 다른 손가락으로 튀지 않게).
+ */
+class PlaySpot(private val mascot: Mascot, private val finger: StageTouch, private val pal: Palette, private val hands: PlayStage.Hands) {
+
+    /** 지금 캐릭터의 무대. 놀이가 없으면 null. */
+    var stage: PlayStage? = null
+        private set
+
+    /** 방금 준 손가락 일이 캐릭터 톡으로 끝났나 (새로고침을 걸 때). */
+    var tapped = false
+        private set
+
+    private var mine = false                  // 이번 손가락은 무대가 받았다
+    private var over = false                  // 처음 닿은 손가락을 뗐다
+    private var dressed = false               // 누를 때 차림을 입고 있었다
+
+    /** 그리기 전에 프레임마다. `BuddyPack.sync` 뒤, `mascot.step` 앞이다. 마당은 양옆을 `side`(px)만큼 비운다(바닥 줄과 같은 폭). */
+    fun frame(ctx: Context, cx: Float, cy: Float, u: Float, w: Float, h: Float, running: Boolean, side: Float = 0f) {
+        val was = stage
+        val s = PlayStage.sync(was, ctx, mascot, hands)
+        if (s !== was) {
+            stage = s
+            mine = false
+            s?.art?.ink = PlayArt.Ink(pal.bg, pal.track, pal.label, pal.title, pal.red)
+        }
+        if (s == null || !running) return
+        s.field(PlayStage.fieldOf(cx - side, cy, u, w - 2 * side, h))
+        s.shown()
+        s.tick(SystemClock.uptimeMillis())
+    }
+
+    /** 화면이 숨는다: 손에 든 것을 내려놓고 마당을 거둔다. */
+    fun hide() {
+        finger.cancel()
+        stage?.hidden()
+        mine = false
+    }
+
+    fun touch(ev: MotionEvent): Boolean {
+        tapped = false
+        var action = ev.actionMasked
+        if (action == MotionEvent.ACTION_DOWN) over = false
+        else if (over) return true
+        if (action == MotionEvent.ACTION_POINTER_UP && ev.actionIndex == 0) {
+            action = MotionEvent.ACTION_UP
+            over = true
+        }
+        if (action == MotionEvent.ACTION_DOWN) {
+            mine = stage?.touch(action, ev.x, ev.y, ev.eventTime) == true
+            dressed = !mascot.buddy?.outfit.isNullOrEmpty()
+            return mine || finger.onEvent(action, ev.x, ev.y, ev.eventTime)
+        }
+        if (mine) {
+            stage?.touch(action, ev.x, ev.y, ev.eventTime)
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) mine = false
+            return true
+        }
+        val took = finger.onEvent(action, ev.x, ev.y, ev.eventTime)
+        // 꾹 눌러 벗긴 누르기는 거기서 끝이라 톡이 아니다
+        tapped = took && action == MotionEvent.ACTION_UP && finger.lastWasTap && !(dressed && ev.eventTime - ev.downTime >= HOLD_MS)
+        return took
+    }
+
+    private companion object {
+        const val HOLD_MS = (PlayWords.Tune.STRIP_HOLD * 1000).toLong()
     }
 }
 

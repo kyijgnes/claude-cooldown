@@ -22,9 +22,11 @@ import com.kyijgnes.cooldown.sense.Haptic
  * 캐릭터 화면 (2026-12-02, `docs/모바일 캐릭터 설계.md` 3·6절, 확정 결정).
  *
  * 위에서부터 **놀이터**(`BuddyStageView`) · **놀이 칸**(해 본 놀이는 칩이 채워지고, 누르면 그 놀이를 한 번 보여 줌) ·
- * **캐릭터 고르기**(클로디 + 가져온 캐릭터, 가져오기·빼기) · **반응** 스위치 하나(`진동` 기본 끔).
+ * **캐릭터 고르기**(가져온 캐릭터, 가져오기·빼기) · **반응** 스위치 하나(`진동` 기본 끔).
  *
- * - 고르기·가져오기·빼기는 예전 설정 화면의 캐릭터 칸과 같은 동작이다(같은 `BuddyPack` 을 부르고 같은 문구를 낸다).
+ * - 가져온 캐릭터가 하나라도 있으면 고르는 칸에 클로디가 없다. 팩을 가져오면 바로 그 캐릭터가 서고,
+ *   마지막 팩을 빼면 클로디로 돌아온다(12-28 사용자).
+ * - 놀이터의 물건과 옷장은 이스터에그다. 칩·안내 문구·설정으로 알리지 않는다.
  * - 끌며 흔들거나 마구 두드려 기절하면 알이 나오고, 깨면 놀이터 자리가 공룡 점프 판이 된다(첫 화면과 같은 길).
  */
 class BuddyActivity : Activity() {
@@ -45,6 +47,7 @@ class BuddyActivity : Activity() {
 
         stage = findViewById(R.id.stage)
         stageBox = findViewById(R.id.stage_box)
+        stageBox.layoutParams.height = Ui.dp(this, stageHeight(resources.configuration.screenWidthDp))
         plays = findViewById(R.id.plays)
         haptic = findViewById(R.id.sw_haptic)
 
@@ -102,7 +105,7 @@ class BuddyActivity : Activity() {
         }
         foreground = obtainStyledAttributes(intArrayOf(android.R.attr.selectableItemBackground))
             .let { a -> a.getDrawable(0).also { a.recycle() } }
-        setOnClickListener { if (board == null) stage.mascot.demo(play) }
+        setOnClickListener { if (board == null) stage.demo(play) }
         // 이름이 긴 칩이 조금 더 넓게 (글자를 키운 폰에서도 한 줄에 들어가게)
         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             .apply { if (gap) marginStart = Ui.dp(context, 8) }
@@ -110,11 +113,11 @@ class BuddyActivity : Activity() {
 
     // ---------------------------------------------------------------- 캐릭터 고르기 (BuddyPack)
 
-    /** 고르는 칸: 클로디 + 가져온 캐릭터들, 한 줄에 셋씩. 빼기 단추는 캐릭터를 골랐을 때만 눌린다. */
+    /** 고르는 칸: 가져온 캐릭터들(하나도 없을 때만 클로디), 한 줄에 셋씩. 빼기 단추는 캐릭터를 골랐을 때만 눌린다. */
     private fun showBuddy() {
         val rows = findViewById<LinearLayout>(R.id.buddy_rows)
         rows.removeAllViews()
-        val names = listOf(BuddyPack.CLAUDI) + BuddyPack.names(this)
+        val names = BuddyPack.names(this).ifEmpty { listOf(BuddyPack.CLAUDI) }
         val chosen = BuddyPack.active(this) ?: BuddyPack.CLAUDI
         names.chunked(3).forEachIndexed { i, part ->
             val row = LinearLayout(this)
@@ -158,7 +161,9 @@ class BuddyActivity : Activity() {
         buddyChanged(getString(R.string.buddy_importing))
         Thread {
             val note = try {
+                val was = BuddyPack.active(this)
                 val got = BuddyPack.import(this, uri)
+                if (was !in got) BuddyPack.setActive(this, got[0])   // 서 있던 캐릭터가 든 팩이면(새로 구운 팩) 그대로 둔다
                 (if (got.size == 1) getString(R.string.buddy_got_one, got[0])
                 else getString(R.string.buddy_got_many, got[0], got.size)) to false
             } catch (e: BuddyPack.PackError) {
@@ -239,6 +244,13 @@ class BuddyActivity : Activity() {
 
     companion object {
         const val PICK_PACK = 7
+
+        /**
+         * 놀이터 높이(dp). 캐릭터 칸이 화면 폭을 따라 커지므로 높이도 같이 키운다: 열린 옷장이 캐릭터 머리 위에 들어간다.
+         * 넓은 화면은 옷장 옆에 캐릭터 자리가 있어 낮은 채로 둔다.
+         */
+        fun stageHeight(widthDp: Int): Int = if (widthDp in 361 until 520) widthDp * 300 / 360 else 300
+
         const val DISABLED_ALPHA = 0.4f
         const val DINO_PREFS = "dino"   // 배경화면·첫 화면과 같은 최고 기록
         const val DINO_BEST = "best"
