@@ -1,4 +1,5 @@
-"""물건 창과 옷장: 자리 셈 · 몸 물리 · 옷장 오르내림 · 누름 판정(Tk 없음)과, 가짜 엔진으로 돌려 보는 끌기·던지기·옷 꺼내기.
+"""물건 창과 옷장: 자리 셈 · 떨어짐과 던짐 · 옷장 오르내림 · 누름 판정(Tk 없음)과, 가짜 엔진으로 돌려 보는 끌기·던지기·옷 꺼내기,
+그리고 캐릭터가 알아야 할 일이 제때 한 번씩 가는지.
 창은 화면 밖(-4000)에 띄운다. 그림은 코드로 그린다."""
 
 from __future__ import annotations
@@ -23,12 +24,12 @@ FIELD = th.field_of((1000, 1032, 1460, 1080), BOX)
 DT = 0.04
 
 
-def fall(b, field=FIELD, lo=1015, hi=1380, windows=(), n=400):
-    """멎거나 얹힐 때까지. (마지막 답, 틱 수)"""
+def go(b, field=FIELD, n=200):
+    """바닥에 설 때까지 걸린 초. 그동안 화면 위·옆으로 안 나간다."""
     for i in range(n):
-        got = th.step_body(b, DT, field, lo, hi, windows)
-        if got and got != "튕김":
-            return got, i + 1
+        if th.step_body(b, DT, field.floor):
+            return (i + 1) * DT
+        assert b.box[1] >= field.box[1] - 1 and field.box[0] <= b.x <= field.box[2]
     raise AssertionError("안 멎음")
 
 
@@ -58,78 +59,31 @@ def test_clear_x():
 
 
 # ---------------------------------------------------------------- 몸
-def test_falls_and_stands():
+@pytest.mark.parametrize("vx,vy", [(0, 0), (-3000, -900), (4000, -2000), (900, 300), (-4000, 4000), (0, -4000)])
+@pytest.mark.parametrize("y", [40, 700, 1060])  # 화면 위 · 가운데 · 바 안
+def test_lands_where_and_when_it_was_told(vx, vy, y):
+    b = th.Body(1200, y, 24, 26)
+    sec = th.launch(b, FIELD, lambda x: th.clamp(x, 1015, 1380), vx, vy)
+    land = b.land
+    assert 1015 <= land <= 1380
+    assert go(b) == pytest.approx(sec, abs=2 * DT)
+    assert (b.x, b.y, b.vx, b.vy) == (land, 1032, 0, 0)
+
+
+def test_plain_drop_is_straight_down():
     b = th.Body(1200, 700, 24, 26)
-    got, _ = fall(b)
-    assert got == "멎음" and (b.x, b.y, b.vx, b.vy, b.angle) == (1200, 1032, 0, 0, 0)
+    th.launch(b, FIELD, lambda x: x)
+    assert b.vx == 0
+    go(b)
+    assert b.x == 1200
 
 
-@pytest.mark.parametrize("vx,vy", [(-3000, -900), (4000, -2000), (900, 300), (-4000, 4000), (0, -4000)])
-def test_throw_always_ends_in_yard_upright(vx, vy):
-    b = th.Body(1200, 800, 24, 26)
-    th.launch(b, vx, vy)
-    for _ in range(400):
-        got = th.step_body(b, DT, FIELD, 1015, 1380)
-        assert b.x - 12 >= 0 and b.x + 12 <= 1920 and b.y <= 1032 + 0.01
-        if got == "멎음":
-            break
-    assert got == "멎음" and 1015 <= b.x <= 1380 and b.y == 1032 and b.angle == 0
-
-
-def test_settles_without_a_visible_snap_of_angle():
-    b = th.Body(1200, 800, 24, 26)
-    th.launch(b, 1500, -900)
-    last = 0
-    while True:
-        last = b.angle
-        if th.step_body(b, DT, FIELD, 1015, 1380) == "멎음":
-            break
-    assert abs(last - round(last / 360) * 360) < 60
-
-
-def test_bounces_on_wall_and_ceiling():
-    b = th.Body(1900, 500, 24, 26)
-    th.launch(b, 3000, 0)
-    th.step_body(b, DT, FIELD, 1015, 1380)
-    assert b.x == 1908 and b.vx == -3000 * th.WALL_BOUNCE
-    b = th.Body(1200, 40, 24, 26)
-    th.launch(b, 0, -3000)
-    th.step_body(b, DT, FIELD, 1015, 1380)
-    assert b.y == 26 and b.vy > 0
-
-
-def test_from_below_the_floor_it_jumps_up_onto_the_bar():
+def test_from_below_a_bar_at_screen_top_it_comes_up():
     top = th.field_of((300, 0, 760, 48), BOX)
-    for y in (60, 500, 1079):
-        b = th.Body(500, y, 24, 26)
-        got, n = fall(b, top, 312, 740)
-        assert got == "멎음" and b.y == 48 and n < 60
-    b = th.Body(1200, 1060, 24, 26)  # 바 안에 놓았다
-    assert fall(b)[0] == "멎음" and b.y == 1032
-
-
-def test_lands_on_window_top_only_from_above_and_when_uncovered():
-    win = (7, (1100, 500, 1500, 900))
-    b = th.Body(1200, 300, 24, 26)
-    got, _ = fall(b, windows=[win])
-    assert got == ("얹힘", *win) and b.y == 500
-    b = th.Body(1200, 600, 24, 26)  # 창 몸통 앞에서 놓으면 바까지
-    assert fall(b, windows=[win])[0] == "멎음"
-    front = (8, (1000, 400, 1300, 800))
-    b = th.Body(1200, 450, 24, 26)  # 앞 창이 윗변을 가렸다
-    assert fall(b, windows=[front, win])[0] == "멎음"
-    full = (9, (0, 0, 1920, 1032))  # 최대화한 창에는 안 얹힌다
-    b = th.Body(1200, 20, 24, 26)
-    assert fall(b, windows=[full])[0] == "멎음"
-
-
-def test_still_on():
-    rect = (1100, 500, 1500, 900)
-    assert th.still_on([(7, rect)], 7, rect, 1200)
-    assert not th.still_on([(7, (1100, 510, 1500, 910))], 7, rect, 1200)  # 옮김
-    assert not th.still_on([], 7, rect, 1200)  # 닫힘·최소화
-    assert not th.still_on([(8, (0, 0, 1920, 1080)), (7, rect)], 7, rect, 1200)  # 덮임
-    assert th.still_on([(8, (0, 0, 300, 300)), (7, rect)], 7, rect, 1200)
+    b = th.Body(500, 800, 24, 26)
+    th.launch(b, top, lambda x: x)
+    go(b, top)
+    assert b.y == 48
 
 
 def test_hand_speed():
@@ -322,15 +276,52 @@ def test_click_is_give(rig):
     assert (rig.said[-1].kind, rig.said[-1].place) == ("줌", "바닥")
 
 
-def test_throw(rig):
+def test_grab_is_told_at_once(rig):
+    t = rig.put()
+    rig.t._down(t, -4300, -3010)
+    assert rig.kinds() == ["놓임"]
+    rig.t._move(-4290, -3020)
+    assert rig.kinds() == ["놓임", "잡음"]
+    rig.t._move(-4280, -3030)
+    assert rig.kinds() == ["놓임", "잡음"]
+
+
+def test_throw_tells_where_to_run_then_that_it_landed(rig):
     t = rig.put()
     rig.drag(t, -4600, -3300, sec=0.12, wait=0)
     rig.drop()
     a = rig.said[-1]
-    assert a.kind == "던져짐" and a.vx < -1000
-    rig.run(8)
-    assert rig.said[-1].kind == "놓임" and rig.said[-1].thrown
-    assert t.mode == "섬" and -4400 <= t.body.x <= -3940
+    assert a.kind == "던져짐" and a.vx < -1000 and a.land_in > 0.3
+    start = rig.now
+    rig.run(3)
+    b = rig.said[-1]
+    assert (b.kind, b.thrown, b.x) == ("놓임", True, a.land_x)
+    assert b.when - start == pytest.approx(a.land_in, abs=2 * DT)
+    assert rig.kinds().count("놓임") == 2  # 처음 생길 때와 던져 멎을 때 한 번씩
+
+
+def test_character_catches_a_throw(rig):
+    """쫓아간 캐릭터가 나는 물건에 닿으면 받은 것. 한 번만 알린다."""
+    t = rig.put()
+    rig.drag(t, -4250, -3300, sec=0.12, wait=0)
+    rig.drop()
+    x = rig.said[-1].land_x
+    rig.who = (x - 20, -3046, x + 20, -3000)
+    rig.run(3)
+    got = [a for a in rig.said if a.kind == "줌"]
+    assert len(got) == 1 and got[0].thrown and got[0].x == pytest.approx(x, abs=60) and t.mode == "섬"
+
+
+def test_throwing_away_from_the_character_is_not_a_catch(rig):
+    t = rig.put()
+    rig.drag(t, -4040, -3030, wait=0.3)
+    x, y = t.body.x, t.body.y - 8
+    for i in range(1, 4):  # 캐릭터 몸에서 왼쪽으로 휙
+        rig.run(DT)
+        rig.t._move(x - 60 * i, y - 40 * i)
+    rig.drop()
+    rig.run(3)
+    assert "던져짐" in rig.kinds() and "줌" not in rig.kinds()
 
 
 def test_over_head_once_per_hold(rig):
@@ -366,7 +357,7 @@ def test_thing_on_thing_then_stands_beside(rig):
 def test_perch_and_fall_when_window_goes(rig, monkeypatch):
     rect = (-4500, -3400, -4100, -3100)
     wins = [(7, rect)]
-    monkeypatch.setattr(th, "open_windows", lambda: list(wins))
+    monkeypatch.setattr(th.wins, "rect_of", lambda h: dict(wins).get(h))
     monkeypatch.setattr(th.wins, "title_bar_at", lambda x, y: th.wins.pick(wins, x, y))
     t = rig.put()
     rig.drag(t, -4300, -3390)
@@ -499,6 +490,53 @@ def test_thing_near_the_end_is_pushed_left_of_the_closet(rig):
     rig.t.closet_art()
     t = rig.put(x=-3950)
     assert t.body.box[2] + th.CLOSET_GAP <= th.closet_box(rig.field(), 38, 44)[0]
+
+
+def test_things_do_not_pile_up_when_the_closet_takes_its_place(rig):
+    three = [rig.put(n, -3950 - i * 30) for i, n in enumerate("가나다")]
+    rig.t.closet_art()
+    rig.run(0.2)
+    boxes = sorted(t.body.box for t in three)
+    assert all(a[2] <= b[0] + 2 for a, b in zip(boxes, boxes[1:]))
+    assert boxes[-1][2] + th.CLOSET_GAP <= -3940 - 38
+
+
+def test_toy_engine_runs_whole_round(tkroot):
+    """혼자 띄워 보는 가짜 엔진: 옷을 끌어다 입히고 벗기고, 공을 준다."""
+    now = [100.0]
+    top = tk.Toplevel(tkroot)
+    toy = th.Toy(top, at=(-5000, -3000), box=(-6000, -4000, -3000, -2952))
+    toy.things.pressed = lambda: True
+
+    def run(sec):
+        for _ in range(round(sec / DT)):
+            now[0] += DT
+            toy.tick(now[0])
+
+    top.update()
+    toy.things.spawn("공", th._sample("공"), 26, -4900)
+    toy.things.wardrobe(True, toy.clothes)
+    run(1)
+    c = toy.things.closet
+    c.press_shut(0, 0)
+    s = c.slots[1]
+    x, y = c.at_open[0] + (s[0] + s[2]) / 2, c.at_open[1] + s[3] - 5
+    who = toy.who()
+    c.press_open(x, y)
+    toy.things._move(who[0] + 20, who[1] + 20)
+    assert toy.worn == "" and toy.said[-1].kind == "잡음"
+    toy.things._up(0, 0)
+    assert toy.worn == "노랑 옷" and not [t for t in toy.things.things if t.source]
+    c.press_open(x, y)
+    toy.things._up(0, 0)
+    assert toy.worn == ""
+    t = toy.things._get("공")
+    toy.things._down(t, t.body.x, t.body.y - 5)
+    toy.things._up(0, 0)
+    run(1)
+    assert toy.things.names() == []
+    toy.things.close_all()
+    top.destroy()
 
 
 def test_engine_may_close_all_inside_act(rig):

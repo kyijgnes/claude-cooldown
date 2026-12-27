@@ -3,8 +3,9 @@
 
 - 물건 하나 = 테두리 없는 투명 바탕의 작은 맨 위 창 하나. 눌러도 포커스를 안 뺏고 그림 밖은 뒤 창이 눌린다.
 - 바 윗변이 바닥이다(`Field.floor`). 끌고, 던지고, 떨어뜨리고, 다른 창 제목 줄에 얹는다.
-  바닥은 위에서 내려올 때만 막는 한쪽 바닥이라, 바 아래에서 놓으면 튀어 올라와 선다.
-  마당(바 양 끝) 밖에 떨어지면 통통 튀어 마당으로 돌아온다. 그래서 멎은 물건은 늘 마당이나 창 위에 있다.
+  ★ 주인공은 캐릭터다. 물건은 튕기거나 구르거나 돌지 않는다(12-27 사용자: 공의 디테일에 신경 쓰지 말 것).
+  놓는 순간 떨어질 자리를 마당 안으로 정하고(`launch`) 포물선 하나로 가서 바로 선다. 그래서 캐릭터는
+  던져진 순간 어디로 뛸지 안다(`Act.land_x`·`land_in`).
 - 옷장은 마당 오른쪽 끝 바닥선 뒤에서 올라오고, 누르면 열리고, 한동안 안 누르면 내려간다.
 - 여기서는 무슨 장면이 나올지 모른다. 있었던 일(`Act`)을 `on_act` 로 알리고, 엔진이 답으로
   `remove`·`swap`·`put_back`·`pin`·`wardrobe` 를 부른다. 아무것도 안 부르면 물건은 그냥 떨어져 선다.
@@ -17,7 +18,6 @@
 from __future__ import annotations
 
 import math
-import os
 import sys
 import tkinter as tk
 from dataclasses import dataclass
@@ -31,19 +31,9 @@ from .base import P, ShakeMeter
 THINGS_MAX = 3          # 한 번에 살아 있는 물건 (옷장에서 꺼낸 옷은 안 셈)
 FADE_SEC = 0.6          # 옅게 나타나고 사라지는 시간
 SLOP = 4                # 이만큼 넘게 움직여야 끈 것
-# 물리 (캐릭터 던지기와 같은 숫자)
-GRAVITY = 2600.0
-BOUNCE = 0.5
-WALL_BOUNCE = 0.6
+GRAVITY = 2600.0        # 캐릭터 던지기와 같은 숫자
 THROW_SPEED = 1100.0    # 이보다 빠르게 놓으면 던진 것
-THROW_MAX = 4000.0
-SOFT_LAND = 260.0       # 이보다 느리게 닿으면 멎는다
-HOP = 520.0             # 마당 밖에서 튀어 돌아올 때 뛰는 빠르기 (px/초)
-HOP_RUN = 900.0         # 그때 옆으로 가는 빠르기 한도
-RISE_OVER = 24.0        # 바닥 아래에서 튀어 오를 때 바닥보다 더 오르는 높이
-FLY_MAX = 8.0           # 이보다 오래 날면 마당에 세운다
-SPIN_MAX = 720.0        # 도/초
-SPIN_STEP = 15          # 도는 그림을 이 각도마다 굽는다
+RISE_OVER = 24.0        # 바닥 아래에서 놓았을 때 바닥보다 더 떠오르는 높이
 # 캐릭터와의 거리
 NEAR = 10               # 캐릭터 네모에서 이만큼 밖까지 준 것으로 친다
 HEAD_SIDE, HEAD_UP = 26, 110  # 머리 위로 치는 옆 여유와 높이
@@ -59,7 +49,6 @@ HIGH_ROOM = 64          # 바 위로 이만큼 없으면 바 아랫변이 바닥
 # 주기 (틱 수)
 PERCH_CHECK = 4
 COVER_CHECK = 6
-LOOK_EVERY = 0.3        # 나는 동안 창 목록을 다시 보는 사이 (초)
 
 
 # ================================================================ Tk 없는 셈
@@ -74,7 +63,7 @@ class Field(NamedTuple):
 
 
 class Act(NamedTuple):
-    """있었던 일 하나. 종류: 줌 · 놓임 · 머리 위에 듦 · 높이 있음 · 던져짐 · 흔듦 · 물건끼리 · 벗음 · 옷장 열림 · 옷장 들어감"""
+    """있었던 일 하나. 종류: 잡음 · 줌 · 놓임 · 머리 위에 듦 · 높이 있음 · 던져짐 · 흔듦 · 물건끼리 · 벗음 · 옷장 열림 · 옷장 들어감"""
 
     kind: str
     item: str = ""
@@ -86,7 +75,9 @@ class Act(NamedTuple):
     vy: float = 0.0
     other: str = ""       # 물건끼리: 밑에 있던 물건
     source: str = ""      # 옷장에서 꺼낸 것이면 "옷장"
-    thrown: bool = False  # 놓임: 던져서 멎은 것
+    thrown: bool = False  # 놓임·줌: 던진 것이 멎었거나 캐릭터에 닿았다
+    land_x: float = 0.0   # 던져짐: 떨어질 자리(발 가운데)와 거기까지 걸리는 초
+    land_in: float = 0.0
 
 
 class Outfit(NamedTuple):
@@ -131,7 +122,7 @@ def clear_x(x: float, w: float, lo: float, hi: float, others) -> float:
 
 @dataclass
 class Body:
-    """물건의 몸. (x, y) 는 발 가운데."""
+    """물건의 몸. (x, y) 는 발 가운데, `land` 는 떨어질 x."""
 
     x: float
     y: float
@@ -139,112 +130,39 @@ class Body:
     h: float
     vx: float = 0.0
     vy: float = 0.0
-    angle: float = 0.0
-    spin: float = 0.0
-    flown: float = 0.0  # 떠 있은 시간 (초)
+    land: float = 0.0
 
     @property
     def box(self) -> tuple[float, float, float, float]:
         return self.x - self.w / 2, self.y - self.h, self.x + self.w / 2, self.y
 
-
-def launch(b: Body, vx: float = 0.0, vy: float = 0.0) -> None:
-    """손에서 놓였다. 옆으로 빠를수록 많이 돈다."""
-    b.vx, b.vy = clamp(vx, -THROW_MAX, THROW_MAX), clamp(vy, -THROW_MAX, THROW_MAX)
-    b.spin = clamp(b.vx * 0.6, -SPIN_MAX, SPIN_MAX) if abs(b.vx) > 200 else 0.0
-    b.flown = 0.0
+    def stand(self, x: float, y: float) -> None:
+        self.x, self.y, self.vx, self.vy, self.land = x, y, 0.0, 0.0, x
 
 
-def hop_to(b: Body, x: float, up: float = HOP) -> None:
-    """제자리에서 `x` 쪽으로 한 번 뛴다."""
-    air = 2 * up / GRAVITY
-    b.vy = -up
-    b.vx = clamp((x - b.x) / air, -HOP_RUN, HOP_RUN)
-    _upright(b, air)
+def launch(b: Body, field: Field, spot: Callable[[float], float], vx: float = 0.0, vy: float = 0.0) -> float:
+    """손에서 놓였다. 그대로 두면 떨어질 x 를 `spot` 으로 마당 안 빈자리에 맞추고 거기로 가는 포물선을 정한다.
+    화면 위로는 안 나가고, 바닥 아래에서 놓으면 바닥 위로 떠오른다. 걸리는 초를 낸다."""
+    room = max(0.0, b.y - b.h - field.box[1])
+    vy = max(vy, -math.sqrt(2 * GRAVITY * room))
+    if b.y > field.floor:
+        over = clamp(field.floor - b.h - field.box[1], 0.0, RISE_OVER)
+        vy = min(vy, -math.sqrt(2 * GRAVITY * (b.y - field.floor + over)))
+    sec = (-vy + math.sqrt(max(0.0, vy * vy + 2 * GRAVITY * (field.floor - b.y)))) / GRAVITY
+    b.land = spot(b.x + vx * sec)
+    b.vx, b.vy = (b.land - b.x) / max(sec, 0.04), vy
+    return sec
 
 
-def _upright(b: Body, air: float) -> None:
-    """다음에 닿을 때 똑바로 서게 도는 빠르기를 고친다."""
-    b.spin = (round(b.angle / 360) * 360 - b.angle) / max(0.05, air)
-
-
-def land_on(windows, x: float, y0: float, y1: float, h: float, top: float):
-    """발이 y0 → y1 로 내려오는 동안 지나친 창 윗변. (창, 네모) 또는 None.
-    앞 창에 가려진 윗변과, 얹으면 화면 위로 나가는 창(최대화)은 뺀다. `windows` 는 맨 앞부터."""
-    best = None
-    for i, (hwnd, (l, t, r, b)) in enumerate(windows):
-        if r - l < 80 or b - t < 40 or not l + wins.SIDE_IN <= x <= r - wins.SIDE_IN:
-            continue
-        if not y0 <= t <= y1 or t - h < top:
-            continue
-        if any(fl <= x <= fr and ft <= t + 2 <= fb for _, (fl, ft, fr, fb) in windows[:i]):
-            continue
-        if best is None or t < best[1][1]:
-            best = hwnd, (l, t, r, b)
-    return best
-
-
-def still_on(windows, hwnd, rect, x: float) -> bool:
-    """얹힌 창이 그 자리에 그대로 있고 앞 창에 안 덮였나."""
-    for h, r in windows:
-        if h == hwnd:
-            return max(abs(a - b) for a, b in zip(r, rect)) <= 2
-        if r[0] <= x <= r[2] and r[1] <= rect[1] + 2 <= r[3]:
-            return False
-    return False
-
-
-def step_body(b: Body, dt: float, field: Field, lo: float, hi: float, windows=()):
-    """몸을 dt 초 움직인다. 돌려주는 것: "" 나는 중 · "튕김" · "멎음" · ("얹힘", 창, 네모)."""
-    dt = clamp(dt, 0.0, 0.06)
-    b.flown += dt
-    y0 = b.y
-    b.vy += GRAVITY * dt
+def step_body(b: Body, dt: float, floor: float) -> bool:
+    """몸을 dt 초 움직인다. 바닥에 닿아 섰으면 참."""
     b.x += b.vx * dt
-    b.y += b.vy * dt
-    b.angle += b.spin * dt
-    left, top, right, _ = field.box
-    if b.x < left + b.w / 2:
-        b.x, b.vx, b.spin = left + b.w / 2, abs(b.vx) * WALL_BOUNCE, abs(b.spin)
-    elif b.x > right - b.w / 2:
-        b.x, b.vx, b.spin = right - b.w / 2, -abs(b.vx) * WALL_BOUNCE, -abs(b.spin)
-    if b.y - b.h < top and b.vy < 0 and top + b.h <= field.floor:
-        b.y, b.vy = top + b.h, abs(b.vy) * 0.5
-    if b.flown > FLY_MAX:
-        _stand(b, clamp(b.x, lo, hi), field.floor)
-        return "멎음"
-    if b.vy <= 0:
-        return ""
-    if y0 > field.floor + 0.5:  # 바닥 아래에서 내려가는 중: 튀어 올라온다
-        b.y = min(b.y, max(y0, field.box[3]))
-        up = math.sqrt(2 * GRAVITY * (b.y - field.floor + RISE_OVER))
-        b.vy = -up
-        b.vx = clamp(b.vx, -HOP_RUN, HOP_RUN)
-        _upright(b, 2 * up / GRAVITY)
-        return "튕김"
-    found = land_on(windows, b.x, y0, min(b.y, field.floor), b.h, top)
-    if found:
-        hwnd, rect = found
-        _stand(b, b.x, rect[1])
-        return "얹힘", hwnd, rect
-    if b.y < field.floor:
-        return ""
-    b.y = field.floor
-    if not lo - 0.5 <= b.x <= hi + 0.5:  # 마당 밖: 마당 쪽으로 한 번 더 뛴다
-        inset = min(10.0, (hi - lo) / 2)
-        hop_to(b, clamp(b.x, lo + inset, hi - inset))
-        return "튕김"
-    if b.vy > SOFT_LAND or abs(b.angle - round(b.angle / 360) * 360) > SPIN_STEP:
-        b.vy = -max(b.vy * BOUNCE, 160.0)
-        b.vx *= 0.75
-        _upright(b, 2 * -b.vy / GRAVITY)
-        return "튕김"
-    _stand(b, b.x, field.floor)
-    return "멎음"
-
-
-def _stand(b: Body, x: float, y: float) -> None:
-    b.x, b.y, b.vx, b.vy, b.angle, b.spin, b.flown = x, y, 0.0, 0.0, 0.0, 0.0, 0.0
+    b.y += b.vy * dt + GRAVITY * dt * dt / 2
+    b.vy += GRAVITY * dt
+    if b.vy > 0 and b.y >= floor:
+        b.stand(b.land, floor)
+        return True
+    return False
 
 
 def hand_speed(trail, now: float) -> tuple[float, float]:
@@ -447,33 +365,6 @@ def mouse_down() -> bool:
     return u is None or bool((u.GetAsyncKeyState(1) | u.GetAsyncKeyState(2)) & 0x8000)
 
 
-def open_windows() -> list:
-    """얹을 수 있는 남의 창 [(창, 네모)] 을 맨 앞부터."""
-    u = wins._user32()
-    if u is None:
-        return []
-    import ctypes
-    from ctypes import wintypes as wt
-
-    me, found = os.getpid(), []
-
-    def each(hwnd, _):
-        try:
-            if wins._usable(u, hwnd, me):
-                r = wins._rect(u, hwnd)
-                if r:
-                    found.append((hwnd, r))
-        except Exception:  # noqa: BLE001
-            pass
-        return len(found) < 200
-
-    try:
-        u.EnumWindows(ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)(each), 0)
-    except Exception:  # noqa: BLE001
-        return []
-    return found
-
-
 class Pane:
     """투명 바탕의 맨 위 작은 창 하나. 물건과 옷장이 같이 쓴다."""
 
@@ -563,11 +454,10 @@ class Thing:
         self.mode = "섬"
         self.fade_to, self.fade_at = 1.0, None
         self.fresh = False      # 새로 생겨 옅게 나타나는 중 (다 나타나면 「놓임」)
-        self.thrown = self.nudged = self.hidden = False
-        self.perch = None       # (창, 네모, 그 창 안에서의 x)
+        self.thrown = self.hidden = False
+        self.clear = False      # 던진 뒤 캐릭터에서 한 번 떨어졌나 (그 뒤에 닿아야 받은 것)
+        self.perch = None       # (창, 네모)
         self.home = None        # 돌아감: (시작 때, 시작 점, 끝 점)
-        self.seen: list = []
-        self.seen_at = -1.0
         g = (lambda x, y: owner._down(self, x, y), owner._move, owner._up)
         self.pane = Pane(owner.canvas, g if grip else (lambda *_: None,) * 3)
         self.body = Body(x, y, *im.size)
@@ -575,29 +465,17 @@ class Thing:
 
     def dress(self, im: Image.Image) -> None:
         self.im = im
-        self.shots: dict[int, ImageTk.PhotoImage] = {}
+        self.photo = ImageTk.PhotoImage(on_key(im), master=self.pane.top)
         self.body.w, self.body.h = im.size
-        self.side = math.ceil(math.hypot(*im.size)) + 2  # 돌아도 안 잘리는 창 한 변
-        low = _lowest(im)
-        self.pane.solid_at = (self.side - im.width) // 2 + low[0], (self.side - im.height) // 2 + low[1]
+        self.pane.solid_at = _lowest(im)
 
     def show(self) -> None:
         """몸 자리에 그린다."""
         if self.hidden:
             self.pane.hide()
             return
-        step = round(self.body.angle / SPIN_STEP) % (360 // SPIN_STEP)
-        shot = self.shots.get(step)
-        if shot is None:
-            big = Image.new("RGBA", (self.side, self.side), (0, 0, 0, 0))
-            big.paste(self.im, ((self.side - self.im.width) // 2, (self.side - self.im.height) // 2))
-            if step:
-                big = big.rotate(-step * SPIN_STEP, Image.BICUBIC)
-            shot = self.shots[step] = ImageTk.PhotoImage(on_key(big), master=self.pane.top)
-        self.pane.draw(shot)
-        left = round(self.body.x - self.body.w / 2) - (self.side - self.im.width) // 2
-        top = round(self.body.y - self.body.h) - (self.side - self.im.height) // 2
-        self.pane.put(left, top, self.side, self.side)
+        self.pane.draw(self.photo)
+        self.pane.put(self.body.x - self.body.w / 2, self.body.y - self.body.h, *self.im.size)
 
 
 class Closet:
@@ -849,7 +727,7 @@ class Things:
         first = t.mode != "쥠"
         self._let_go(t)
         t.mode = "쥠"
-        _stand(t.body, x, y)
+        t.body.stand(x, y)
         t.show()
         if first:
             t.pane.top.lower(under) if under is not None else t.pane.top.lift()
@@ -923,6 +801,7 @@ class Things:
                 for t in self.things:
                     if t.mode in ("섬", "낢"):
                         t.body.x += field.left - old.left
+                        t.body.land += field.left - old.left
             self._hold_tick(now)
             for t in list(self.things):
                 if t in self.things:
@@ -968,9 +847,10 @@ class Things:
         if self.hand and self.hand["t"] is t:
             self.hand = None
 
-    def _fall(self, t: Thing, vx: float = 0.0, vy: float = 0.0) -> None:
-        t.mode, t.perch, t.nudged, t.seen_at = "낢", None, False, -1.0
-        launch(t.body, vx, vy)
+    def _fall(self, t: Thing, vx: float = 0.0, vy: float = 0.0) -> float:
+        lo, hi = self._yard(t.body.w)
+        t.mode, t.perch, t.clear, t.thrown = "낢", None, False, False
+        return launch(t.body, self.field, lambda x: clear_x(x, t.body.w, lo, hi, self._stood(t)), vx, vy)
 
     def _tick_thing(self, t: Thing, now: float, dt: float) -> None:
         if t.pane.alpha != t.fade_to:
@@ -987,12 +867,14 @@ class Things:
                     return
         if t.mode == "섬":
             lo, hi = self._yard(t.body.w)
-            t.body.x, t.body.y = clamp(t.body.x, lo, hi), self.field.floor
+            t.body.y = self.field.floor
+            if not lo <= t.body.x <= hi:  # 마당이 좁아졌다 (옷장 몫이 생김 등): 겹치지 않게 안으로
+                t.body.x = clear_x(t.body.x, t.body.w, lo, hi, self._stood(t))
         elif t.mode == "낢":
-            self._fly(t, now, dt)
+            self._fly(t, dt)
         elif t.mode == "얹힘" and self.ticks % PERCH_CHECK == 0:
-            hwnd, rect, _ = t.perch
-            if not still_on(open_windows(), hwnd, rect, t.body.x):
+            hwnd, rect = t.perch
+            if wins.rect_of(hwnd) != rect:  # 창이 움직였거나 닫혔다
                 self._fall(t)
         elif t.mode == "돌아감":
             t0, (ax, ay), (bx, by) = t.home
@@ -1006,27 +888,26 @@ class Things:
         if t in self.things:
             t.show()
 
-    def _fly(self, t: Thing, now: float, dt: float) -> None:
-        if now - t.seen_at > LOOK_EVERY:
-            t.seen_at, t.seen = now, open_windows()
-        lo, hi = self._yard(t.body.w)
-        got = step_body(t.body, dt, self.field, lo, hi, t.seen)
-        if isinstance(got, tuple):
-            self._perch(t, got[1], got[2])
-        elif got == "멎음":
-            x = clear_x(t.body.x, t.body.w, lo, hi, self._stood(t))
-            if abs(x - t.body.x) > 2 and not t.nudged:  # 다른 물건과 겹쳤다: 옆으로 한 번 비킨다
-                t.nudged = True
-                hop_to(t.body, x, SOFT_LAND)
+    def _fly(self, t: Thing, dt: float) -> None:
+        stood = step_body(t.body, dt, self.field.floor)
+        if t.thrown and self.who is not None:  # 던진 것이 캐릭터에 닿으면 받은 것
+            if not touch(t.body.box, self.who):
+                t.clear = True
+            elif t.clear:
+                if stood:
+                    t.mode = "섬"
+                else:
+                    self._fall(t)
+                self._say("줌", t, place="바닥" if stood else "공중", thrown=True)
                 return
-            t.body.x, t.mode = x, "섬"
-            thrown, t.thrown = t.thrown, False
-            self._say("놓임", t, place="바닥", thrown=thrown)
+        if stood:
+            t.mode = "섬"
+            self._say("놓임", t, place="바닥", thrown=t.thrown)
 
     def _perch(self, t: Thing, hwnd, rect) -> None:
         x = clamp(t.body.x, rect[0] + wins.SIDE_IN, rect[2] - wins.SIDE_IN)
-        _stand(t.body, x, max(rect[1] + 1, self.field.box[1] + t.body.h))
-        t.mode, t.perch, t.thrown = "얹힘", (hwnd, rect, x - rect[0]), False
+        t.body.stand(x, max(rect[1] + 1, self.field.box[1] + t.body.h))
+        t.mode, t.perch = "얹힘", (hwnd, tuple(rect))
         self._say("높이 있음", t, place="높은 곳")
 
     def _go_home(self, t: Thing) -> None:
@@ -1066,7 +947,8 @@ class Things:
         h = self.hand
         if h is None:
             return
-        if not h["drag"]:
+        first = not h["drag"]
+        if first:
             if math.hypot(x - h["from"][0], y - h["from"][1]) <= SLOP:
                 return
             if h["t"] is None and not self._take_out(h):
@@ -1078,9 +960,13 @@ class Things:
             t.pane.fade(1.0)
             t.pane.top.lift()
         t, now = h["t"], self._time()
-        _stand(t.body, x + h["off"][0], y + h["off"][1])
+        t.body.stand(x + h["off"][0], y + h["off"][1])
         h["trail"] = [p for p in h["trail"] if now - p[0] <= 0.3] + [(now, x, y)]
         t.show()
+        if first:
+            self._say("잡음", t, place="공중")
+            if self.hand is not h:
+                return
         if h["shake"].feed(x, y, now) >= 1 and not h["shook"]:
             h["shook"] = True
             self._say("흔듦", t, place="공중")
@@ -1123,19 +1009,18 @@ class Things:
             if near:
                 self._say("줌", t, place="공중")
             return
-        self._fall(t, vx, vy)
-        t.thrown = fast
         if fast:
-            self._say("던져짐", t, place="공중", vx=t.body.vx, vy=t.body.vy)
+            sec = self._fall(t, vx, vy)
+            t.thrown = True
+            self._say("던져짐", t, place="공중", vx=vx, vy=vy, land_x=t.body.land, land_in=sec)
             return
+        self._fall(t)
         if near:
-            launch(t.body)
             self._say("줌", t, place="공중")
             return
         other = next((o for o in self.things if o is not t and o.mode in ("섬", "얹힘") and not o.source
                       and o.fade_to > 0 and touch(o.body.box, t.body.box, -3)), None)
         if other is not None:
-            launch(t.body)
             self._say("물건끼리", t, place="공중", other=other.name)
             return
         found = wins.title_bar_at(t.body.x, t.body.y)
@@ -1219,7 +1104,7 @@ class Toy:
             self.worn = a.item
         elif a.kind == "벗음":
             self.worn = ""
-        if a.source:
+        if a.source and a.kind in ("줌", "벗음"):
             self.things.remove(a.item, fade=False)
             self.things.wardrobe(True, self.clothes, self.worn)
             color = {"파랑 옷": "#6aa5e8", "노랑 옷": "#f3cf62", "분홍 옷": "#f29ab2", "보라 옷": "#b79ae0"}
