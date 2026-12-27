@@ -9,15 +9,18 @@ import android.os.Handler
 import android.os.Looper
 import android.service.wallpaper.WallpaperService
 import android.view.SurfaceHolder
+import com.kyijgnes.cooldown.BuddyPack
 import com.kyijgnes.cooldown.Look
 import com.kyijgnes.cooldown.Store
 import com.kyijgnes.cooldown.dino.DinoBoard
 import com.kyijgnes.cooldown.dino.DinoHost
 import com.kyijgnes.cooldown.dino.DinoOverlayActivity
 import com.kyijgnes.cooldown.dino.DinoSpec
+import com.kyijgnes.cooldown.play.PlayStage
 import com.kyijgnes.cooldown.sense.Haptic
 import com.kyijgnes.cooldown.sense.PhoneSense
 import com.kyijgnes.cooldown.sense.PlugEdge
+import com.kyijgnes.cooldown.widget.WidgetClaudi
 
 /**
  * 클로드 전용 라이브 배경화면 — 홈 화면과 잠금 화면에 그대로 걸린다.
@@ -55,6 +58,9 @@ class CooldownWallpaperService : WallpaperService() {
         private val reactions = WallpaperReactions(
             this@CooldownWallpaperService, mascot, ::locked, { board != null || DinoHost.overlayUp },
         )
+
+        /** 홈의 톡 놀이(간식·옷장). 놀이가 없는 캐릭터와 클로디는 무대가 안 생긴다. */
+        private val play = WallpaperPlay(this@CooldownWallpaperService, mascot)
 
         override fun onCreate(holder: SurfaceHolder?) {
             super.onCreate(holder)
@@ -142,6 +148,7 @@ class CooldownWallpaperService : WallpaperService() {
                         mascot.crackEgg()
                         return
                     }
+                    if (play.press(event.x, event.y, event.eventTime)) return   // 물건·옷장이 받았다 (새로고침은 안 부른다)
                     holding = WallpaperArt.hitsMascot(lastW, lastH, look, snap, mascot, event.x, event.y)
                     if (holding) { mascot.press(); reactions.tapped() }
                 }
@@ -177,6 +184,7 @@ class CooldownWallpaperService : WallpaperService() {
                 drawFrame()
             } else {
                 reactions.hidden()
+                play.hidden()
                 hiddenAt = System.currentTimeMillis()
                 board?.pause()
                 if (holding) { holding = false; mascot.cancel() }   // 런처 메뉴가 채 갔다
@@ -190,12 +198,14 @@ class CooldownWallpaperService : WallpaperService() {
 
         override fun onSurfaceDestroyed(holder: SurfaceHolder?) {
             showing = false
+            play.hidden()
             handler.removeCallbacks(runner)
         }
 
         override fun onDestroy() {
             handler.removeCallbacks(runner)
             mascot.onHaptic = null
+            play.close()
             super.onDestroy()
         }
 
@@ -256,10 +266,13 @@ class CooldownWallpaperService : WallpaperService() {
                     // (들어오는 장면이 끝나면) 숨긴다 — 그 자리가 판이다
                     val settled = if (b != null) !b.inIntro else overlay && DinoHost.boardSettled
                     val snap = Store.snapshot(ctx).settled(now)
+                    // 잠금화면 · 공룡 판 · 배경화면 고르는 화면에서는 안 논다 (입은 차림은 그대로 보인다)
+                    val stage = play.frame(showing && !locked && !isPreview && look.mascot && b == null && !overlay)
                     WallpaperArt.render(
                         ctx, canvas, snap, now, look,
                         if (b == null && !overlay) mascot else null, locked, meter = !settled,
                         mark = com.kyijgnes.cooldown.PetRefresh.mark(com.kyijgnes.cooldown.PetRefresh.Place.WALLPAPER, now),
+                        stage = stage,
                     )
                     if (b != null) {
                         b.advance()
@@ -381,5 +394,50 @@ internal class WallpaperReactions(
         const val DOUBLE_TAP_MS = 300L
         /** 충전기를 다시 보는 간격 — 붙박이 방송 읽기를 프레임마다 하지 않게. */
         const val CHECK_MS = 2_000L
+    }
+}
+
+/**
+ * 홈 배경화면의 **톡 놀이**: 간식을 톡 하면 걸어와 받고, 닫힌 옷장을 톡 하면 나온 옷을 톡 해서 입힌다
+ * (2026-12-28, `docs/모바일 놀기 설계.md` 7.3·7.4). 규칙과 장면은 전부 `PlayStage` 가 하고 여기는 언제 노는지만 정한다.
+ *
+ * - 못 노는 때(잠금·숨음·공룡 판)에는 물건과 옷장을 거둔다. 차림은 한 벌이라 어디서나 그대로 보인다.
+ * - 타이머를 안 건다: 생기는 때와 벗는 때는 그릴 때 벽시계를 본다.
+ */
+internal class WallpaperPlay(
+    private val ctx: android.content.Context,
+    private val mascot: Mascot,
+    /** 지금 캐릭터에 맞는 무대. 시험은 시계와 주사위를 바꿔 넣는다. */
+    private val sync: (PlayStage?) -> PlayStage? = { PlayStage.sync(it, ctx, mascot, PlayStage.Hands.TAP) },
+) {
+
+    private var stage: PlayStage? = null
+
+    /** 이 프레임에 그릴 무대 (`WallpaperArt.render` 에 넘긴다). 못 노는 때거나 놀이가 없는 캐릭터면 null. */
+    fun frame(live: Boolean): PlayStage? {
+        if (!live) {
+            stage?.hidden()
+            return null
+        }
+        BuddyPack.sync(ctx, mascot)
+        stage = sync(stage)
+        if (stage != null) WidgetClaudi.follow(ctx)
+        return stage
+    }
+
+    /** 빈 곳을 눌렀다. 물건이나 옷장이 받았으면 참. 누르는 순간 끝나서 떼기는 안 기다린다. */
+    fun press(x: Float, y: Float, ms: Long): Boolean =
+        stage?.touch(android.view.MotionEvent.ACTION_DOWN, x, y, ms) == true
+
+    /** 숨었다: 물건을 거두고 놀이 그림을 놓는다. 잠금화면이 펼친 차림 그림도 같이 놓는다. */
+    fun hidden() {
+        stage?.hidden()
+        mascot.buddy?.takeIf { it.character.play != null }?.letGo()
+    }
+
+    fun close() {
+        hidden()
+        stage?.detach()
+        stage = null
     }
 }
