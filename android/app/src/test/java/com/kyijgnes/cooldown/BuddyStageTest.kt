@@ -307,7 +307,7 @@ class BuddyStageTest {
         return ByteArrayOutputStream().also { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
     }
 
-    private fun pack(name: String): ByteArray {
+    private fun pack(vararg names: String): ByteArray {
         val files = ArrayList<Pair<String, ByteArray>>()
         val table = JSONObject()
         listOf("서기" to Color.BLUE, "걷기" to Color.GREEN, "놀람" to Color.YELLOW).forEachIndexed { k, (m, col) ->
@@ -316,8 +316,8 @@ class BuddyStageTest {
             table.put(m, JSONArray().put(JSONObject().put("그림", pic).put("폭", 40).put("높이", 60).put("열", 4)
                 .put("ms", JSONArray(List(3) { 200 })).put("되감기", 0)))
         }
-        val manifest = JSONObject().put("형식", 1).put("캐릭터", JSONArray().put(
-            JSONObject().put("이름", name).put("폴더", "c0").put("보는 쪽", "오른쪽").put("동작", table)))
+        val manifest = JSONObject().put("형식", 1).put("캐릭터", JSONArray(names.map {
+            JSONObject().put("이름", it).put("폴더", "c0").put("보는 쪽", "오른쪽").put("동작", table) }))
         val bytes = ByteArrayOutputStream()
         ZipOutputStream(bytes).use { z ->
             z.putNextEntry(ZipEntry("폰팩.json")); z.write(manifest.toString().toByteArray()); z.closeEntry()
@@ -353,6 +353,7 @@ class BuddyStageTest {
 
         BuddyPack.importStream(ctx, ByteArrayInputStream(pack("시험떡")))
         c.pause().resume()
+        assertTrue("가져온 캐릭터가 있으면 고르는 칸에 클로디가 없다", pickChip(a, BuddyPack.CLAUDI) == null)
         pickChip(a, "시험떡")!!.performClick()
         assertEquals("시험떡", BuddyPack.active(a))
         assertTrue(remove.isEnabled)
@@ -371,6 +372,40 @@ class BuddyStageTest {
         assertEquals("「시험떡」 뺌", note.text.toString())
         assertFalse(remove.isEnabled)
         assertTrue(pickChip(a, "시험떡") == null)
+        assertTrue("마지막 팩을 빼면 클로디로", pickChip(a, BuddyPack.CLAUDI)!!.currentTextColor == a.getColor(R.color.bg))
+        stage(a).draw(Canvas(Bitmap.createBitmap(1080, 900, Bitmap.Config.ARGB_8888)))
+        assertTrue(stage(a).mascot.buddy == null)
+    }
+
+    /** 파일 고르는 화면에서 그 팩을 고르고 돌아온 것처럼 가져온다. 안내 줄을 준다. */
+    private fun bring(a: BuddyActivity, key: String, bytes: ByteArray): String {
+        a.findViewById<Button>(R.id.buddy_import).performClick()
+        val started = shadowOf(a).nextStartedActivityForResult
+        val uri = android.net.Uri.parse("content://시험/$key.zip")
+        shadowOf(a.contentResolver).registerInputStream(uri, ByteArrayInputStream(bytes))
+        shadowOf(a).receiveResult(started.intent, android.app.Activity.RESULT_OK, android.content.Intent().setData(uri))
+        val note = a.findViewById<TextView>(R.id.buddy_note)
+        val until = System.currentTimeMillis() + 10_000
+        while (note.text.toString() == "가져오는 중" && System.currentTimeMillis() < until) {
+            Thread.sleep(50)
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+        }
+        return note.text.toString()
+    }
+
+    @Test
+    fun `팩을 가져오면 바로 그 캐릭터가 서고 서 있던 캐릭터가 든 팩이면 그대로다`() {
+        val a = open().get()
+        assertEquals("「하늘이」 가져옴", bring(a, "하나", pack("하늘이")))
+        assertEquals("하늘이", BuddyPack.active(a))
+        assertEquals("「나무」 가져옴", bring(a, "둘", pack("나무")))
+        assertEquals("새로 가져온 캐릭터로 바뀐다", "나무", BuddyPack.active(a))
+        assertEquals("「가을」 등 2명 가져옴", bring(a, "셋", pack("가을", "나무")))
+        assertEquals("같은 캐릭터를 새로 구운 팩이면 안 바뀐다", "나무", BuddyPack.active(a))
+        assertTrue(pickChip(a, "가을") != null)
+        a.findViewById<Button>(R.id.buddy_remove).performClick()
+        assertEquals("하나를 빼면 남은 첫 캐릭터", "가을", BuddyPack.active(a))
+        assertTrue(pickChip(a, BuddyPack.CLAUDI) == null)
     }
 
     @Test
@@ -392,7 +427,7 @@ class BuddyStageTest {
             Thread.sleep(50)
             shadowOf(android.os.Looper.getMainLooper()).idle()
         }
-        assertEquals("「곰돌」 가져옴 · 위에서 고르기", note.text.toString())
+        assertEquals("「곰돌」 가져옴", note.text.toString())
         assertTrue(pickChip(a, "곰돌") != null)
         assertEquals("곰돌", BuddyPack.active(a))   // 가져온 캐릭터가 있으면 클로디는 안 선다 (12-28)
 
