@@ -274,6 +274,7 @@ class Buddy:
         self._spins: list[float] = []
         self._yum: list[tuple[int, float]] = []  # (글자 항목, 나온 때)
         self._yum_next = 0.0
+        self._twins: dict = {}      # 글자 항목 -> 알림 칸에 이어 그린 것
         self._eat_until = 0.0
         self._then_home = False  # 지금 동작이 끝나면 뛰어 돌아간다
         # 누르기 (11-21 1모션): 누른 때는 받아 두고 뗄 때 정한다. 연타는 한 덩어리
@@ -323,6 +324,9 @@ class Buddy:
         self.fun = None     # stage.Stage
         self._reels = None  # reels.Reels: 그림을 눌러 쥐고 상한을 둔다
         self._img = None    # 지금 보이는 그림 (창고가 버려도 화면에서 안 사라지게 쥔다)
+        self.roofed = False  # 바 위에 자리가 있다: 차림 그림이 바보다 크면 윗부분을 바 위 창(`_brim`)에 이어 그린다
+        self._brim = None    # things.Pane
+        self._brim_held = False  # 그 창을 누르고 있다 (떼기 전에 거두면 끌기가 끊긴다)
         self.on_poke = None  # 앱이 건다: 바 위에서 노는 캐릭터를 눌렀다 (바를 누른 것처럼 새로 고침)
 
     def open_play(self, inline: bool = False) -> None:
@@ -448,8 +452,8 @@ class Buddy:
         if self.mode == "자리비움":  # 누른 사람이 곧 돌아온 사람이다: 화들짝 깬다
             self.set_away(False, woke=True)
             return
-        if self.mode == "놀이" and self.fun.tapped(now):  # 장면이 받았다. 아니면 원래 누르기 반응
-            return
+        if self.fun is not None and (self.fun.tapped(now) if self.mode == "놀이" else self.fun.nibble(now)):
+            return  # 장면이 받았다. 아니면 원래 누르기 반응
         if self.mode == "" and self.motion == "잠":  # 한도가 차 자고 있다: 화들짝 깼다가 다시 잔다
             self._wake()
             return
@@ -797,6 +801,44 @@ class Buddy:
             except tk.TclError:
                 pass
 
+    def _tall(self) -> float:
+        """바 안에 선 지금 그림의 높이."""
+        return self.height * max(1.0, self._size(self.clip)) if self.clip is not None else self.height
+
+    def _brim_sync(self) -> None:
+        """바 안에 선 차림 그림이 바보다 크면, 넘친 윗부분을 바로 위의 투명한 창에 이어 그린다."""
+        roof = self.fun.roof()
+        if roof is not None and (roof[2] != self.roofed):
+            self.roofed = roof[2]
+            self._refresh_frames()
+            self._dirty = True
+        show = (roof is not None and self.roofed and self._carry is None and self._dino_at is None and self.frames
+                and self._tall() > self.height + 1)
+        if not show:
+            if self._brim is not None:
+                self._brim.draw("") if self._brim_held else self._brim.hide()
+            return
+        from .things import COVER_CHECK, Pane, frame_of
+
+        cel = self._frames_for(self.clip, self._flip(), solid=True)[0]
+        img = cel[self.fi % len(cel)][0]
+        if self._brim is None:
+            self._brim = Pane(self.c, tuple(lambda x, y, name=name: self._brim_hand(name, x, y) for name in (
+                "<Button-1>", "<B1-Motion>", "<ButtonRelease-1>")))
+        w, h = max(img.width(), int(self.max_w * self._size(self.clip)) + 8), round(self._tall())
+        x, foot = math.floor(self.x + 0.5), math.floor(self.y1 + self.y + (2 if self.held else 0) + 0.5)
+        self._brim.draw(img, w // 2 - img.width() // 2, h + foot - img.height())
+        self._brim.put(roof[0] + x - w // 2, roof[1] - h, w, h)
+        if self._ticks % COVER_CHECK == 0:
+            self._brim.solid_at = w // 2, h - 2
+            self._brim.keep_above(frame_of(self.c.winfo_toplevel()))
+
+    def _brim_hand(self, name: str, x: float, y: float) -> None:
+        """바 위로 나온 부분을 눌렀다: 바에서 캐릭터를 누른 것과 똑같이 앱에 넘긴다."""
+        self._brim_held = name != "<ButtonRelease-1>"
+        left, top = self.c.winfo_rootx(), self.c.winfo_rooty()
+        self.c.event_generate(name, x=x - left, y=y - top, rootx=x, rooty=y)
+
     def _views(self) -> list:
         """그릴 캔버스들: (캔버스, 본체에서 본 x 어긋남, y 어긋남). 알림 칸(`mirror`)이 있으면 그것도."""
         views = [(self.c, 0, 0)]
@@ -949,6 +991,9 @@ class Buddy:
             k = CARRY_K
             w = int(self.max_w * WIDE_K * k) + 8
             h = int(self.height * k) + 12 + (HEADROOM if self.fun is not None else 0)
+            if self.fun is not None:        # 머리에 쓴 것이 큰 차림도 안 잘리게
+                w, h = max(w, int(self.max_w * self.fun.tallest * k) + 8), max(
+                    h, int(self.height * self.fun.tallest * k) + 12 + HEADROOM)
             self._carry = carry.Carry(self.c, w, h, (w / 2, h - 4))
             self._carry.on_grip(self._pad_down, self._pad_move, self._pad_up)
             self._k = 1.0
@@ -1356,6 +1401,8 @@ class Buddy:
             else:
                 try:
                     self.c.move(item, 0, -0.8)
+                    for canvas, twin in self._twins.get(item, ()):
+                        canvas.move(twin, 0, -0.8)
                 except tk.TclError:
                     pass
         while self._hearts and now >= self._hearts[0]:
@@ -1365,13 +1412,19 @@ class Buddy:
                 moved = True
         return moved
 
-    def _pop_text(self, text: str, color: str, now: float) -> None:
+    def _pop_text(self, text: str, color: str, now: float, at: tuple | None = None) -> None:
+        """`at` 은 가운데에서의 옆 자리와 머리 꼭대기에서 내려온 자리."""
         try:
             top = self.y1 + self.y - self.height
-            item = self.c.create_text(self.x + random.uniform(-self.w / 3, self.w / 3), top + 6,
+            dx, dy = at or (random.uniform(-self.w / 3, self.w / 3), 6)
+            item = self.c.create_text(self.x + dx, top + dy,
                                       text=text, fill=color, font=("Malgun Gothic", 8, "bold"),
                                       tags=FX_TAG)
             self._yum.append((item, now))
+            if at is not None:      # 알림 칸에 걸친 데도 이어 보이게 거기에도 하나
+                self._twins[item] = [(canvas, canvas.create_text(self.x + dx - ox, top + dy - oy, text=text, fill=color,
+                                                                 font=("Malgun Gothic", 8, "bold"), tags=FX_TAG))
+                                     for canvas, ox, oy in self._views() if canvas is not self.c]
         except tk.TclError:
             pass
 
@@ -1392,6 +1445,11 @@ class Buddy:
         return True
 
     def _drop_item(self, item) -> None:
+        for canvas, twin in self._twins.pop(item, ()):
+            try:
+                canvas.delete(twin)
+            except tk.TclError:
+                pass
         try:
             self.c.delete(item)
         except tk.TclError:
@@ -1675,8 +1733,8 @@ class Buddy:
         return self._cache[key]
 
     def _size(self, clip: pack.Clip) -> float:
-        """그림에 적힌 크기. 바 안에서는 바 높이를 못 넘는다."""
-        return clip.size if self._carry is not None else min(1.0, clip.size)
+        """그림에 적힌 크기. 바 안에서는 바 높이를 못 넘는다. 차림은 넘쳐도 된다(머리에 쓴 것이 바 위로 나온다)."""
+        return clip.size if self._carry is not None or self.roofed and self._layer() else min(1.0, clip.size)
 
     def _reel(self, clip: pack.Clip, big: float, size: float | None = None) -> tuple:
         """창고에서 찾을 이름과, 없으면 그림을 푸는 일 (다른 스레드에서 돈다: 여기서 Tk 를 부르지 않는다)."""
@@ -1751,6 +1809,8 @@ class Buddy:
             if not old or not new:
                 return
             a, b = old[old_fi % len(old)][0], new[0][0]
+            if max(a.height, b.height) > self.height + 2:   # 바 위로 나온 그림은 그냥 바꾼다
+                return
             w, h = max(a.width, b.width), max(a.height, b.height)
 
             def on_board(im):
@@ -1843,7 +1903,7 @@ class Buddy:
         bottom = self.y1 + self.y
         pad = GRAB_BAR if self.mode == "복귀" else 2  # 뛰어 돌아가는 동안은 넉넉하게
         return (abs(x - self.x) <= self.w / 2 + pad
-                and bottom - self.height - pad <= y <= bottom + pad)
+                and bottom - self._tall() - pad <= y <= bottom + pad)
 
     def _area(self) -> tuple[float, float]:
         """끌어서 갈 수 있는 곳 = 바 캔버스 전체 (캐릭터가 통째로 안에 남게 가둔다)."""
@@ -2176,16 +2236,22 @@ class Buddy:
             if self.fun is not None:
                 self.fun.close()
                 self._reels.close()
+                if self._brim is not None:
+                    self._brim.close()
             return
         if self.step() or self._dirty or not self._items:
             self._dirty = False
             self._draw()
+        elif self.fun is not None:
+            self._brim_sync()       # 바를 옮기거나 접으면 같이 간다
         if self._egg_dirty:
             self._egg_dirty = self._egg is not None or self._dino_at is not None
             self._draw_egg()
         self.c.after(TICK_MS, lambda: self._tick(gen))
 
     def _draw(self) -> None:
+        if self.fun is not None:
+            self._brim_sync()
         if not self.frames:
             return
         if self._carry is not None:

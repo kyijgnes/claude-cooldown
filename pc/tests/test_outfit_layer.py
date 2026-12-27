@@ -11,7 +11,7 @@ sys.path.insert(0, os.path.dirname(HERE))
 
 import cooldown_pack as pack  # noqa: E402
 import cooldown_play as play  # noqa: E402
-from test_play_data import CHAR, OUTFITS, make, png, rel  # noqa: E402
+from test_play_data import CHAR, OUTFITS, bitten, data, make, png, rel, write  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -66,6 +66,30 @@ def test_stage_changes_the_standing_picture(p, root):
     assert rel(p.rest("찐빵", "먹음"), root) == "차림/찐빵/장면/빼꼼.png"
     assert rel(p.motion("끌림", "찐빵", "먹음"), root) == "차림/찐빵/장면/빼꼼.png"  # 빌린 것도 다음 서기에서
     assert p.motion("끌림", "찐빵", "먹음").effect == pack.DEFAULT_FX["끌림"][0]
+
+
+def test_bitten_look_is_kept_in_every_motion(tmp_path):
+    """파먹던 차림은 차림의 다른 동작 그림(파먹기 전 모습)으로 되돌아가지 않는다."""
+    root = make(str(tmp_path / "팩"))
+    for name in ("걷기", "놀람"):
+        png(root, f"차림/찐빵/{name}/1.png")
+    p = bitten(root)
+    assert rel(p.motion("걷기", "찐빵"), root) == "차림/찐빵/걷기/1.png"
+    for stage, look in (("1", "한 입 뒤.png"), ("2", "한 입 뒤.png"), ("먹음", "빼꼼.png")):
+        for name in ("서기", "걷기", "놀람", "끌림", "먹기", "하트"):
+            assert rel(p.motion(name, "찐빵", stage), root) == f"차림/찐빵/장면/{look}", (stage, name)
+
+
+def test_motion_of_its_own_after_eating_up(tmp_path):
+    root = make(str(tmp_path / "팩"))
+    d = data()
+    d["차림"]["찐빵"]["구실"]["다음 하트"] = ["장면/활짝.png"]
+    png(root, "차림/찐빵/장면/활짝.png")
+    write(root, d)
+    p = play.load(CHAR, root)
+    assert rel(p.motion("하트", "찐빵", "먹음"), root) == "차림/찐빵/장면/활짝.png"
+    assert rel(p.motion("하트", "찐빵"), root) == "차림/찐빵/서기/1.png"
+    assert rel(p.motion("걷기", "찐빵", "먹음"), root) == "차림/찐빵/장면/빼꼼.png"
 
 
 def test_stand_shows_held_thing(p, root):

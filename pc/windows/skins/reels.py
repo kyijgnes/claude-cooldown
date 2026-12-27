@@ -17,7 +17,7 @@ import time
 import zlib
 from collections import OrderedDict, deque
 
-PACKED_MAX = 10 * 1024 * 1024   # 눌러 쥔 장면
+PACKED_MAX = 8 * 1024 * 1024   # 눌러 쥔 장면
 PHOTO_MAX = 8 * 1024 * 1024     # Tk 에 올린 장면 (폭×높이×4 의 두 배로 센다, 실측)
 REST = 0.12                     # 급하지 않은 것 사이에 일꾼이 쉬는 초
 IDLE_END = 20.0                 # 일이 없으면 이만큼 뒤 일꾼이 끝난다
