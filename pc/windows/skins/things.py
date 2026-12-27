@@ -386,7 +386,8 @@ class Pane:
 
     def put(self, x: float, y: float, w: int, h: int) -> None:
         geo = round(x), round(y), int(w), int(h)
-        if geo != self.geo:
+        # 창 순서를 바꾸는 사이에 옮기면 Tk 가 늦게 온 옛 자리로 되돌릴 때가 있다: 어긋나 있으면 다시 옮긴다
+        if geo != self.geo or (self.top.winfo_x(), self.top.winfo_y()) != geo[:2]:
             self.geo = geo
             self.top.geometry(f"{geo[2]}x{geo[3]}+{geo[0]}+{geo[1]}")
         if self.top.state() == "withdrawn":

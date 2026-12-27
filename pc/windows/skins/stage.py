@@ -633,6 +633,8 @@ class Stage:
                 self.look_at(t.body.x)
                 self.stand_pic(("봄", name), "쳐다봄")
             return
+        if self.up and self._aside(dt):
+            return
         if s.rain and self.up:
             self.start(cp.Act(cp.RAIN, at=now, chain=True))
             return
@@ -641,6 +643,20 @@ class Stage:
         self.stand_pic(("서", s.held, s.outfit, s.stage, mood), mood)
         if self.up and self.idle >= T.PLAY_LEAVE:
             self.descend()
+
+    def _aside(self, dt: float) -> bool:
+        """앞에 선 물건이 얼굴을 가리면 옆으로 비켜 선다 (앉았다 일어난 뒤 등)."""
+        w, lo, hi = self.size()[0], *self.yard()
+        stood = [(t.body.x, t.body.w) for t in self.things.things if t.mode == "섬" and t.fade_to > 0]
+        moving = self.stood[0] == "비킴"
+        if not any(abs(self.x - x) < (w + tw) / 2 - (0 if moving else w * 0.3) for x, tw in stood):
+            return False
+        spot = th.clear_x(self.x, w, lo, hi, stood)
+        if abs(spot - self.x) < 1:
+            return False                # 비킬 자리가 없다
+        self.stand_pic("비킴", "걷기")
+        self._toward(spot, WALK, dt, 0)
+        return True
 
     def stand_pic(self, key, role: str) -> None:
         """서 있는 그림. 까닭(`key`)이 그대로면 다시 고르지 않는다."""

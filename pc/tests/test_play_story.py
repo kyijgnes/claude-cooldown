@@ -326,6 +326,17 @@ def test_put_on_thing_rides(world):
     assert r.role != "앉음" and r.f.up
 
 
+def test_steps_aside_after_sitting(world):
+    """일어난 뒤 그루터기 뒤에 가려 서 있지 않는다."""
+    r = world()
+    r.give("그루터기")
+    r.until(lambda: r.role == "앉음", 6)
+    r.until(lambda: r.f.run is None, 30)
+    r.run(2)
+    t = r.f.thing("그루터기")
+    assert r.f.up and abs(r.f.x - t.body.x) >= (r.b.w + t.body.w) / 2 - 2
+
+
 # ================================================================ 저절로 생김
 def test_spawns_only_after_ten_minutes_and_leaves(world):
     r = world()
@@ -933,6 +944,92 @@ def test_bar_hidden_folds(world):
     r.f.bar = gone
     r.run(0.2)
     assert not r.f.up and r.b.mode == ""
+
+
+def test_poke_tells_the_app(world):
+    r = world()
+    got = []
+    r.b.on_poke = lambda: got.append(1)
+    r.give("책")
+    r.until(lambda: r.role == "쥐고 놂", 5)
+    r.tap()
+    assert got == [1]
+
+
+@pytest.mark.parametrize("seed", range(int(os.environ.get("PLAY_SEEDS", "2"))))
+def test_anything_goes(world, monkeypatch, seed):
+    """아무 일이나 마구 섞어도 멈추지 않고, 손을 놓으면 끝내 바 안으로 돌아와 쉰다."""
+    r, dice = world(), random.Random(seed)
+    b, f = r.b, r.f
+    b.on_morph = lambda: None
+
+    def hand():
+        names = [n for n in f.things.names() if n != f.state.held]
+        if names and f.things.hand is None:
+            n = dice.choice(names)
+            r.lift(n, OX + dice.uniform(-60, 460), OY - dice.uniform(0, 220), sec=dice.uniform(0.1, 0.6))
+
+    def haul():
+        if b.mode in ("", "복귀", "놀이", "봄") and not f.gone and f.hop is None and b._dino_at is None:
+            r.grab()
+            if b._grabbed:
+                r.haul(OX + dice.uniform(-60, 460), OY - dice.uniform(-40, 260), sec=dice.uniform(0.08, 0.5))
+                if dice.random() < 0.3:
+                    x, y = b._held_at
+                    for k in range(12):
+                        b.drag(x + (70 if k % 2 else -70), y)
+                        r.run(DT)
+                r.let()
+            r.down = False
+
+    def tap():
+        if b.mode in ("", "놀이", "앉음") and b._dino_at is None:
+            r.grab()
+            r.down = False
+            b.tap_up()
+
+    def drop():
+        if f.things.hand:
+            r.drop()
+
+    def title():
+        r.titles = None if r.titles else (7, (OX, OY - 300, OX + 300, OY - 200))
+
+    def away():
+        b.set_away(True)
+        r.run(dice.uniform(0.1, 2))
+        b.set_away(False)
+
+    def closet():
+        c = f.things.closet
+        if c.state.open and c.outfits and f.things.hand is None:
+            wear(r, dice.choice(c.outfits).name)
+        elif f.things.closet_up():
+            c.press_shut(0, 0)
+        elif b.mode == "":
+            f.closet_at = -1e9
+            f.open_closet()
+            b.mode = "놀이"
+
+    doing = [hand, hand, drop, drop, drop, haul, haul, tap, tap, title, away, closet, closet,
+             lambda: f.put(dice.choice(list(td.THINGS)), OX + dice.uniform(-60, 300)),
+             lambda: f.put(dice.choice(["사과", "구름", "비구름", "우산", "덤불"]), OX + dice.uniform(-60, 300)),
+             lambda: b.set_mood(dice.choice(cp.MOODS)), b.celebrate,
+             lambda: b.set_behind(dice.random() < 0.3)]
+    for _ in range(220):
+        dice.choice(doing)()
+        r.run(dice.choice((DT, 0.1, 0.4, 1.0, 2.5)))
+        assert len(f.things.names()) <= 5 and len(f.sprites) < 60
+        assert not f.up or b.mode != ""
+    drop()
+    r.titles = None
+    r.down = False
+    b.set_behind(False)
+    b.unmorph()
+    f.mem = cp.replace(f.mem, at=1e9)
+    f.closet_at = r.clock.t
+    r.until(lambda: b.mode == "" and not f.up and not f.things.names(), 200)
+    assert carry._open == [] and not f.gone and f.state.held == "" and not f.state.rain
 
 
 # ================================================================ 놀이 자료가 없는 팩
