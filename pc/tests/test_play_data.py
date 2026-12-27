@@ -342,6 +342,40 @@ def test_outfit_file(tmp_path):
         assert play.outfit_get(CHAR, f) == "곰"
 
 
+def test_alone_time_file(tmp_path):
+    f = str(tmp_path / "차림.json")
+    assert play.alone_get(CHAR, f) == 0
+    play.outfit_set(CHAR, "곰", f)
+    play.alone_set(CHAR, 71.6, f)
+    play.alone_set("다른 떡", 5, f)
+    assert (play.alone_get(CHAR, f), play.alone_get("다른 떡", f), play.outfit_get(CHAR, f)) == (72, 5, "곰")
+    play.outfit_set(CHAR, "왕관", f)              # 갈아입으면 처음부터 센다
+    assert (play.alone_get(CHAR, f), play.alone_get("다른 떡", f)) == (0, 5)
+    for raw in ('{"그대로": 3}', '{"그대로": {"동글떡": "글"}}', '{"그대로": {"동글떡": -4}}', "{"):
+        with open(f, "w", encoding="utf-8") as fh:
+            fh.write(raw)
+        assert play.alone_get(CHAR, f) == 0
+
+
+def test_rain_pictures(root):
+    assert play.load(CHAR, root).rain is None    # 안 적으면 물방울이 떨어진다
+    good = data()
+    one, two = [row["그림"] for row in list(good["물건"].values())[:2]]
+    rows = [{"어두운 바": one, "키": 9999}, {"밝은 바": one, "어두운 바": two}, {"밝은 바": "없음.png"}, 3, None]
+    write(root, {**good, "비": {"빗줄기": rows, "물방울": {"밝은 바": one}, "웅덩이": [{"그림": two, "키": 14}, {}, 3]}})
+    rain = play.load(CHAR, root).rain
+    a, b = rain["빗줄기"]                         # 못 쓰는 줄만 빠진다
+    assert a["밝은 바"] == a["어두운 바"] and a["키"] == 300 and b["밝은 바"] != b["어두운 바"] and b["키"] == 154
+    assert rain["물방울"]["키"] == 9 and [p["키"] for p in rain["웅덩이"]] == [14]
+    write(root, {**good, "비": {"빗줄기": rows[:1]}})
+    rain = play.load(CHAR, root).rain
+    assert rain["물방울"] is None and rain["웅덩이"] == ()
+    for bad in (None, 3, [], {"빗줄기": 3}, {"빗줄기": rows[2:]}, {"빗줄기": [{"밝은 바": "../../설정.json"}]},
+                {"물방울": {"밝은 바": one}}):
+        write(root, {**good, "비": bad})
+        assert play.load(CHAR, root).rain is None
+
+
 def test_outfit_file_stays_out_of_pack(monkeypatch, tmp_path):
     monkeypatch.setenv("CLAUDE_COOLDOWN_PACK", str(tmp_path / "팩") + os.sep)
     assert play.play_file() == str(tmp_path / "팩") + "_play.json"
@@ -396,3 +430,34 @@ def test_import_refuses_broken_play_json(root, tmp_path, raw):
         f.writestr("팩/놀이/놀이.json", raw)
     with pytest.raises(pack.PackError, match="놀이"):
         pack.import_pack(z, str(tmp_path / "r"))
+
+
+# ------------------------------------------------ 그림마다 크기 · 무대가 바로 쓰는 구실
+def test_picture_size_is_read_and_bounded(root):
+    d = data()
+    d["그림"]["장면/책 읽기.png"] = {"크기": 1.3}
+    d["그림"]["장면/꽃 들기.png"] = {"크기": 99}
+    d["그림"]["장면/우산 쓰기.png"] = {"크기": "크게"}
+    write(root, d)
+    pack._write_json(os.path.join(root, CHAR, "차림", "곰", "서기", "움직임.json"), {"그림": {"1.png": {"크기": 1.4}}})
+    p = play.load(CHAR, root)
+    assert p.clip("쥐고 놂", item="책").size == 1.3
+    assert p.clip("쥐고 놂", item="꽃").size == pack.SIZE_MAX and p.clip("쥐고 놂", item="우산").size == 1.0
+    stand = p.rest("곰")
+    assert stand.size == 1.4 and stand.effect == pack.DEFAULT_FX["서기"][0]  # 크기만 적으면 기본 효과 그대로
+    assert p.motion("끌림", "곰").size == 1.4                              # 빌려 온 것도 같은 크기
+
+
+def test_own_standing_and_undressing_pictures(root):
+    d = data()
+    d["구실"]["서기"] = ["장면/올려다봄.png"]
+    d["차림"]["갓"]["구실"]["벗음"] = ["장면/덜덜.png"]
+    write(root, d)
+    p = play.load(CHAR, root)
+    assert rel(p.stand(play.State()), root) == "놀이/장면/올려다봄.png"
+    assert rel(p.stand(play.State(outfit="곰")), root).startswith("차림/곰/")
+    for outfit, own in (("갓", True), ("곰", False)):
+        s = play.State(outfit=outfit)
+        sc = play.decide(s, play.Act(play.STRIP), p, random.Random(1))
+        assert rel(p.step_clip(sc.steps[0]), root).startswith("차림/갓/") is own
+        assert play.settle(s, play.Act(play.STRIP), sc).outfit == ""

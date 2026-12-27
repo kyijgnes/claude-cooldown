@@ -42,6 +42,8 @@ TUNE = SimpleNamespace(
     # 상태
     WET=40.0, FULL_MAX=3, FULL_STEP=180.0, MEMORY=8, FORGET=300.0, GRUDGE=120.0,
     TEASE=12.0, SELF_EAT=40.0,
+    # 벗기: 꾹 누르고 있는 초 · 손대지 않은 초 (시험할 때는 짧게)
+    STRIP_HOLD=1.2, STRIP_AFTER=1800.0, STRIP_SOON=60.0,
 )
 
 # ---------------------------------------------------------------- 낱말
@@ -202,11 +204,11 @@ class Play:
     """캐릭터 하나의 놀이 자료. `load` 가 만든다."""
 
     def __init__(self, char: str, root: str, items: dict, roles: dict, outfits: dict, combos: list,
-                 wardrobe: dict | None):
+                 wardrobe: dict | None, rain: dict | None = None):
         self.char, self.root = char, root
         self._items, self.roles, self._outfits = items, roles, outfits
         self.combos = sorted(combos, key=lambda c: -c.weight)  # 같은 무게면 적힌 차례
-        self.wardrobe = wardrobe
+        self.wardrobe, self.rain = wardrobe, rain
         self._turn: dict = {}
 
     def items(self) -> dict:
@@ -243,6 +245,11 @@ class Play:
         return outfit in self._outfits and role in ("먹음", "제 몸 먹음") \
             and pack.own(self.char, "먹기", self.root, layer=outfit)
 
+    def drawn(self, role: str, outfit: str, item: str) -> bool:
+        """그 구실 그림에 물건까지 그려져 있나: 그 물건에 적힌 그림일 때만 (두루 쓰는 그림에는 물건이 없다)."""
+        it = self._items.get(item)
+        return bool(outfit not in self._outfits and it and it.roles.get(role))
+
     def clip(self, role: str, outfit: str = "", item: str = "", stage: str = ""):
         """구실 → 틀 그림(`pack.Clip`). 그림이 여럿이면 번갈아 준다. 늘 답이 있다."""
         got = self._own(role, outfit, item)
@@ -259,7 +266,7 @@ class Play:
         if name == "먹기" and not pack.own(self.char, name, self.root, layer=layer):
             rest = self.rest(outfit, stage)  # 원래 냠냠: 서기 한 장을 쭈그렸다 폈다
             return rest and pack.Clip(f"냠냠<{rest.key}", rest.files[:1], "쭈그러짐", 3, rest.gap,
-                                      rest.faces, True)
+                                      rest.faces, True, rest.size)
         clip = pack.pick_clip(self.char, name, self.root, stable=name in pack.INTERACT, layer=layer)
         after = self._own("다음 서기", outfit, "") if layer and stage else ()
         if clip and after and (name == "서기" or self._from_rest(clip)):
@@ -280,6 +287,8 @@ class Play:
         """장면이 없을 때 바 위에 서 있는 그림: 쥔 것이 있으면 쥔 그림, 아니면 서기."""
         if state.held and self.pictured("쥐고 놂", state.outfit, state.held):
             return self.clip("쥐고 놂", state.outfit, state.held)
+        if not state.outfit and self._own("서기", "", ""):
+            return self.clip("서기")
         return self.rest(state.outfit, state.stage)
 
     def step_clip(self, step: Step):
@@ -379,7 +388,8 @@ def _rule(s: State, a: Act, play: Play, rng: random.Random) -> Scene | None:
         return Scene((_step("제 몸 먹음"), _step("다음 서기", 1.6, stage="먹음")), {"stage": "먹음"},
                      when=1, result="제 몸 먹음")
     if k == STRIP and s.outfit:
-        return Scene((_step("벗음"),), {"outfit": "", "stage": ""},
+        own = s.outfit if play.pictured("벗음", s.outfit) else ""  # 그 차림만의 벗는 그림
+        return Scene((_step("벗음", outfit=own),), {"outfit": "", "stage": ""},
                      (ThingOp("옷장으로", play.outfits()[s.outfit].item),), result="벗음")
     return None
 
@@ -406,16 +416,17 @@ def _give(s: State, a: Act, play: Play, p: frozenset, rng: random.Random) -> Sce
         return Scene((_step("입음", outfit=new),), {"outfit": new, "stage": ""}, ops, result="입음")
     if RIDE in p:
         return Scene((_step("탐", None, LIFT, tap=True, pace=0.6, item=item,
-                            layer="숨김" if play.pictured("탐", s.outfit, item) else "뒤"),
-                      _step("내림", item=item)), things=(ThingOp("없앰", item),), when=1, result="탐")
+                            layer="숨김" if play.drawn("탐", s.outfit, item) else "뒤"),
+                      _step("내림", item=item, layer="숨김")),  # 내려앉을 때 구름은 안 보인다
+                     things=(ThingOp("없앰", item),), when=1, result="탐")
     if HIDE in p:
         walk = () if a.kind == MOUNT else (_walk(item),)
         return Scene((*walk, _hidden(item, rng), _step("나옴", item=item)), when=len(walk), result="숨음")
     if SIT in p:
         return Scene((_step("앉음", tap=True, item=item, target=item,
-                            layer="숨김" if play.pictured("앉음", s.outfit, item) else "뒤"),), result="앉음")
+                            layer="숨김" if play.drawn("앉음", s.outfit, item) else "뒤"),), result="앉음")
     if HEAVY in p:
-        return Scene((_step("버둥", tap=True, item=item), _step("숨 고름", item=item)),
+        return Scene((_step("버둥", tap=True, item=item, layer="숨김"), _step("숨 고름", item=item, layer="숨김")),
                      things=(ThingOp("돌려놓음", item),), when=1, result="버둥")
     if HOLD in p and (not s.outfit or play.pictured("쥐고 놂", s.outfit, item)):
         own = play.pictured("쥐고 놂", s.outfit, item)
@@ -701,11 +712,32 @@ def outfit_set(char: str, outfit: str, path: str | None = None) -> None:
     """입은 차림을 적는다. 빈 글자면 벗은 것. 못 적어도 앱은 그대로 돈다."""
     path = path or play_file()
     data = _read(path)
-    worn = data.get("차림") if isinstance(data.get("차림"), dict) else {}
-    worn = {k: v for k, v in worn.items() if k != char}
-    if outfit:
-        worn[char] = outfit
-    data["차림"] = worn
+    _mark(data, "차림", char, outfit)
+    _mark(data, "그대로", char, 0)
+    _save(path, data)
+
+
+def alone_get(char: str, path: str | None = None) -> float:
+    """차림을 입은 채 손대지 않고 지난 초 (앱을 껐다 켜도 이어 센다)."""
+    return float(_num(_dict(_read(path or play_file()).get("그대로")).get(char), 0, 1e6, 0.0))
+
+
+def alone_set(char: str, sec: float, path: str | None = None) -> None:
+    path = path or play_file()
+    data = _read(path)
+    _mark(data, "그대로", char, round(sec))
+    _save(path, data)
+
+
+def _mark(data: dict, key: str, char: str, value) -> None:
+    """캐릭터마다 적는 칸 하나. 빈 값이면 그 캐릭터 줄을 뺀다."""
+    row = {k: v for k, v in _dict(data.get(key)).items() if k != char}
+    if value:
+        row[char] = value
+    data[key] = row
+
+
+def _save(path: str, data: dict) -> None:
     try:
         tmp = path + ".tmp"
         pack._write_json(tmp, data)
@@ -778,7 +810,8 @@ class _Reader:
         conf = self.pics.get(full, self.pics.get(rel))  # 같은 이름이 겹치면 캐릭터 폴더부터 적은 쪽이 이긴다
         conf = conf if isinstance(conf, dict) else {}
         return pack.Clip("장면|" + path, [path], pack._fx(conf.get("효과")) or "없음",
-                         pack._power(conf.get("세기")), 0.3, pack.face_word(conf.get("보는 쪽")))
+                         pack._power(conf.get("세기")), 0.3, pack.face_word(conf.get("보는 쪽")),
+                         size=pack.size_of(conf.get("크기")))
 
     def roles(self, raw, *homes) -> dict:
         """구실 → 그림들. `homes` 는 (찾는 폴더, 벗어나면 안 되는 폴더) 차례."""
@@ -907,11 +940,40 @@ class _Reader:
                             word("가는 곳", items), "", "", "", word("숨김", items)))
         return tuple(out)
 
+    def rain(self) -> dict | None:
+        """비 그림 {"빗줄기": 여럿, "물방울": 하나, "웅덩이": 여럿}. 빗줄기가 없으면 None (코드가 물방울을 떨어뜨린다).
+        빗줄기와 물방울은 왼쪽 끝과 오른쪽 끝이 이어지는 그림이고, 바가 밝을 때와 어두울 때 것을 따로 적는다."""
+        row = _dict(self.raw.get("비"))
+        play = os.path.join(self.home, "놀이")
+
+        def many(key, read, *rest):
+            rows = row.get(key)
+            return tuple(got for x in (rows if isinstance(rows, list) else []) if (got := read(x, *rest)))
+
+        def tile(x, high):
+            x = _dict(x)
+            light, dark = (_picture(x.get(k), play, play) for k in ("밝은 바", "어두운 바"))
+            return {"밝은 바": light or dark, "어두운 바": dark or light, "키": int(_num(x.get("키"), 4, 300, high))} \
+                if light or dark else None
+
+        def pool(x):
+            path = _picture(_dict(x).get("그림"), play, play)
+            return {"그림": path, "키": int(_num(x.get("키"), *SIZE, 16))} if path else None
+
+        lines = many("빗줄기", tile, 154)
+        return {"빗줄기": lines, "물방울": tile(row.get("물방울"), 9), "웅덩이": many("웅덩이", pool)} if lines else None
+
     def wardrobe(self) -> dict | None:
         row = _dict(self.raw.get("옷장"))
         play = os.path.join(self.home, "놀이")
         shut, wide = (_picture(row.get(k), play, play) for k in ("닫힘", "열림"))
-        return {"닫힘": shut, "열림": wide, "키": int(_num(row.get("키"), *SIZE, 44))} if shut and wide else None
+        if not shut or not wide:
+            return None
+        # 「열림 키」 열린 장의 높이(px) · 「자리」 물건 이름 → 열린 장 그림 안의 [가운데 x, 바닥 y, 높이]. 둘 다 없어도 된다
+        spots = {n: tuple(float(x) for x in v) for n, v in _dict(row.get("자리")).items()
+                 if isinstance(v, list) and len(v) == 3 and all(_num(x, 0, 4000, None) == x for x in v) and v[2] > 0}
+        return {"닫힘": shut, "열림": wide, "키": int(_num(row.get("키"), *SIZE, 44)),
+                "열림 키": int(_num(row.get("열림 키"), 60, 300, 150)), "자리": spots}
 
 
 def load(char: str, root: str = pack.PACK_DIR) -> Play | None:
@@ -927,7 +989,7 @@ def load(char: str, root: str = pack.PACK_DIR) -> Play | None:
     roles = r.roles(raw.get("구실"), *r.body())
     rows = raw.get("조합")
     combos = [c for row in (rows if isinstance(rows, list) else []) if (c := r.combo(row, items, outfits, roles))]
-    return Play(char, root, items, roles, outfits, combos, r.wardrobe())
+    return Play(char, root, items, roles, outfits, combos, r.wardrobe(), r.rain())
 
 
 if __name__ == "__main__":

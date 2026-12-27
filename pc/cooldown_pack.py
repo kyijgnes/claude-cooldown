@@ -24,9 +24,11 @@
   후보 수 한도는 동작마다 다르다(`LIMITS`: 상호작용 1 · 평소·자리비움 16 · 잠 8 · 나머지 4).
   한도보다 많이 든 폴더는 앞에서부터 한도만큼만 쓴다(나머지는 지우지 않고 둔다).
 - 동작 폴더의 `움직임.json`(있으면)이 고정 그림에 효과를 주고 여러 장을 한 후보로 잇는다(`motion_meta`).
-      {"그림": {"<파일명>": {"효과": "통통", "세기": 2, "보는 쪽": "왼쪽"}},
+      {"그림": {"<파일명>": {"효과": "통통", "세기": 2, "보는 쪽": "왼쪽", "크기": 1.3}},
        "이어 붙이기": [{"이름": "..", "그림": ["a.png", "b.png"], "간격": 0.3, "효과": "없음"}],
        "다음": {"<파일명>": ["<평소 동작>/<파일명>", ...]}}
+  「크기」는 바 높이의 몇 배로 그리나(0.5~1.7). 우산처럼 위로 긴 그림도 몸이 같은 크기로 보이게 한다.
+  1 이 넘는 몫은 바 위에 나와 있을 때만 쓴다(바 안에서는 바 높이까지).
   「다음」은 평소 동작에서 이 그림 다음에 자연스러운 그림들이다(`next_clips`, 대개 `NEXT_RATE` 로 따른다).
   묶음 하나 = 후보 하나. 묶음에만 쓰인 그림은 따로 후보가 되지 않는다. 어디에도 안 적힌 그림은
   따로 후보이고 동작마다 정한 기본 효과(`DEFAULT_FX`)를 받는다. 효과는 PIL 로 장면을 미리 굽는다(`bake`).
@@ -295,16 +297,18 @@ DEFAULT_FX = {
 NEXT_RATE = 0.7  # 평소 동작 다음 그림을 「다음」에 적힌 것에서 고르는 몫
 NEXT_MAX = 16    # 「다음」 한 칸에 적을 수 있는 그림 수
 GAP_MIN, GAP_MAX = 0.1, 1.0
+SIZE_MIN, SIZE_MAX = 0.5, 1.7
 
 
 class Clip(tuple):
-    """후보 하나: (key, files, effect, power, gap, faces, still). key 는 캐시·같은 것 피하기에 쓰는 이름.
-    faces 는 그림이 보는 쪽(`FACES`, 빈 값이면 캐릭터 설정), still 이면 움직이는 그림도 첫 장만 쓴다."""
+    """후보 하나: (key, files, effect, power, gap, faces, still, size). key 는 캐시·같은 것 피하기에 쓰는 이름.
+    faces 는 그림이 보는 쪽(`FACES`, 빈 값이면 캐릭터 설정), still 이면 움직이는 그림도 첫 장만 쓴다.
+    size 는 바 높이의 몇 배로 그리나(1 이 넘는 몫은 바 위에 나와 있을 때만)."""
     __slots__ = ()
 
     def __new__(cls, key: str, files: tuple, effect: str = "없음", power: int = 2, gap: float = 0.3,
-                faces: str = "", still: bool = False):
-        return super().__new__(cls, (key, tuple(files), effect, power, gap, faces, still))
+                faces: str = "", still: bool = False, size: float = 1.0):
+        return super().__new__(cls, (key, tuple(files), effect, power, gap, faces, still, size))
 
     key = property(lambda s: s[0])
     files = property(lambda s: s[1])
@@ -313,6 +317,7 @@ class Clip(tuple):
     gap = property(lambda s: s[4])
     faces = property(lambda s: s[5])
     still = property(lambda s: s[6])
+    size = property(lambda s: s[7])
 
 
 def _fx(v) -> str | None:
@@ -321,6 +326,13 @@ def _fx(v) -> str | None:
 
 def _power(v) -> int:
     return v if isinstance(v, int) and not isinstance(v, bool) and 1 <= v <= 3 else 2
+
+
+def size_of(v) -> float:
+    """그림에 적힌 「크기」. 없거나 틀리면 1."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v:
+        return 1.0
+    return float(min(SIZE_MAX, max(SIZE_MIN, v)))
 
 
 def _pic_name(name) -> bool:
@@ -359,9 +371,14 @@ def clean_meta(got) -> dict:
             conf = conf if isinstance(conf, dict) else {}
             face = face_word(conf.get("보는 쪽"))
             row = {"효과": _fx(conf.get("효과")) or "없음", "세기": _power(conf.get("세기"))}
-            if face and "효과" not in conf:
-                row = {}  # 보는 쪽만 적은 그림은 동작의 기본 효과를 그대로 받는다
-            out["그림"][name] = {**row, "보는 쪽": face} if face else row
+            size = size_of(conf.get("크기"))
+            if (face or size != 1) and "효과" not in conf:
+                row = {}  # 보는 쪽·크기만 적은 그림은 동작의 기본 효과를 그대로 받는다
+            if face:
+                row["보는 쪽"] = face
+            if size != 1:
+                row["크기"] = size
+            out["그림"][name] = row
     groups = got.get("이어 붙이기")
     if isinstance(groups, list):
         for i, g in enumerate(groups):
@@ -396,7 +413,8 @@ def plan_clips(names: list[str], meta: dict, motion: str, folder: str = "") -> l
         grouped.update(g["그림"])
         if files:
             out.append(Clip(f"{folder}|{i}|{g['이름']}", [os.path.join(folder, f) for f in files],
-                            g["효과"], g["세기"], g["간격"], pics.get(files[0], {}).get("보는 쪽", "")))
+                            g["효과"], g["세기"], g["간격"], pics.get(files[0], {}).get("보는 쪽", ""),
+                            size=pics.get(files[0], {}).get("크기", 1.0)))
     singles = []
     for n in names:
         conf = pics.get(n, {})
@@ -404,7 +422,7 @@ def plan_clips(names: list[str], meta: dict, motion: str, folder: str = "") -> l
             continue  # 묶음에만 쓰인 그림
         fx, power = (conf["효과"], conf["세기"]) if "효과" in conf else DEFAULT_FX.get(motion, ("없음", 2))
         singles.append(Clip(os.path.join(folder, n), [os.path.join(folder, n)], fx, power,
-                            faces=conf.get("보는 쪽", "")))
+                            faces=conf.get("보는 쪽", ""), size=conf.get("크기", 1.0)))
     return singles + out
 
 
@@ -433,7 +451,7 @@ def borrowed(clip: Clip, motion: str, still: bool = False) -> Clip:
     key 에 동작을 붙여 제 것과 캐시가 안 겹치게 한다. 움직이는 그림은 효과가 원래 안 먹는데,
     `still`(차림)이면 첫 장만 뽑아 효과를 준다: 서기 하나뿐인 차림도 끌림·기절·잠이 다르게 보인다."""
     fx, power = DEFAULT_FX.get(motion, ("없음", 2))
-    return Clip(f"{motion}<{clip.key}", clip.files, fx, power, clip.gap, clip.faces, still)
+    return Clip(f"{motion}<{clip.key}", clip.files, fx, power, clip.gap, clip.faces, still, clip.size)
 
 
 def pick_clip(char: str, motion: str, root: str = PACK_DIR, avoid=(), stable: bool = False,

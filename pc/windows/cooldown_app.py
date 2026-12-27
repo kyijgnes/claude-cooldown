@@ -1102,6 +1102,9 @@ class App:
         claudi = getattr(self.skin, "claudi", None)
         if claudi is not None:
             claudi.on_morph = self.open_dino
+            if hasattr(claudi, "on_poke"):  # 바 캐릭터: 바 위에서 노는 것을 눌러도 바를 누른 것과 같다
+                claudi.on_poke = self._poked
+                claudi.set_behind(self._behind)
         # ★★ 드래그·우클릭은 **창(toplevel)에만** 건다. tk 이벤트는 자식에서 창으로
         #   올라오므로 이것만으로 어느 자식을 눌러도 잡힌다 — 자식마다 또 걸면
         #   **한 번 누른 게 두 번 처리된다**(마스코트가 두 배로 튀고, 기절 누적도 두 배로
@@ -1115,6 +1118,11 @@ class App:
         # 상태 점은 스킨 위에 얹는 별도 캔버스라 스킨을 다시 그릴 때마다 자리를 다시 잡는다.
         # (root 의 자식이라 _bind_drag 가 못 걸지만, 이벤트가 root 로 올라가 똑같이 동작한다)
         self._sync_status()
+
+    def _poked(self) -> None:
+        """바 위에 올라와 노는 캐릭터를 눌렀다: 바의 캐릭터를 눌렀을 때처럼 새로 고친다."""
+        if not (isinstance(self.last_error, LoginRequired) or self._login_gone()):
+            self.refresh_now()
 
     def _bind_drag(self, widget: tk.Misc) -> None:
         """드래그·우클릭을 건다. **창에만 걸 것** — 자식에도 걸면 두 번 처리된다."""
@@ -2109,6 +2117,9 @@ class App:
             if behind != self._behind:
                 self._behind = behind
                 applog("전체화면: 물러남" if behind else "전체화면 끝: 돌아옴")
+                claudi = getattr(self.skin, "claudi", None)
+                if hasattr(claudi, "set_behind"):  # 놀던 물건도 거둔다
+                    claudi.set_behind(behind)
                 if behind:
                     # ★ '항상 위'를 내리는 것만으로는 모자란다 — 방금 위젯을 눌렀다면
                     #   그 자리에서 여전히 영상 위에 있다. 한 번 **맨 뒤로 내린다.**
