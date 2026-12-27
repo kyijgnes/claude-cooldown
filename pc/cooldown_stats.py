@@ -11,6 +11,7 @@
 더할 수가 없지만, 주간 퍼센트는 7일 창 안에서 늘기만 하므로 그 증가분이 곧 그
 사이에 쓴 양이다. 창이 바뀌는 순간(초기화)만 따로 다룬다 — 그때는 퍼센트가
 떨어지므로, 뺄셈 대신 **새 창에서 지금까지 쓴 양**을 그 증가분으로 본다.
+창 도중에 한도를 일부만 돌려받아 내려간 것(100% → 51%)은 쓴 것이 아니라 0 으로 본다(`_given_back`).
 
 기록 파일은 `~/.claude_cooldown_history.jsonl` — 한 줄에 한 표본:
 
@@ -45,6 +46,7 @@ FIVE_SPAN = timedelta(hours=5)
 WEEK_SPAN = timedelta(days=7)
 DAY_PP = 100 / 7  # 하루치 사용량(%p) — 주간 한도를 7일에 고르게 나눈 값
 GAP_SEC = HEARTBEAT * 2  # 표본이 이보다 벌어지면 기록이 끊긴 구간(컴퓨터 꺼짐)
+NEAR_ZERO = 5.0  # 창 도중에 이 밑으로 떨어지면 0% 부터 다시 센 것 (다음 조회까지 조금 쓴 것은 봐준다)
 
 _last_row: list | None = None  # 마지막으로 쓴 줄 (같은 값을 또 쓰지 않으려고)
 
@@ -216,11 +218,27 @@ class Gain:
     week_reset: int | None
 
 
+def _given_back(prev: Sample, s: Sample) -> bool:
+    """같은 창에서 한도를 **일부만** 돌려받았나 (2026-12-13 실측: 4분 사이 100% → 51%).
+
+    남은 51% 는 돌려받기 전에 이미 센 양이다. 0% 근처로 떨어진 것은 처음부터 다시 세는
+    것이라 여기 안 든다. 기록이 오래 끊긴 사이에 떨어졌으면 0% 가 된 뒤 새로 쓴 것인지
+    가를 수 없어, 더 흔한 쪽(0% 부터 다시 셈)으로 본다.
+    """
+    return (
+        s.week_reset is not None
+        and s.week_reset == prev.week_reset
+        and NEAR_ZERO < s.week < prev.week
+        and (s.at - prev.at).total_seconds() <= GAP_SEC
+    )
+
+
 def gains(samples: list[Sample]) -> list[Gain]:
     """주간 퍼센트가 오른 만큼을 **뒤 표본 시각**에 달아 조각으로 늘어놓는다.
 
     주간 창이 바뀌면(초기화) 퍼센트가 떨어지므로 뺄셈이 음수가 된다 — 그때는
-    새 창에서 지금까지 쓴 양(= 지금 퍼센트)이 그 사이에 쓴 양이다.
+    새 창에서 지금까지 쓴 양(= 지금 퍼센트)이 그 사이에 쓴 양이다. 일부만 돌려받아
+    내려간 것(`_given_back`)은 쓴 양이 없는 것으로 치고, 내려간 자리부터 다시 잰다.
 
     ★ 창이 바뀐 것은 **초기화 시각이 달라졌거나 퍼센트가 떨어졌을 때**다. 앞의 것만
     보면 초기화 시각이 잠깐 빠져 오는 순간(실제로 그런 표본이 있다)을 놓치고, 뒤의
@@ -232,7 +250,7 @@ def gains(samples: list[Sample]) -> list[Gain]:
     for s in samples:
         if s.week is None:
             continue
-        if prev is not None:
+        if prev is not None and not _given_back(prev, s):
             rolled = (
                 s.week_reset is not None
                 and prev.week_reset is not None
