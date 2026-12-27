@@ -297,7 +297,7 @@ DEFAULT_FX = {
 NEXT_RATE = 0.7  # 평소 동작 다음 그림을 「다음」에 적힌 것에서 고르는 몫
 NEXT_MAX = 16    # 「다음」 한 칸에 적을 수 있는 그림 수
 GAP_MIN, GAP_MAX = 0.1, 1.0
-SIZE_MIN, SIZE_MAX = 0.5, 1.7
+SIZE_MIN, SIZE_MAX = 0.5, 3.0     # 큰 쪽: 머리에 쓴 것이 몸보다 큰 그림
 
 
 class Clip(tuple):
@@ -528,10 +528,11 @@ def frame_ms(ms) -> int:
     return FRAME_ZERO_MS if ms <= 0 else max(FRAME_MIN_MS, ms)
 
 
-def read_frames(path: str):
+def read_frames(path: str, most: int = 0):
     """그림 파일 → [(RGBA, ms), ...] (크기 그대로). ms 는 **그 장면의** 길이(파일에 든 그대로).
     ★ WebP 는 장면을 읽어야(`convert`·`load`) 그 장면 길이가 info 에 담긴다. 읽기 전에 보면 앞 장면
-    길이가 나와 한 장씩 밀리고 첫 장은 100ms 가 됐다(11-21 사용자: 놀람이 원래보다 느리다)."""
+    길이가 나와 한 장씩 밀리고 첫 장은 100ms 가 됐다(11-21 사용자: 놀람이 원래보다 느리다).
+    `most` 를 주면 앞에서 그만큼만 읽는다."""
     from PIL import Image, ImageSequence
 
     out = []
@@ -539,6 +540,8 @@ def read_frames(path: str):
         for frame in ImageSequence.Iterator(im):
             rgba = frame.convert("RGBA")
             out.append((rgba, frame_ms(frame.info.get("duration"))))
+            if len(out) == most:
+                break
     return out
 
 
@@ -942,9 +945,7 @@ def clip_frames(clip: Clip, work_h: int = 140):
     rise = clip.effect == "쓰러짐" and kapow(clip)
     _RISEN.pop(clip.key, None)
     if len(clip.files) == 1:
-        raw = read_frames(clip.files[0])
-        if clip.still:
-            raw = raw[:1]
+        raw = read_frames(clip.files[0], 1 if clip.still else 0)
         # 움직이는 그림은 효과를 안 준다. 단 꽈당이 빌린 움직이는 그림(놀람 등)은 첫 장을 쓰러뜨리고,
         # 버둥(날아감)은 장면마다 덧입힌다
         if len(raw) > 1 and clip.effect == "버둥":
@@ -958,7 +959,7 @@ def clip_frames(clip: Clip, work_h: int = 140):
     stills = []
     for p in clip.files:
         try:
-            raw = read_frames(p)
+            raw = read_frames(p, 1)
         except Exception:  # 묶음 안 그림 하나가 깨졌으면 그것만 뺀다
             continue
         if raw:

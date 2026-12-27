@@ -662,12 +662,17 @@ class SlimSkin(Skin):
         self.slot.tag_raise(self.model)
 
     def word_left(self) -> float | None:
-        """늘 떠 있는 모델별 글자의 왼쪽 끝(본체 x). 글자가 가끔만 뜨는 바거나 비었으면 None."""
-        if self.compact or not self.no_five:
+        """모델별 글자가 서는 자리의 왼쪽 끝(본체 x). 가끔만 뜨는 바는 뜰 때의 자리. 띄울 글자가 없으면 None."""
+        if self.compact:
             return None
         try:
-            box = self.slot.bbox(self.model)
-            return self.c.coords(self._slot_win)[0] - self.right_w + max(0, box[0]) if box else None
+            right = self.c.coords(self._slot_win)[0]
+            if self.no_five:
+                box = self.slot.bbox(self.model)
+                return right - self.right_w + max(0, box[0]) if box else None
+            if not self._slot_base or self.scoped_tunable() and self.scoped_every < 0 and not self._slot_hot:
+                return None
+            return right - min(self.right_w, max(self.f_small.measure(t) for t, *_ in self._slot_base[:MAX_SLOTS]))
         except (tk.TclError, IndexError):
             return None
 

@@ -461,3 +461,78 @@ def test_own_standing_and_undressing_pictures(root):
         sc = play.decide(s, play.Act(play.STRIP), p, random.Random(1))
         assert rel(p.step_clip(sc.steps[0]), root).startswith("차림/갓/") is own
         assert play.settle(s, play.Act(play.STRIP), sc).outfit == ""
+
+
+# ------------------------------------------------ 눌러서 파먹기 · 서랍 · 왼쪽 끝 시험
+BITES = [{"누르면": ["장면/한 입.png"], "그다음": ["장면/한 입 뒤.png"]}, {"누르면": ["장면/두 입.png"]},
+         {"누르면": ["장면/세 입.png"]}]
+
+
+def bitten(root, rows=None):
+    """세 번 눌러 파먹는 차림이 든 자료."""
+    d = data()
+    d["차림"]["찐빵"]["파먹기"] = BITES if rows is None else rows
+    for row in BITES:
+        for got in row.values():
+            png(root, f"차림/찐빵/{got[0]}")
+    write(root, d)
+    return play.load(CHAR, root)
+
+
+def test_bites_go_one_by_one(root):
+    p = bitten(root)
+    assert len(p.bites("찐빵")) == 3 and p.bites("곰") == ()
+    names = [rel(p.clip("파먹음", "찐빵", stage=s), root) for s in ("", "1", "2")]
+    assert [n.split("/")[-1] for n in names] == ["한 입.png", "두 입.png", "세 입.png"]
+    rests = [rel(p.rest("찐빵", s), root).split("/")[-1] for s in ("", "1", "2", "먹음")]
+    assert rests == ["1.png", "한 입 뒤.png", "한 입 뒤.png", "빼꼼.png"]     # 안 적힌 단계는 앞 단계 그림
+    assert [p.eaten("찐빵", s) for s in ("", "1", "2", "먹음", "9", "이상")] == [0, 1, 2, 3, 0, 0]
+
+
+def test_broken_bites_are_dropped(root):
+    p = bitten(root, [{"그다음": ["장면/한 입 뒤.png"]}, 3, {"누르면": ["없는 그림.png"]}, {"누르면": ["장면/두 입.png"]}])
+    assert len(p.bites("찐빵")) == 1
+    assert len(bitten(root, "세 번").bites("찐빵")) == 1        # 못 읽으면 「제 몸 먹음」 한 번
+
+
+@pytest.mark.parametrize("bad", [None, {}, {"누르는 곳": [1, 2, 3]}, {"칸": []}, {"칸": "여섯"}, {"그림": "없음.png"},
+                                 {"누르는 곳": [1, 2, 0, 4]}])
+def test_drawer_reads_or_is_absent(root, bad):
+    d = data()
+    good = {"그림": "물건/장 열림.png", "누르는 곳": [1, 18, 10, 4], "칸": [[3, 22, 5], [8, 22, 5], ["x", 2, 3]]}
+    d["옷장"]["서랍"] = bad and {**good, **bad} if bad != {} else {}
+    write(root, d)
+    assert play.load(CHAR, root).wardrobe["서랍"] is None
+    d["옷장"]["서랍"] = good
+    write(root, d)
+    got = play.load(CHAR, root).wardrobe["서랍"]
+    assert got["누르는 곳"] == (1, 18, 10, 4) and got["칸"] == ((3, 22, 5), (8, 22, 5))
+
+
+def test_left_end_trial_is_off_unless_written(root):
+    assert play.load(CHAR, root).tryout is False
+    for value, want in ((True, True), (False, False), ("예", False), (1, False)):
+        write(root, {**data(), "왼쪽 끝 시험": value})
+        assert play.load(CHAR, root).tryout is want
+
+
+def test_notes_keep_each_other(tmp_path):
+    path = str(tmp_path / "play.json")
+    play.outfit_set("가", "곰", path, after=321.4)
+    play.note_set("가", {"단계": "2", "서랍 차례": "사과"}, path)
+    play.outfit_set("나", "왕관", path)
+    assert play.note_get("가", "벗는 때", 0, path) == 321 and play.note_get("가", "단계", "", path) == "2"
+    assert play.note_get("가", "단계", 0, path) == 0          # 꼴이 다르면 기본값
+    play.outfit_set("가", "", path)                            # 벗으면 그 차림의 것만 비고 차례는 남는다
+    assert play.note_get("가", "단계", "", path) == "" and play.note_get("가", "벗는 때", 0, path) == 0
+    assert play.note_get("가", "서랍 차례", "", path) == "사과" and play.outfit_get("나", path) == "왕관"
+
+
+def test_still_clip_reads_only_its_first_frame(tmp_path):
+    from PIL import Image
+    path = str(tmp_path / "둘.gif")
+    a, b = Image.new("RGBA", (9, 9), "red"), Image.new("RGBA", (9, 9), "blue")
+    a.save(path, save_all=True, append_images=[b], duration=[80, 120])
+    assert len(pack.read_frames(path)) == 2
+    first = pack.read_frames(path, 1)
+    assert len(first) == 1 and first[0][1] == 80 and first[0][0].getpixel((4, 4))[:3] == (255, 0, 0)

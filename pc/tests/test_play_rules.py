@@ -106,7 +106,7 @@ TABLE = [
      [("바꿈", "새싹")], {}),
     ("물건끼리: 먹을 것 × 숨을 곳", ST, Act("물건끼리", "사과", other="덤불"), ["걷기", "숨음", "나옴"],
      ["물건 쪽", "숨김", "제자리"], [("없앰", "사과")], {"full": 1}),
-    ("때 됨 × 제 몸을 먹음", replace(ST, outfit="찐빵"), Act("때 됨", sec=40), ["제 몸 먹음", "다음 서기"],
+    ("누름 × 제 몸을 먹음", replace(ST, outfit="찐빵"), Act("누름"), ["파먹음", "다음 서기"],
      ["제자리"] * 2, [], {"stage": "먹음"}),
     ("그 밖 전부", ST, Act("줌", "돌"), ["쳐다봄"], ["제자리"], [("돌려놓음", "돌")], {}),
 ]
@@ -257,9 +257,8 @@ def test_memory_keeps_eight(p):
 
 
 def test_due(p):
-    cheese, hat = State(outfit="찐빵"), State(outfit="갓")
-    assert play.due(cheese, p, 39, 39.9) is None and play.due(cheese, p, 39.9, 40.1).sec == 40
-    assert play.due(replace(cheese, stage="먹음"), p, 39, 41) is None
+    bun, hat = State(outfit="찐빵"), State(outfit="갓")
+    assert play.due(bun, p, 0, 9999) is None          # 저절로는 안 파먹는다. 눌러야 한다
     hits = [t for t in range(1, 40) if play.due(hat, p, t - 1, t)]
     assert hits == [9, 18, 27, 36]
     assert play.due(State(), p, 0, 100) is None
@@ -372,7 +371,7 @@ STORIES = [
      ["차림/날개/장면/동동", "차림/날개/서기/1"]),
     ("날개 + 높은 곳의 먹을 것", replace(ST, outfit="날개"), [Act("높이 있음", "사과")],
      ["차림/날개/장면/동동", "차림/날개/장면/파닥", "차림/날개/장면/동동"]),
-    ("찐빵을 쓴 채 40초", replace(ST, outfit="찐빵"), [Act("때 됨", sec=40)],
+    ("찐빵을 쓴 채 누름", replace(ST, outfit="찐빵"), [Act("누름")],
      ["차림/찐빵/장면/파먹기", "차림/찐빵/장면/빼꼼"]),
     ("차림을 입은 채 누름", replace(ST, outfit="곰"), [Act("누름")], ["차림/곰/서기/1"]),
     ("맞는 규칙이 없음", ST, [Act("줌", "돌")] * 3, ["쳐다보기/1", "갸웃/1", "짜증/1"]),
@@ -425,3 +424,16 @@ def test_combo_order_and_naked_only(root):
     assert roles(ask(q, replace(ST, full=2), item="돌")) == ["축하"]
     assert roles(ask(q, replace(ST, outfit="곰"), item="돌")) == ["간지럼"]
     assert pack.MOTIONS
+
+
+def test_press_after_eating_is_the_usual_one(p):
+    assert play.decide(State(outfit="찐빵", stage="먹음"), Act("누름"), p, random.Random(1)).native
+    assert play.decide(State(outfit="곰"), Act("누름"), p, random.Random(1)).native
+
+
+def test_in_turn_meets_everything_once(p):
+    names = play.in_turn(p)
+    assert sorted(names) == sorted(p.items())
+    assert "비구름" in names and "곰 옷" in names and "국수" in names    # 저절로 안 나오는 것까지
+    shelf = play.in_turn(p, wear=False)
+    assert "비구름" in shelf and not [n for n in shelf if "입는 것" in p.props(n)]

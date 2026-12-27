@@ -434,6 +434,99 @@ def test_closet_click_wears_and_takes_off(rig):
     assert (rig.said[-1].kind, rig.said[-1].item) == ("벗음", "나")
 
 
+def test_closet_shuts_from_the_door_or_the_mark_and_leaves(rig):
+    for spot in ("표시", "문"):
+        open_closet(rig)
+        c = rig.t.closet
+        w, h = c.board().size
+        x, y = (w - 8, 8) if spot == "표시" else (3, h - 3)
+        assert c.at(c.at_open[0] + x, c.at_open[1] + y) == ("닫기", 0)
+        c.press_open(c.at_open[0] + x, c.at_open[1] + y)
+        assert not c.state.open and c.shut_pane.top.state() == "normal"
+        rig.run(0.5)
+        assert c.state.on                       # 닫힌 장이 잠깐 보였다가
+        rig.run(1.2)
+        assert not c.state.on and c.state.p == 0 and rig.said[-1].kind == "옷장 들어감"
+
+
+def test_shut_closet_opens_again_if_pressed_soon(rig):
+    open_closet(rig)
+    c = rig.t.closet
+    c.press_open(c.at_open[0] + 3, c.at_open[1] + 3)
+    rig.run(0.4)
+    c.press_shut(0, 0)
+    rig.run(3)
+    assert c.state.open
+
+
+def test_looking_around_keeps_the_closet_open(rig):
+    from types import SimpleNamespace as NS
+    open_closet(rig)
+    c = rig.t.closet
+    for _ in range(4):
+        rig.run(8)
+        c.on_hover(NS(x_root=c.at_open[0] + 40, y_root=c.at_open[1] + 30))
+    assert c.state.open
+    rig.run(10.5)
+    assert not c.state.on
+
+
+def drawer_closet(rig, tmp_path, stock):
+    """서랍 있는 옷장: 100×80 장, 아래 14px 가 서랍, 칸 둘."""
+    path = str(tmp_path / "서랍.png")
+    Image.new("RGBA", (100, 80), "#aa7755").save(path)
+    rig.t.closet_art(Image.new("RGBA", (30, 40), "#aa7755"), Image.new("RGBA", (100, 80), "#cc9977"), 44, 80,
+                     {"그림": path, "누르는 곳": (10, 66, 80, 14), "칸": ((30, 74, 16), (70, 74, 16))}, stock)
+    rig.t.wardrobe(True, CLOTHES[:1])
+    rig.run(0.6)
+    rig.t.closet.press_shut(0, 0)
+    return rig.t.closet
+
+
+def goods(*names):
+    return [th.Outfit(n, Image.new("RGBA", (20, 20), "red"), 24) for n in names]
+
+
+def test_drawer_pulls_out_things_and_shuts(rig, tmp_path):
+    piles = [goods("공", "꽃"), goods("책", "잎")]
+    c = drawer_closet(rig, tmp_path, lambda: piles.pop(0))
+    x0, y0 = c.at_open[:2]
+    assert c.at(x0 + 50, y0 + 72) == ("서랍", 0) and not c.goods
+    c.press_open(x0 + 50, y0 + 72)
+    assert c.pulled and [o.name for o, *_ in c.goods] == ["공", "꽃"]
+    assert c.at(x0 + 30, y0 + 70) == ("물건", 0)
+    c.press_open(x0 + 30, y0 + 70)                 # 집어 끌어낸다
+    rig.t._move(x0 - 20, y0 + 20)
+    assert rig.t.held() == "공" and rig.t._get("공").source == "" and rig.t._get("공").im.height == 24
+    assert rig.said[-1].kind == "잡음" and [o.name for o, *_ in c.goods] == ["꽃"]
+    rig.run(0.3)
+    rig.t._up(0, 0)
+    rig.run(1)
+    assert rig.t._get("공").mode == "섬"
+    x0, y0 = c.at_open[:2]
+    c.press_open(x0 + 70, y0 + 70)                 # 그냥 누르면 밖으로 튀어나와 선다
+    rig.t._up(0, 0)
+    rig.run(1)
+    assert rig.t._get("꽃").mode == "섬" and rig.said[-1].kind == "놓임" and not c.goods
+    assert sorted(rig.t.names()) == ["공", "꽃"]
+    c.press_open(x0 + 50, y0 + 74)                 # 빈 데를 누르면 서랍만 닫힌다
+    assert not c.pulled and c.state.open
+    c.press_open(x0 + 50, y0 + 72)
+    assert [o.name for o, *_ in c.goods] == ["책", "잎"]
+
+
+def test_things_from_the_drawer_push_out_the_oldest(rig, tmp_path):
+    c = drawer_closet(rig, tmp_path, lambda: goods("책"))
+    for i, n in enumerate(("하나", "둘", "셋")):
+        rig.t.spawn(n, Image.new("RGBA", (12, 12), "blue"), 12, -4360 + i * 40)
+        rig.run(0.8)
+    x0, y0 = c.at_open[:2]
+    c.press_open(x0 + 50, y0 + 72)
+    c.press_open(x0 + 30, y0 + 70)
+    rig.t._up(0, 0)
+    assert sorted(rig.t.names()) == ["둘", "셋", "책"]
+
+
 def pull(rig, i, x, y):
     sx, sy = slot(rig, i)
     rig.t.closet.press_open(sx, sy)
