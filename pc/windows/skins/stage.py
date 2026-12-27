@@ -96,6 +96,7 @@ class Stage:
         self.sprites: list = []
         self.pics: dict = {}
         self.drip = 0.0
+        self.said = 1
         self.ticks = 0
         self._box = (None, None)
         self.floor_at: tuple | None = None
@@ -304,14 +305,14 @@ class Stage:
             b._push_next = b._then_home = False
         self.reacting = False
         clips = [self.play.step_clip(st) for st in scene.steps]
-        for c in clips:
-            b._warm(c)
         self.run = Run(act, scene, clips)
         self.idle = 0.0
         inside = act.kind in (cp.PUT, cp.DUE, cp.STRIP, cp.DRY) or t is not None and t.source \
             or act.kind == cp.GIVE and t is None
         if not self.up and not (inside and all(st.path == cp.STAY for st in scene.steps)):
             self.climb()
+        for c in clips:                 # 올라온 뒤에: 바 안팎에서 그리는 크기가 다를 수 있다
+            b._warm(c)
         return True
 
     def stop(self) -> None:
@@ -445,10 +446,22 @@ class Stage:
         if st.path == cp.VANISH:
             self.gone = True
             self.things.front(st.target)
+        elif self.up and st.layer in ("", "숨김"):
+            self._to_front()
         if st.fx == "물 튐":
             self.splash()
         if st.text:
             self.say(st.text)
+
+    def _to_front(self) -> None:
+        """바닥에 선 물건이 얼굴을 가리지 않게 캐릭터를 앞에 세운다. 사용자가 든 물건은 그보다 앞."""
+        try:
+            self.b._carry.top.lift()
+        except tk.TclError:
+            return
+        for name in (self.state.held, self.things.held()):   # 손에 쥔 것도 앞
+            if name:
+                self.things.front(name)
 
     def _go(self, dt: float) -> None:
         r, b = self.run, self.b
@@ -718,7 +731,7 @@ class Stage:
         self._jump_pic()
 
     def _jump_pic(self) -> None:
-        clip = self.play.motion("점프", self.state.outfit, self.state.stage)
+        clip = self.play.clip("점프", self.state.outfit, stage=self.state.stage)
         if clip is not None and self.b._ready(clip):
             self.pic("놀이·점프", clip, restart=True)
 
@@ -951,8 +964,8 @@ class Stage:
         w, h = self.size()
         held = self.state.held
         if held and self.thing(held):
-            shown = b.clip is not None and self.play.pictured("쥐고 놂", self.state.outfit, held) \
-                and b.clip in self.play._own("쥐고 놂", self.state.outfit, held)
+            shown = b.clip is not None and any(b.clip in self.play._own(role, self.state.outfit, held)
+                                               for role in ("쥐고 놂", "가림"))
             self.things.pin(held, x + b.dir * w * 0.36, y - h * 0.22)
             self.things.hide(held, shown)
         if r is None or not r.pinned or r.pinned == held:
@@ -1082,8 +1095,8 @@ class Stage:
         it = p.items().get(item)
         if it is None:
             return
-        for name in ("점프", "쳐다보기", "걷기"):
-            self.b._warm(p.motion(name, s.outfit, s.stage))
+        for name in ("점프", "쳐다봄", "걷기"):
+            self.b._warm(p.clip(name, s.outfit, stage=s.stage))
         if not s.outfit:
             for got in it.roles.values():
                 for c in got:
@@ -1110,7 +1123,8 @@ class Stage:
             self.b._pop_text(text, color or P.title, self.b.now())
             return
         w, h = self.size()
-        self._sprite(("글", text, color), self.rng.uniform(-w / 3, w / 3), 4 - h, 0, -20, 0.8)
+        self.said = -self.said          # 잇달아 오르는 글자가 겹치지 않게 왼쪽·오른쪽 번갈아
+        self._sprite(("글", text, color), self.said * self.rng.uniform(w / 5, w / 3), 4 - h, 0, -20, 0.8)
 
     def splash(self) -> None:
         w, h = self.size()

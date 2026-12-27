@@ -922,8 +922,14 @@ class Buddy:
             self._carry = carry.Carry(self.c, w, h, (w / 2, h - 4))
             self._carry.on_grip(self._pad_down, self._pad_move, self._pad_up)
             self._k = 1.0
+            self._resize()
         except tk.TclError:
             self._carry = None
+
+    def _resize(self) -> None:
+        """바 안팎을 오가면 「크기」가 1 이 넘는 그림은 다른 크기로 그린다."""
+        if self.clip is not None and self.clip.size > 1:
+            self._refresh_frames()
 
     def _land(self) -> None:
         if self._carry is not None:
@@ -937,6 +943,7 @@ class Buddy:
         self._k = 1.0
         self._squash_at = None
         self._dirty = True
+        self._resize()
 
     def _throw_velocity(self, now: float) -> tuple[float, float] | None:
         """놓기 직전 0.12초 동안 손이 움직인 빠르기. 세게 휙 놓았으면 (vx, vy), 아니면 None."""
@@ -1615,17 +1622,17 @@ class Buddy:
     def _raw_for(self, clip: pack.Clip, flip: bool, big: float = 1.0) -> tuple[list, int]:
         """후보 → ([(PIL RGBA, ms)], 되감을 자리), 바 높이에 맞춘 것 (굽기는 한 번만).
         `big` 은 떠 있는 창에 크게 태울 배수 (`_want_k`)."""
+        big = float(big or 1.0) * self._size(clip)
         if self._reels is not None:
-            reel = self._reels.get(*self._reel(clip, big))
+            reel = self._reels.get(*self._reel(clip, big, 1.0))
             return Raw(reel, flip), reel.loop
         wide = clip.effect in (*WIDE_FX, "헤롱")
         key = ("raw", clip.key, flip, big, wide and self._wide())
         if key not in self._cache:
             from PIL import Image
-            k = float(big or 1.0)
-            width = self._wide(k) if wide else int(self.max_w * k)
+            width = self._wide(big) if wide else int(self.max_w * big)
             try:
-                raw, loop_from = pack.load_clip(clip, int(self.height * k), width)
+                raw, loop_from = pack.load_clip(clip, int(self.height * big), width)
                 if self._halo:
                     raw = [(pack.halo(im), ms) for im, ms in raw]
             except Exception:  # 깨진 그림 하나 때문에 위젯이 죽으면 안 된다
@@ -1635,10 +1642,14 @@ class Buddy:
             self._cache[key] = (raw, loop_from)
         return self._cache[key]
 
-    def _reel(self, clip: pack.Clip, big: float) -> tuple:
+    def _size(self, clip: pack.Clip) -> float:
+        """그림에 적힌 크기. 바 안에서는 바 높이를 못 넘는다."""
+        return clip.size if self._carry is not None else min(1.0, clip.size)
+
+    def _reel(self, clip: pack.Clip, big: float, size: float | None = None) -> tuple:
         """창고에서 찾을 이름과, 없으면 그림을 푸는 일 (다른 스레드에서 돈다: 여기서 Tk 를 부르지 않는다)."""
         wide = clip.effect in (*WIDE_FX, "헤롱")
-        k = float(big or 1.0)
+        big = k = float(big or 1.0) * (self._size(clip) if size is None else size)
         width, height, halo = self._wide(k) if wide else int(self.max_w * k), int(self.height * k), self._halo
 
         def make():
@@ -1666,7 +1677,7 @@ class Buddy:
         if self._reels is not None:
             reel = self._reels.get(*self._reel(clip, big))
             return self._reels.cels(reel, flip, solid), reel.loop
-        key = (clip.key, flip, solid, big, self._wide())
+        key = (clip.key, flip, solid, big, self._size(clip), self._wide())
         if key not in self._cache:
             from PIL import ImageTk
             raw, loop_from = self._raw_for(clip, flip, big)

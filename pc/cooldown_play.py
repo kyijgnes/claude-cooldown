@@ -243,6 +243,11 @@ class Play:
         return outfit in self._outfits and role in ("먹음", "제 몸 먹음") \
             and pack.own(self.char, "먹기", self.root, layer=outfit)
 
+    def drawn(self, role: str, outfit: str, item: str) -> bool:
+        """그 구실 그림에 물건까지 그려져 있나: 그 물건에 적힌 그림일 때만 (두루 쓰는 그림에는 물건이 없다)."""
+        it = self._items.get(item)
+        return bool(outfit not in self._outfits and it and it.roles.get(role))
+
     def clip(self, role: str, outfit: str = "", item: str = "", stage: str = ""):
         """구실 → 틀 그림(`pack.Clip`). 그림이 여럿이면 번갈아 준다. 늘 답이 있다."""
         got = self._own(role, outfit, item)
@@ -259,7 +264,7 @@ class Play:
         if name == "먹기" and not pack.own(self.char, name, self.root, layer=layer):
             rest = self.rest(outfit, stage)  # 원래 냠냠: 서기 한 장을 쭈그렸다 폈다
             return rest and pack.Clip(f"냠냠<{rest.key}", rest.files[:1], "쭈그러짐", 3, rest.gap,
-                                      rest.faces, True)
+                                      rest.faces, True, rest.size)
         clip = pack.pick_clip(self.char, name, self.root, stable=name in pack.INTERACT, layer=layer)
         after = self._own("다음 서기", outfit, "") if layer and stage else ()
         if clip and after and (name == "서기" or self._from_rest(clip)):
@@ -280,6 +285,8 @@ class Play:
         """장면이 없을 때 바 위에 서 있는 그림: 쥔 것이 있으면 쥔 그림, 아니면 서기."""
         if state.held and self.pictured("쥐고 놂", state.outfit, state.held):
             return self.clip("쥐고 놂", state.outfit, state.held)
+        if not state.outfit and self._own("서기", "", ""):
+            return self.clip("서기")
         return self.rest(state.outfit, state.stage)
 
     def step_clip(self, step: Step):
@@ -379,7 +386,8 @@ def _rule(s: State, a: Act, play: Play, rng: random.Random) -> Scene | None:
         return Scene((_step("제 몸 먹음"), _step("다음 서기", 1.6, stage="먹음")), {"stage": "먹음"},
                      when=1, result="제 몸 먹음")
     if k == STRIP and s.outfit:
-        return Scene((_step("벗음"),), {"outfit": "", "stage": ""},
+        own = s.outfit if play.pictured("벗음", s.outfit) else ""  # 그 차림만의 벗는 그림
+        return Scene((_step("벗음", outfit=own),), {"outfit": "", "stage": ""},
                      (ThingOp("옷장으로", play.outfits()[s.outfit].item),), result="벗음")
     return None
 
@@ -406,16 +414,16 @@ def _give(s: State, a: Act, play: Play, p: frozenset, rng: random.Random) -> Sce
         return Scene((_step("입음", outfit=new),), {"outfit": new, "stage": ""}, ops, result="입음")
     if RIDE in p:
         return Scene((_step("탐", None, LIFT, tap=True, pace=0.6, item=item,
-                            layer="숨김" if play.pictured("탐", s.outfit, item) else "뒤"),
+                            layer="숨김" if play.drawn("탐", s.outfit, item) else "뒤"),
                       _step("내림", item=item)), things=(ThingOp("없앰", item),), when=1, result="탐")
     if HIDE in p:
         walk = () if a.kind == MOUNT else (_walk(item),)
         return Scene((*walk, _hidden(item, rng), _step("나옴", item=item)), when=len(walk), result="숨음")
     if SIT in p:
         return Scene((_step("앉음", tap=True, item=item, target=item,
-                            layer="숨김" if play.pictured("앉음", s.outfit, item) else "뒤"),), result="앉음")
+                            layer="숨김" if play.drawn("앉음", s.outfit, item) else "뒤"),), result="앉음")
     if HEAVY in p:
-        return Scene((_step("버둥", tap=True, item=item), _step("숨 고름", item=item)),
+        return Scene((_step("버둥", tap=True, item=item, layer="숨김"), _step("숨 고름", item=item, layer="숨김")),
                      things=(ThingOp("돌려놓음", item),), when=1, result="버둥")
     if HOLD in p and (not s.outfit or play.pictured("쥐고 놂", s.outfit, item)):
         own = play.pictured("쥐고 놂", s.outfit, item)
@@ -778,7 +786,8 @@ class _Reader:
         conf = self.pics.get(full, self.pics.get(rel))  # 같은 이름이 겹치면 캐릭터 폴더부터 적은 쪽이 이긴다
         conf = conf if isinstance(conf, dict) else {}
         return pack.Clip("장면|" + path, [path], pack._fx(conf.get("효과")) or "없음",
-                         pack._power(conf.get("세기")), 0.3, pack.face_word(conf.get("보는 쪽")))
+                         pack._power(conf.get("세기")), 0.3, pack.face_word(conf.get("보는 쪽")),
+                         size=pack.size_of(conf.get("크기")))
 
     def roles(self, raw, *homes) -> dict:
         """구실 → 그림들. `homes` 는 (찾는 폴더, 벗어나면 안 되는 폴더) 차례."""

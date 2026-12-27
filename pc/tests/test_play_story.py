@@ -739,6 +739,28 @@ def test_umbrella_given_in_the_rain(world):
     r.drop()                                     # 물건을 눌러서 준다
     r.until(lambda: r.role == "가림" and r.f.run.on, 15)
     assert r.f.state.held == "우산"
+    r.run(0.3)
+    drawn = r.b.clip in r.f.play._own("가림", "", "우산")
+    assert r.f.thing("우산").hidden == drawn      # 그림에 그려져 있으면 물건은 감춘다 (우산이 둘로 안 보이게)
+
+
+def test_who_stands_before_things_on_the_floor(world):
+    """바닥의 물건은 얼굴을 안 가린다. 사용자가 들고 있는 물건은 그보다 앞이다."""
+    r = world()
+    r.put("책", OX + 60)
+    r.give("사과")
+    lifted = []
+    top = r.b._carry.top
+    real = top.lift
+    top.lift = lambda *a: (lifted.append("몸"), real(*a))[1]
+    front = r.f.things.front
+    r.f.things.front = lambda n: (lifted.append(n), front(n))[1]
+    r.until(lambda: r.role == "먹음" and r.f.run.on, 12)
+    assert "몸" in lifted
+    lifted.clear()
+    r.lift("책", OX + 60, OY - 60)
+    r.f._to_front()
+    assert lifted[-2:] == ["몸", "책"]
 
 
 def test_treat_by_the_closet_calls_it(world):
@@ -1050,3 +1072,22 @@ def test_plain_pack_is_untouched(tkroot, tmp_path, monkeypatch):
 
 
 PLAIN_DRAW = 0.9750995631442353
+
+
+def test_picture_size_only_outside_the_bar(world, tmp_path):
+    """크기가 적힌 그림은 바 위에서만 바 높이를 넘고, 바 안으로 오면 바 높이로 돌아온다."""
+    d = td.data()
+    d["그림"]["장면/책 읽기.png"] = {"크기": 1.5}
+    td.write(str(tmp_path / "팩"), d)
+    r = world()
+    clip = r.f.play.clip("쥐고 놂", item="책")
+    assert r.b._size(clip) == 1.0
+    r.b.clip = clip
+    r.b._refresh_frames()
+    assert r.b.frames[0][0].height() <= r.b.height
+    r.give("책")
+    r.until(lambda: r.role == "쥐고 놂", 6)
+    r.run(0.2)
+    assert r.b._size(clip) == 1.5 and r.b._out_size()[1] == int(r.b.height * 1.5)
+    r.b._land()
+    assert r.b.frames[0][0].height() <= r.b.height

@@ -396,3 +396,34 @@ def test_import_refuses_broken_play_json(root, tmp_path, raw):
         f.writestr("팩/놀이/놀이.json", raw)
     with pytest.raises(pack.PackError, match="놀이"):
         pack.import_pack(z, str(tmp_path / "r"))
+
+
+# ------------------------------------------------ 그림마다 크기 · 무대가 바로 쓰는 구실
+def test_picture_size_is_read_and_bounded(root):
+    d = data()
+    d["그림"]["장면/책 읽기.png"] = {"크기": 1.3}
+    d["그림"]["장면/꽃 들기.png"] = {"크기": 99}
+    d["그림"]["장면/우산 쓰기.png"] = {"크기": "크게"}
+    write(root, d)
+    pack._write_json(os.path.join(root, CHAR, "차림", "곰", "서기", "움직임.json"), {"그림": {"1.png": {"크기": 1.4}}})
+    p = play.load(CHAR, root)
+    assert p.clip("쥐고 놂", item="책").size == 1.3
+    assert p.clip("쥐고 놂", item="꽃").size == pack.SIZE_MAX and p.clip("쥐고 놂", item="우산").size == 1.0
+    stand = p.rest("곰")
+    assert stand.size == 1.4 and stand.effect == pack.DEFAULT_FX["서기"][0]  # 크기만 적으면 기본 효과 그대로
+    assert p.motion("끌림", "곰").size == 1.4                              # 빌려 온 것도 같은 크기
+
+
+def test_own_standing_and_undressing_pictures(root):
+    d = data()
+    d["구실"]["서기"] = ["장면/올려다봄.png"]
+    d["차림"]["갓"]["구실"]["벗음"] = ["장면/덜덜.png"]
+    write(root, d)
+    p = play.load(CHAR, root)
+    assert rel(p.stand(play.State()), root) == "놀이/장면/올려다봄.png"
+    assert rel(p.stand(play.State(outfit="곰")), root).startswith("차림/곰/")
+    for outfit, own in (("갓", True), ("곰", False)):
+        s = play.State(outfit=outfit)
+        sc = play.decide(s, play.Act(play.STRIP), p, random.Random(1))
+        assert rel(p.step_clip(sc.steps[0]), root).startswith("차림/갓/") is own
+        assert play.settle(s, play.Act(play.STRIP), sc).outfit == ""
