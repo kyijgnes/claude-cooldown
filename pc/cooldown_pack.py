@@ -40,11 +40,14 @@ from __future__ import annotations
 
 import glob
 import json
+import math
 import os
 import random
 import re
 import shutil
 import time
+from itertools import islice
+from typing import NamedTuple
 
 # 시험할 때는 CLAUDE_COOLDOWN_PACK 으로 다른 폴더를 가리킨다(사용자 팩을 안 건드리게)
 PACK_DIR = os.environ.get("CLAUDE_COOLDOWN_PACK") or os.path.join(
@@ -533,16 +536,17 @@ def read_frames(path: str, most: int = 0):
     ★ WebP 는 장면을 읽어야(`convert`·`load`) 그 장면 길이가 info 에 담긴다. 읽기 전에 보면 앞 장면
     길이가 나와 한 장씩 밀리고 첫 장은 100ms 가 됐다(11-21 사용자: 놀람이 원래보다 느리다).
     `most` 를 주면 앞에서 그만큼만 읽는다."""
+    return list(islice(_each_frame(path), most or None))
+
+
+def _each_frame(path: str):
+    """`read_frames` 를 한 장씩. 다 쥐지 않아도 될 때 쓴다(75장짜리 하나가 34MB 다)."""
     from PIL import Image, ImageSequence
 
-    out = []
     with Image.open(path) as im:
         for frame in ImageSequence.Iterator(im):
             rgba = frame.convert("RGBA")
-            out.append((rgba, frame_ms(frame.info.get("duration"))))
-            if len(out) == most:
-                break
-    return out
+            yield rgba, frame_ms(frame.info.get("duration"))
 
 
 _RUN = re.compile(rb"\xff+")  # 한 줄에서 이어진 진한 점들
@@ -608,16 +612,19 @@ def content_box(images):
     ★ 장면마다 따로 자르지 않는다 (움직일 때 들썩인다)."""
     from PIL import ImageChops
 
-    total, bodies = None, []
+    total, masks, boxes = None, [], []
     for im in images:
+        boxes.append(im.getbbox())
         a = im.getchannel("A").point(lambda v: 255 if v >= CROP_ALPHA else 0)
-        bodies.append(_body_box(a))
         total = a if total is None or total.size != a.size else ImageChops.lighter(total, a)
+        one = a.getbbox()
+        if one:
+            masks.append((one, a.crop(one)))
     if total is None:
         return None
     box = total.getbbox()
     if box is None:  # 다 옅다: 그래도 무언가 있으면 그 테두리
-        boxes = [b for b in (im.getbbox() for im in images) if b]
+        boxes = [b for b in boxes if b]
         return _join(boxes) if boxes else None
     from PIL import Image
 
@@ -647,7 +654,12 @@ def content_box(images):
 
     l, r = trim(cols)
     t, b = trim(rows)
-    return _join([(box[0] + l, box[1] + t, box[0] + r, box[1] + b), *(b for b in bodies if b)])
+    out = (box[0] + l, box[1] + t, box[0] + r, box[1] + b)
+    for one, mask in masks:
+        if _join([out, one]) != out:    # 이미 다 담긴 장면은 덩어리를 세지 않는다 (결과가 같고, 세는 일이 가장 느리다)
+            body = _body_box(mask)
+            out = _join([out, (one[0] + body[0], one[1] + body[1], one[0] + body[2], one[1] + body[3])])
+    return out
 
 
 def halo(img, alpha: int = 110):
@@ -664,21 +676,32 @@ def halo(img, alpha: int = 110):
 def fit_frames(frames, height: int, speed: float = 1.0, width: int | None = None):
     """[(RGBA, ms)] 의 투명 테두리를 걷고 높이·폭 안에 맞춘다(바닥 가운데 정렬).
     ★ 모든 프레임에 걸친 네모 하나로 자른다 — 프레임마다 따로 자르면 움직일 때 들썩인다."""
+    return _fit(lambda: frames, height, speed, width)
+
+
+def _fit(shots, height: int, speed: float = 1.0, width: int | None = None):
+    """`fit_frames` 의 속. `shots()` 는 장면을 처음부터 하나씩 낸다: 테두리를 잴 때와 맞출 때 두 번 부른다."""
     from PIL import Image
 
-    if not frames:
+    sizes = []
+
+    def seen():
+        for f, _ in shots():
+            sizes.append(f.size)
+            yield f
+
+    box = content_box(seen())
+    if not sizes:
         return []
-    box = content_box([f for f, _ in frames])
-    if box:
-        frames = [(f.crop(box), ms) for f, ms in frames]
-    w = max(f.width for f, _ in frames)
-    h = max(f.height for f, _ in frames)
+    w = box[2] - box[0] if box else max(s[0] for s in sizes)
+    h = box[3] - box[1] if box else max(s[1] for s in sizes)
     scale = height / h
     if width:
         scale = min(scale, width / w)
     tw, th = max(1, round(w * scale)), max(1, round(h * scale))
     out = []
-    for f, ms in frames:
+    for f, ms in shots():
+        f = f.crop(box) if box else f   # 한 장씩 자른다: 다 잘라 쥐면 원본만큼 메모리가 더 든다
         canvas = Image.new("RGBA", (w, h), (0, 0, 0, 0))
         canvas.paste(f, ((w - f.width) // 2, h - f.height))
         out.append((canvas.resize((tw, th), Image.LANCZOS), max(FRAME_MIN_MS, round(ms / max(0.1, speed)))))
@@ -694,6 +717,7 @@ def load_frames(path: str, height: int, speed: float = 1.0, width: int | None = 
 #   `fit_frames` 가 장면 전체에 걸친 네모 하나로 잘라 맞추면 바닥이 안 흔들린다.
 #   세기 1·2·3 = 폭 0.6·1·1.5 배. `bake` 는 (장면들, 되감을 자리) 를 낸다. 되감을 자리는 쓰러짐처럼
 #   한 번 쓰러진 뒤 누운 채로만 도는 효과에 쓴다(처음부터 다시 쓰러지지 않게).
+# ★ 판은 그림이 닿는 만큼만 쓴다(`_paint`): 넉넉한 빈 판에 구우면 장면 수십 장에 80~210MB 가 잠깐 들었다(12-28 실측).
 FX_FRAMES = {  # 효과: (장면 수, 한 장면 ms). 쓰러짐·빙글은 아래 셈에서 따로 붙는다
     "통통": (12, 55), "좌우": (16, 80), "흔들": (16, 70), "떨기": (8, 40),
     "숨쉬기": (20, 90), "쭈그러짐": (12, 60), "버둥": (8, 55),
@@ -744,28 +768,62 @@ def _k(power: int) -> float:
     return {1: 0.6, 2: 1.0, 3: 1.5}.get(power, 1.0)
 
 
-def _pose(img, size, base, angle=0.0, sx=1.0, sy=1.0, dx=0.0, dy=0.0, pivot=None):
-    """그림 한 장을 판(size) 위에 놓는다. 쉬는 자리는 바닥 가운데가 `base`. `pivot`(그림 안 좌표)을
-    축으로 돌리고(도, 시계 방향) 늘이고 옮긴다. 테두리가 거뭇해지지 않게 곱한 알파(RGBa)로 돌린다."""
-    import math
+def _foot(w: int, h: int) -> tuple:
+    """발이 놓일 점. 소수 자리가 바뀌면 가장자리 점이 달라지니 이 셈을 바꾸지 않는다."""
+    return 2 * (w + h) / 2, 2 * (w + h) * 0.7
 
-    from PIL import Image
 
+class _Pose(NamedTuple):
+    """그림 한 장을 놓을 자리. 다 정한 뒤 `_paint` 가 한꺼번에 그린다."""
+
+    img: object
+    at: tuple           # 축이 놓일 점
+    pivot: tuple        # 축 (그림 안 좌표)
+    angle: float
+    sx: float
+    sy: float
+    stars: tuple = ()   # (가운데, 가로 반지름, 세로 반지름, 별 크기, 개수, 돌아간 만큼)
+
+    def box(self) -> tuple:
+        """그림과 별이 닿는 네모."""
+        co, si = math.cos(math.radians(self.angle)), math.sin(math.radians(self.angle))
+        (cx, cy), (px, py), (w, h) = self.at, self.pivot, self.img.size
+        pts = [(cx + co * self.sx * (u - px) - si * self.sy * (v - py),
+                cy + si * self.sx * (u - px) + co * self.sy * (v - py)) for u in (0, w) for v in (0, h)]
+        if self.stars:
+            (x, y), rx, ry, r, *_ = self.stars
+            pts += [(x - rx - r, y - ry - r), (x + rx + r, y + ry + r)]
+        return _join([(x, y, x, y) for x, y in pts])
+
+
+def _pose(img, base, angle=0.0, sx=1.0, sy=1.0, dx=0.0, dy=0.0, pivot=None) -> _Pose:
+    """그림 한 장을 놓을 자리를 정한다. 쉬는 자리는 바닥 가운데가 `base`. `pivot`(그림 안 좌표)을
+    축으로 돌리고(도, 시계 방향) 늘이고 옮긴다."""
     w, h = img.size
     px, py = pivot if pivot is not None else (w / 2, h)
-    cx, cy = base[0] - w / 2 + px + dx, base[1] - h + py + dy
-    a = math.radians(angle)
-    co, si = math.cos(a), math.sin(a)
-    m00, m01, m10, m11 = co / sx, si / sx, -si / sy, co / sy
-    data = (m00, m01, px - m00 * cx - m01 * cy, m10, m11, py - m10 * cx - m11 * cy)
-    out = img.convert("RGBa").transform(size, Image.AFFINE, data, Image.BICUBIC)
-    return out.convert("RGBA")
+    return _Pose(img, (base[0] - w / 2 + px + dx, base[1] - h + py + dy), (px, py), angle, sx, sy)
+
+
+def _paint(poses, box=None):
+    """정한 자리대로 한 장씩 그린다. 낸 그림은 모두 같은 크기이고, 전체가 닿는 네모만 하다.
+    테두리가 거뭇해지지 않게 곱한 알파(RGBa)로 돌린다."""
+    from PIL import Image
+
+    box = box or _join([p.box() for p in poses])
+    box = max(0, math.floor(box[0]) - 3), max(0, math.floor(box[1]) - 3), math.ceil(box[2]) + 3, math.ceil(box[3]) + 3
+    for p in poses:
+        (px, py), (cx, cy) = p.pivot, p.at
+        a = math.radians(p.angle)
+        co, si = math.cos(a), math.sin(a)
+        m00, m01, m10, m11 = co / p.sx, si / p.sx, -si / p.sy, co / p.sy
+        # ★ 판의 왼쪽 위는 그대로 두고 그린 뒤 자른다. 자리를 당겨 그리면 소수 끝자리가 달라져 가장자리 점이 바뀐다
+        data = (m00, m01, px - m00 * cx - m01 * cy, m10, m11, py - m10 * cx - m11 * cy)
+        f = p.img.convert("RGBa").transform(box[2:], Image.AFFINE, data, Image.BICUBIC)
+        yield _stars(f.convert("RGBA"), *p.stars).crop(box) if p.stars else f.crop(box).convert("RGBA")
 
 
 def _stars(frame, center, rx, ry, r, count, phase):
     """기절한 머리 위를 도는 별."""
-    import math
-
     from PIL import ImageDraw
 
     d = ImageDraw.Draw(frame)
@@ -785,8 +843,6 @@ def bake(imgs, effect: str, power: int = 2, gap_ms: int = 300, rise: bool = Fals
     """고정 그림(들) → ([(RGBA, ms)], 되감을 자리). 그림이 여럿이면(이어 붙이기) `gap_ms` 마다 갈아 끼우며
     효과를 같이 준다. 그림은 크기가 같아야 한다(`same_height`). `rise` 면 쓰러짐 끝에 일어나는 장면
     `DIZZY_UP` 장을 붙인다 (되감을 자리는 그대로 누운 장면 처음)."""
-    import math
-
     imgs = list(imgs) if isinstance(imgs, (list, tuple)) else [imgs]
     n_img = len(imgs)
     w = max(im.width for im in imgs)
@@ -796,8 +852,7 @@ def bake(imgs, effect: str, power: int = 2, gap_ms: int = 300, rise: bool = Fals
             return [(imgs[0], 1000)], 0
         return [(im, gap_ms) for im in imgs], 0
     k = _k(power)
-    size = (2 * (w + h), 2 * (w + h))
-    base = (size[0] / 2, size[1] * 0.7)
+    base = _foot(w, h)
 
     def img_at(ms_from_start: float):
         return imgs[int(ms_from_start // max(1, gap_ms)) % n_img] if n_img > 1 else imgs[0]
@@ -815,68 +870,71 @@ def bake(imgs, effect: str, power: int = 2, gap_ms: int = 300, rise: bool = Fals
             if effect == "통통":
                 s = math.sin(math.pi * p)
                 squash = 0.10 * k * (1 - s) ** 3
-                f = _pose(im, size, base, sx=1 + squash * 0.6, sy=1 - squash, dy=-0.10 * ih * k * s)
+                f = _pose(im, base, sx=1 + squash * 0.6, sy=1 - squash, dy=-0.10 * ih * k * s)
             elif effect == "좌우":
-                f = _pose(im, size, base, dx=0.10 * iw * k * math.sin(math.tau * p),
+                f = _pose(im, base, dx=0.10 * iw * k * math.sin(math.tau * p),
                           angle=2.5 * k * math.sin(math.tau * p))
             elif effect == "흔들":
-                f = _pose(im, size, base, angle=8 * k * math.sin(math.tau * p))
+                f = _pose(im, base, angle=8 * k * math.sin(math.tau * p))
             elif effect == "떨기":
                 jx = (1, -1, 0.5, -0.5, 1, -1, -0.5, 0.5)[i % 8]
                 jy = (0, -0.5, 0.5, 0, -0.5, 0.5, 0, -0.3)[i % 8]
-                f = _pose(im, size, base, dx=0.025 * iw * k * jx, dy=0.02 * ih * k * jy,
+                f = _pose(im, base, dx=0.025 * iw * k * jx, dy=0.02 * ih * k * jy,
                           angle=1.5 * k * jx)
             elif effect == "숨쉬기":
                 s = math.sin(math.tau * p)
-                f = _pose(im, size, base, sx=1 - 0.015 * k * s, sy=1 + 0.04 * k * s)
+                f = _pose(im, base, sx=1 - 0.015 * k * s, sy=1 + 0.04 * k * s)
             elif effect == "버둥":
-                f = _flutter(im, size, base, i, k)
+                f = _flutter(im, base, i, k)
             else:  # 쭈그러짐
                 squash = 0.22 * k * math.sin(math.pi * p)
-                f = _pose(im, size, base, sx=1 + squash * 0.7, sy=1 - squash)
+                f = _pose(im, base, sx=1 + squash * 0.7, sy=1 - squash)
             out.append((f, ms))
-        return out, 0
+        return _painted(out), 0
     if effect == "쓰러짐":
         t_ms = 0.0
         pivot = (w, h)  # 오른쪽 발끝을 축으로 옆으로 픽
         steps = [90 * ((i + 1) / FALL_STEPS) ** 2 for i in range(FALL_STEPS)] + list(FALL_BOUNCE)
         for j, ang in enumerate(steps):
             ms = FALL_MS if j < FALL_STEPS else 50
-            out.append((_pose(img_at(t_ms), size, base, angle=ang, pivot=pivot), ms))
+            out.append((_pose(img_at(t_ms), base, angle=ang, pivot=pivot), ms))
             t_ms += ms
         loop_from = len(out)
         bx, by = base[0] + w / 2, base[1]  # 축(발끝)이 놓인 자리
         count = 2 + power
         for j in range(FALL_TAIL):
-            f = _pose(img_at(t_ms), size, base, angle=90, pivot=pivot)
-            _stars(f, (bx + h * 0.78, by - w - h * 0.12), h * 0.18 * (0.8 + 0.2 * k),
-                   h * 0.06, max(2.0, h * 0.06), count, j * math.tau / FALL_TAIL / count)
+            f = _pose(img_at(t_ms), base, angle=90, pivot=pivot)
+            f = f._replace(stars=((bx + h * 0.78, by - w - h * 0.12), h * 0.18 * (0.8 + 0.2 * k),
+                                  h * 0.06, max(2.0, h * 0.06), count, j * math.tau / FALL_TAIL / count))
             out.append((f, FALL_TAIL_MS))
             t_ms += FALL_TAIL_MS
         if rise:
             for j in range(DIZZY_UP):  # 털고 일어난다 (끝은 똑바로 선다)
                 ang = 90 * (1 - (j + 1) / DIZZY_UP) ** 1.5
-                out.append((_pose(img_at(t_ms), size, base, angle=ang, pivot=pivot), DIZZY_UP_MS))
+                out.append((_pose(img_at(t_ms), base, angle=ang, pivot=pivot), DIZZY_UP_MS))
                 t_ms += DIZZY_UP_MS
-        return out, loop_from
+        return _painted(out), loop_from
     if effect == "헤롱":
-        return _dizzy(img_at, size, base, w, h, k, power), 0
+        return _painted(_dizzy(img_at, base, w, h, k, power)), 0
     # 빙글: 한가운데를 축으로 한 바퀴(세기 3 은 두 바퀴), 그리고 잠깐 쉰다
     steps = SPIN_STEPS * (2 if power >= 3 else 1)
     t_ms = 0.0
     for i in range(steps):
-        out.append((_pose(img_at(t_ms), size, base, angle=360 * i / SPIN_STEPS,
+        out.append((_pose(img_at(t_ms), base, angle=360 * i / SPIN_STEPS,
                           pivot=(w / 2, h / 2)), SPIN_MS))
         t_ms += SPIN_MS
-    out.append((_pose(img_at(t_ms), size, base), SPIN_REST))
-    return out, 0
+    out.append((_pose(img_at(t_ms), base), SPIN_REST))
+    return _painted(out), 0
 
 
-def _dizzy(img_at, size, base, w, h, k, power):
+def _painted(shots) -> list:
+    """[(자리, ms)] → [(RGBA, ms)]"""
+    return list(zip(_paint([p for p, _ in shots]), [ms for _, ms in shots]))
+
+
+def _dizzy(img_at, base, w, h, k, power):
     """헤롱헤롱 장면들: 제자리에서 비틀비틀(별이 머리 위를 돎). 쓰러지지 않는다(11-22).
     휘청임이 사인 두 바퀴라 끝 장면이 처음과 이어져 되풀이해 돌아도 튀지 않는다."""
-    import math
-
     out = []
     t_ms = 0.0
     count = 2 + power
@@ -886,9 +944,9 @@ def _dizzy(img_at, size, base, w, h, k, power):
         amp = (0.8 + 0.2 * math.sin(math.tau * p)) * k  # 크게 작게 휘청인다
         a = 13 * amp * math.sin(math.tau * 4 * p)
         dx = 0.08 * w * amp * math.sin(math.tau * 4 * p + 0.8)
-        f = _pose(img_at(t_ms), size, base, angle=a, dx=dx, pivot=(w / 2, h))
-        _stars(f, (head[0] + dx * 1.6 + h * math.sin(math.radians(a)), head[1]),
-               w * 0.42, h * 0.07, max(2.0, h * 0.055), count, i * math.tau / 16)
+        f = _pose(img_at(t_ms), base, angle=a, dx=dx, pivot=(w / 2, h))
+        f = f._replace(stars=((head[0] + dx * 1.6 + h * math.sin(math.radians(a)), head[1]),
+                              w * 0.42, h * 0.07, max(2.0, h * 0.055), count, i * math.tau / 16))
         out.append((f, DIZZY_MS))
         t_ms += DIZZY_MS
     return out
@@ -898,25 +956,21 @@ FLUTTER = ((-11, -0.06, 0.03), (9, 0.05, -0.02), (-6, 0.03, 0.04), (12, -0.05, -
            (-9, 0.06, 0.02), (7, -0.03, -0.04), (-12, -0.04, 0.03), (8, 0.05, -0.02))
 
 
-def _flutter(im, size, base, i, k):
+def _flutter(im, base, i, k):
     """버둥: 몸 가운데를 축으로 빠르게 이리저리 뒤틀고 살짝 늘었다 줄었다 (팔다리 허우적대는 느낌)."""
     a, dx, sq = FLUTTER[i % len(FLUTTER)]
     iw, ih = im.size
-    return _pose(im, size, base, angle=a * k, dx=dx * iw * k, sx=1 + sq * k, sy=1 - sq * k,
+    return _pose(im, base, angle=a * k, dx=dx * iw * k, sx=1 + sq * k, sy=1 - sq * k,
                  pivot=(iw / 2, ih / 2))
 
 
 def flutter_frames(raw, power: int = 2):
     """움직이는 그림(장면 여러 장)에 버둥을 덧입힌다. 장면 길이는 그대로 두고 장면마다 뒤튼다.
-    판 크기는 `bake` 와 같은 셈이라 `fit_frames` 가 장면 전체에 걸친 네모로 맞춘다."""
+    판이 모두 같은 크기라 `fit_frames` 가 장면 전체에 걸친 네모로 맞춘다."""
     if not raw:
         return raw
-    w = max(im.width for im, _ in raw)
-    h = max(im.height for im, _ in raw)
-    size = (2 * (w + h), 2 * (w + h))
-    base = (size[0] / 2, size[1] * 0.7)
-    k = _k(power)
-    return [(_flutter(im.convert("RGBA"), size, base, i, k), ms) for i, (im, ms) in enumerate(raw)]
+    k, base = _k(power), _foot(max(im.width for im, _ in raw), max(im.height for im, _ in raw))
+    return _painted([(_flutter(im.convert("RGBA"), base, i, k), ms) for i, (im, ms) in enumerate(raw)])
 
 
 def same_height(imgs, height: int):
@@ -972,8 +1026,32 @@ def clip_frames(clip: Clip, work_h: int = 140):
     return got
 
 
+def _moving(clip: Clip) -> bool:
+    """장면을 파일 그대로 (버둥이면 장면마다 뒤틀어) 쓰는 움직이는 그림인가. 첫 장만 쓰거나 굽는 것은 아니다."""
+    from PIL import Image
+
+    if len(clip.files) != 1 or clip.still or clip.effect == "쓰러짐" and kapow(clip):
+        return False
+    with Image.open(clip.files[0]) as im:
+        return getattr(im, "n_frames", 1) > 1
+
+
+def _moving_shots(clip: Clip):
+    """움직이는 그림의 장면을 하나씩 낸다 (`clip_frames` 와 같은 그림, 다 쥐지 않는다)."""
+    if clip.effect != "버둥":
+        yield from _each_frame(clip.files[0])
+        return
+    k, box = _k(clip.power), None
+    for i, (im, ms) in enumerate(_each_frame(clip.files[0])):   # 장면 크기는 한 파일 안에서 다 같다
+        base = _foot(*im.size)
+        box = box or _join([_flutter(im, base, j, k).box() for j in range(len(FLUTTER))])
+        yield next(_paint([_flutter(im, base, i, k)], box)), ms
+
+
 def load_clip(clip: Clip, height: int, width: int | None = None):
     """후보 하나를 바에 세울 크기로: ([(RGBA, ms)], 되감을 자리)."""
+    if _moving(clip):
+        return _fit(lambda: _moving_shots(clip), height, 1.0, width), 0
     frames, loop_from = clip_frames(clip, max(64, min(160, height * 3)))
     return fit_frames(frames, height, 1.0, width), loop_from
 

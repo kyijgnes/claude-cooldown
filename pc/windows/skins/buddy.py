@@ -79,6 +79,8 @@
   끝나면 서기 한 장(`pack.rest_clip`)으로 1~3초 쉬었다 다음으로. 바꿀 때는 옛 그림이 옅어진 뒤 새 그림이
   짙어진다(`_fade`). ★ 두 그림을 겹쳐 섞지 않는다(11-21 사용자: 바뀔 때 잔상이 남는다).
   끝난 그림에 「다음」(`pack.next_clips`)이 있으면 대개(`pack.NEXT_RATE`) 거기서 쉬지 않고 이어 고른다.
+- 놀이가 켜졌을 때 평소 그림(서기·걷기·밀기 등)이 아직 안 풀렸으면 틱 안에서 풀지 않고, 지금 그림으로 서서
+  기다렸다가 풀린 틱에 튼다(`_calmly`). 상호작용은 기다리지 않는다. 밀기는 벽으로 걸어가는 동안 미리 푼다.
 - 이동: 걷기는 평소 거닐기만. 제자리로 돌아갈 때·허둥댈 때는 뛰기. 점프는 반길 때·짧은 기쁨.
 - 자리비움: PC 입력이 5분 없으면 집에서 자리비움 동작, 돌아오면 폴짝 반긴다(점프, 없으면 인사).
 - 사용량 네 단계가 평소 동작에 늘 보인다: 여유(천천히, 자주 인사) · 보통(부지런히 거닒) ·
@@ -176,6 +178,7 @@ HEART_EVERY = 0.35
 HEART_COLOR = "#ff6f91"
 PUSH_P = 0.25       # 거닐 곳을 고를 때 사용량 막대 끝으로 가서 미는 몫 (밀기)
 PUSH_SEC = 1.8
+LATE_MAX = 3.0      # 평소 그림이 아직 안 풀렸으면 이만큼까지 지금 그림으로 기다린다 (넘으면 그 자리에서 푼다)
 WAKE_SEC = 1.6
 FLAIL_TOP = 0.35    # 화면 위쪽 이만큼(몫) 안에 놓으면 허우적대며 떨어진다
 FLAIL_DROP = 200.0  # 그리고 바 바닥보다 이만큼 넘게 위여야
@@ -300,6 +303,7 @@ class Buddy:
         self._hover: tuple[float, float, float] | None = None  # 커서가 몸 위에 머문 (때, x, y)
         self._hearts: list[float] = []  # 아직 안 띄운 「♥」 글자의 때
         self._push_next = False  # 이번 거닐기 끝(왼쪽 끝)에 닿으면 민다
+        self._later: tuple | None = None  # 풀리기를 기다리는 평소 그림 (후보, 트는 일, 언제까지)
         try:  # 어두운 바면 그림 둘레에 밝은 테두리
             rgb = canvas.winfo_rgb(P.bg)
             self._halo = (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) / 65535 < 0.5
@@ -1757,6 +1761,23 @@ class Buddy:
         """멈칫하지 않고 바로 틀 수 있나."""
         return clip is None or self._reels is None or self._reels.ready(*self._reel(clip, 1.0))
 
+    def _calmly(self, clip: "pack.Clip", play) -> None:
+        """평소 그림을 튼다(`play`). 아직 안 풀렸으면 지금 그림으로 서서 기다렸다가 풀린 틱에 튼다.
+        ★ 틱 안에서 풀면 그동안 바가 통째로 멈춘다 (12-28 실측: 곰 잠옷 밀기 한 틱이 57~155ms)."""
+        if self._ready(clip):
+            play()
+        else:
+            self._later = clip, play, self.now() + LATE_MAX
+
+    def _late(self, now: float) -> bool:
+        """기다리던 그림이 풀렸으면 튼다."""
+        clip, play, end = self._later
+        if now < end and not self._ready(clip):
+            return False
+        self._later = None
+        play()
+        return True
+
     @staticmethod
     def drag_k() -> float:
         return CARRY_K
@@ -1851,6 +1872,7 @@ class Buddy:
                    once: bool = False) -> None:
         """`once` 면 한 번만 틀고 마지막 장면에 멈춘다 (되감지 않는다)."""
         self._shown = False
+        self._later = None      # 다른 그림이 먼저 나왔다
         if clip != self.clip or motion != self.motion or restart:
             self._once, self._rising = once, False
             old_clip = self.clip
@@ -1882,6 +1904,9 @@ class Buddy:
             clip = self._pick(motion)
             if clip is None:
                 return
+        self._calmly(clip, lambda: self._show_clip(motion, want, clip))
+
+    def _show_clip(self, motion: str, want: float, clip: pack.Clip) -> None:
         self._play_clip(motion, clip, 1.0, busy=True, fade=True)
         cyc = self._cycle()
         if cyc > 0:
@@ -1963,7 +1988,8 @@ class Buddy:
                         return
             rest = self._rest()
             if rest is not None and rest.key != finished.key:
-                self._play_clip("서기", rest, random.uniform(REST_MIN, REST_MAX), fade=True)
+                sec = random.uniform(REST_MIN, REST_MAX)
+                self._calmly(rest, lambda: self._play_clip("서기", rest, sec, fade=True))
                 return
         if self.fun is not None and self.fun.stroll(now):  # 오른쪽 끝으로 옷장을 보러 간다
             return
@@ -1979,6 +2005,8 @@ class Buddy:
             if random.random() < PUSH_P:  # 왼쪽 끝 사용량 막대까지 가서 밀어 본다
                 self.target = lo
                 self._push_next = True
+                if self.fun is not None:
+                    self._warm(self._pick("밀기", stable=True))     # 가는 동안 풀어 둔다
             else:
                 self.target = random.uniform(lo, hi)
         elif (self._mood == "여유" and r < 0.2 + wave + stroll + JOY_P
@@ -2140,6 +2168,8 @@ class Buddy:
         if self.mode == "놀이":
             return self.fun.play_tick(now, dt / 1000) or dirty
         speed = self._walk_speed()
+        if self._later is not None and (self.mode or self._look is not None or self._interacting()):
+            self._later = None  # 그사이 다른 일이 생겼다
         if self.mode == "기절":
             if now >= self.until:  # 깨어난다. 놓인 자리가 제자리가 아니면 뛰어 돌아간다
                 self.mode = ""  # 다른 그림(놀람 등)을 끼우지 않고 곧장 돌아가거나 평소로
@@ -2160,6 +2190,8 @@ class Buddy:
                     self._return_home()
         elif self.mode in ("끌림", "냠냠") or self.held:
             pass
+        elif self._later is not None:
+            dirty = self._late(now) or dirty
         elif self.mode == "복귀" and self._ret is not None and not self.busy:
             # 제자리로 뛰어간다: 처음엔 천천히 나중엔 빠르게 (바 밖에서 놓았을 때와 같은 셈)
             x0, t0, dur = self._ret
@@ -2191,19 +2223,24 @@ class Buddy:
                 # 사용량 막대 끝에 닿았다: 민다 (가다가 다른 일로 끊겼다 다른 곳에 닿은 것은 아님)
                 if self._push_next and not self.mode and abs(self.x - self._bounds()[0]) < 1:
                     self._face(-1)
-                    self._play("밀기", PUSH_SEC, busy=True)
+                    push = self._pick("밀기", stable=True)
+                    if push is not None:
+                        self._calmly(push, lambda: self._play_clip("밀기", push, PUSH_SEC, busy=True))
                 self._push_next = False
                 if self.fun is not None:
                     self.fun.arrived()
             else:
                 self._face(1 if d > 0 else -1)
                 walk = self._walk_motion()
+                clip = None
                 if walk == "걷기" and self._walk_clip is not None:
-                    if self.clip != self._walk_clip:
-                        self._play_clip("걷기", self._walk_clip, 60)
+                    clip = self._walk_clip if self.clip != self._walk_clip else None
                 elif self.motion != walk:
-                    self._play(walk, 60)
-                self.x += speed if d > 0 else -speed
+                    clip = self._pick(walk)
+                if clip is not None:
+                    self._calmly(clip, lambda: self._play_clip(walk, clip, 60))
+                if self._later is None:     # 걷는 그림이 나온 다음에 움직인다 (선 채로 미끄러지지 않게)
+                    self.x += speed if d > 0 else -speed
             dirty = True
         elif now >= self.until and self.mode != "봄":
             self.busy = False
