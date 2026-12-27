@@ -4,6 +4,7 @@
 - 팩 그림 하나를 풀고 바 높이로 줄이는 데 수십 ms ~ 1초가 든다. 그래서 일꾼 스레드가 미리 풀고(`ask`),
   줄인 장면은 눌러서(zlib) 쥔다(`Reel`). 다시 꺼내는 데는 장면 하나에 0.1ms 도 안 든다.
 - Tk 그림은 그 장면이 **처음 보일 때** 주 스레드에서 한 장씩 만든다(`Cel`). 오래 안 보인 것부터 버린다.
+- 상한을 넘으면 오래 안 쓴 벌부터 버린다. 지금 트는 벌(`using`)은 안 버린다(되감을 때 다시 풀지 않게).
 - ★ Tk 그림은 만든 스레드에서만 지워야 한다. 일꾼은 `Reel` 을 만들기만 하고, 넣고 버리는 것은 주 스레드가 한다.
 놀이 자료가 없는 팩은 이 창고를 안 쓴다(전과 같은 길, `buddy._raw_for`).
 """
@@ -91,6 +92,7 @@ class Reels:
         self.reels: OrderedDict = OrderedDict()
         self.shown: OrderedDict = OrderedDict()   # Cel → 바이트, 오래 안 본 것부터
         self.packed = self.photos = 0
+        self.using: Reel | None = None      # 지금 트는 벌 (안 버린다)
         self.asked: set = set()
         self._lock = threading.Condition()
         self._jobs: list = []
@@ -150,6 +152,7 @@ class Reels:
                 self._keep(key, reel)
 
     def cels(self, reel: Reel, flip: bool, solid: bool) -> list:
+        self.using = reel
         got = reel.cels.get((flip, solid))
         if got is None:
             got = reel.cels[(flip, solid)] = [Cel(self, reel, i, flip, solid) for i in range(len(reel))]
@@ -184,13 +187,17 @@ class Reels:
             cel.photo = None
         self.reels.clear()
         self.shown.clear()
+        self.using = None
         self.packed = self.photos = 0
 
     def _keep(self, key, reel: Reel) -> None:
         self.reels[key] = reel
         self.packed += reel.bytes
-        while self.packed > self.packed_max and len(self.reels) > 1:
-            _, old = self.reels.popitem(last=False)
+        while self.packed > self.packed_max:
+            old_key = next(k for k, r in self.reels.items() if r is not self.using or r is reel)
+            if old_key == key:
+                break
+            old = self.reels.pop(old_key)
             self.packed -= old.bytes
             for cel in [c for got in old.cels.values() for c in got]:  # 고리를 끊는다 (일꾼이 Tk 그림을 지우지 않게)
                 self.photos -= self.shown.pop(cel, 0)
