@@ -443,6 +443,7 @@ object Yard {
 
     const val RAIN_TOP = 17 * PX           // 구름 바로 아래와 바닥에서 비가 내리는 폭의 절반
     const val RAIN_LOW = 42 * PX
+    const val RAIN_FINE = 0.5f             // 비 그림은 원본이 작아 PC 비율대로 키우면 흐릿하다: 반 크기로 쌓아 채운다
     const val POOL_LATE = 1.5f             // 웅덩이: 늦게 생김 · 커짐 · 마름 (초)
     const val POOL_GROW = 6f
     const val POOL_DRY = 4f

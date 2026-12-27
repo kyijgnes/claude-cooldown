@@ -17,6 +17,7 @@ import android.widget.TextView
 import android.widget.Toast
 import com.kyijgnes.cooldown.dino.DinoView
 import com.kyijgnes.cooldown.sense.Haptic
+import com.kyijgnes.cooldown.widget.WidgetClaudi
 
 /**
  * 캐릭터 화면 (2026-12-02, `docs/모바일 캐릭터 설계.md` 3·6절, 확정 결정).
@@ -79,6 +80,7 @@ class BuddyActivity : Activity() {
         super.onPause()
         stage.pause()
         board?.pause()
+        WidgetClaudi.follow(this)   // 갈아입고 나가면 위젯도 바로
     }
 
     // ---------------------------------------------------------------- 놀이 칸

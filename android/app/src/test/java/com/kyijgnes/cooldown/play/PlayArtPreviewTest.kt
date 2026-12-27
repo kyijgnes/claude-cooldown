@@ -149,7 +149,7 @@ class PlayArtPreviewTest {
             val head = field.floor - 13f - Yard.CLOUD_UP
             val s = Yard.rainShape(x, x - 2, head, field.floor).map { it * U }.toFloatArray()
             a.pool(c, pool, x * U, field.floor * U, 14 * 0.9f * PX * U, 0, 1f)
-            assertTrue(a.rain(c, lines, 154 * PX * U, drops, 9 * PX * U, s, -60 * PX * U, 100,
+            assertTrue(a.rain(c, lines, 154 * PX * U * Yard.RAIN_FINE, drops, 9 * PX * U * Yard.RAIN_FINE, s, -60 * PX * U, 100,
                 if (cover) RectF((x - 4.2f) * U, (field.floor - 9.4f) * U, (x + 4.2f) * U, field.floor * U) else null))
             if (!cover) who(c, x)
             else c.drawArc(RectF((x - 5) * U, (field.floor - 9.8f) * U, (x + 5) * U, (field.floor - 3) * U), 180f, 180f, true,
@@ -281,6 +281,7 @@ class PlayArtPreviewTest {
         val bmp = blank()
         a.rain(Canvas(bmp), full, 27.3f, null, 0f, floatArrayOf(0f, 160f, 200f, 160f, 200f, 200f, 0f, 200f), -11.7f, 0)
         for (x in 1 until 199) assertTrue("x=$x ${Integer.toHexString(bmp.getPixel(x, 190))}", Color.alpha(bmp.getPixel(x, 190)) > 250)
+        for (y in 161 until 200) assertTrue("구름까지 쌓인다 y=$y", Color.alpha(bmp.getPixel(100, y)) > 250)
     }
 
     @Test

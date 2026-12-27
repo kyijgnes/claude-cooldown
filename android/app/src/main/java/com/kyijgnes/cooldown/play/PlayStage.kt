@@ -1430,7 +1430,8 @@ class PlayStage(
             PlayArt.rect(Yard.Box(fx - bodyW * 0.42f, fy - TALL * 0.72f, fx + bodyW * 0.42f, FLOOR), ox, oy, u) else null
         fun pick(it: RainArt.Tile) = reel(if (art.ink.dark) it.dark else it.light)
         val line = rows.lines[rain.kind]
-        pouring = art.rain(c, pick(line), line.height * PX * u, rows.drops?.let { pick(it) }, (rows.drops?.height ?: 1) * PX * u,
+        val k = PX * u * Yard.RAIN_FINE
+        pouring = art.rain(c, pick(line), line.height * k, rows.drops?.let { pick(it) }, (rows.drops?.height ?: 1) * k,
             shape, ox + field.left * u, rain.ms, cover)
     }
 

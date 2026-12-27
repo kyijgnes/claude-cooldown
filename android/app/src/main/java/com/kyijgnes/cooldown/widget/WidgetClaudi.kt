@@ -114,7 +114,7 @@ object WidgetClaudi {
 
     private var worn = -1L
 
-    /** 홈에서 갈아입었으면 위젯도 따라 입는다. 차림이 바뀐 때만 한 번 다시 그린다(매 프레임 불러도 된다). */
+    /** 홈이나 앱에서 갈아입었으면 위젯도 따라 입는다. 차림이 바뀐 때만 한 번 다시 그린다(매 프레임 불러도 된다). */
     fun follow(ctx: Context) {
         val stamp = PlayStore(ctx, "").stamp()
         if (stamp == worn) return
@@ -178,6 +178,7 @@ object WidgetClaudi {
             }
         }
         m.draw(Canvas(bmp), cx, cy, u, p.coral, p.bg, p.amber, p.label, p.green, p.red, p.title)
+        m.buddy?.close()               // 한 장 그리고 버리는 캐릭터라 펼친 그림을 안 남긴다
         return bmp
     }
 }

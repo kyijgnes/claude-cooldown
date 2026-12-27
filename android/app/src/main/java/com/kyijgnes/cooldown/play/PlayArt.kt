@@ -251,7 +251,7 @@ class PlayArt(var ink: Ink) {
     // ---------------------------------------------------------------- 비
 
     /**
-     * 비가 내린다: 옆으로 이어지는 그림을 바닥에 맞춰 늘어놓고 `shape`(구름 아래 사다리꼴, [Yard.rainShape] 를 px 로)
+     * 비가 내린다: 옆으로 이어지는 그림을 바닥부터 구름까지 쌓아 늘어놓고 `shape`(구름 아래 사다리꼴, [Yard.rainShape] 를 px 로)
      * 안에서만 보인다. 그림은 `left` 에 붙어 있어 캐릭터가 움직여도 빗줄기가 안 끌린다.
      * `high`·`dropHigh` 는 빗줄기와 튀는 물방울의 높이, `cover` 는 비가 안 떨어지는 네모(우산 아래).
      * 그림을 못 읽으면 거짓 (부르는 쪽이 물방울로 대신한다).
@@ -269,14 +269,14 @@ class PlayArt(var ink: Ink) {
         c.save()
         c.clipPath(path)
         if (cover != null) c.clipOutRect(cover)
-        tiles(c, rows, lines, high, shape, left, floor, ms)
+        tiles(c, rows, lines, high, shape, left, floor, ms, up = true)
         if (drops != null) picture(Kind.RAIN, drops.file, sheetHigh(drops, dropHigh))
             ?.let { tiles(c, it, drops, dropHigh, shape, left, floor, ms) }
         c.restore()
         return true
     }
 
-    private fun tiles(c: Canvas, bmp: Bitmap, r: Reel, high: Float, shape: FloatArray, left: Float, floor: Float, ms: Long) {
+    private fun tiles(c: Canvas, bmp: Bitmap, r: Reel, high: Float, shape: FloatArray, left: Float, floor: Float, ms: Long, up: Boolean = false) {
         val wide = r.w * high / r.h
         val lo = min(shape[0], shape[6])
         val hi = max(shape[2], shape[4])
@@ -285,7 +285,12 @@ class PlayArt(var ink: Ink) {
         paint.alpha = 255
         for (i in from..floor((hi - left) / wide).toInt()) {
             // 이음매가 비치지 않게 양 끝을 점에 맞춘다
-            c.drawBitmap(bmp, src, RectF(round(left + i * wide), floor - high, round(left + (i + 1) * wide), floor), paint)
+            var low = floor
+            do {
+                val top = if (up) round(low - high) else low - high
+                c.drawBitmap(bmp, src, RectF(round(left + i * wide), top, round(left + (i + 1) * wide), low), paint)
+                low = top
+            } while (up && high >= 1f && low > shape[1])
         }
     }
 

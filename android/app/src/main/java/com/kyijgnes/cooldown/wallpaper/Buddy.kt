@@ -166,6 +166,9 @@ class Buddy(val character: Character) {
         Sheets.drop(id, listOfNotNull(character.clips("서기", outfit, stage).firstOrNull()?.file))
     }
 
+    /** 다시 안 쓴다: 서기까지 다 놓는다. */
+    fun close() = Sheets.drop(id)
+
     private val id = ids.incrementAndGet()
 
     // ---------------------------------------------------------------- 지금 트는 것
@@ -351,6 +354,7 @@ class Buddy(val character: Character) {
             } else {   // 한 칸만 못 뜨면 통째로 펼쳐서 그 칸을 그린다
                 val all = Sheets.get(cl.file) ?: return
                 c.drawBitmap(all, cl.cell(i), dst, p)
+                Sheets.drop(0)
             }
         }
     }
@@ -373,6 +377,7 @@ class Buddy(val character: Character) {
         private val lock = Object()
         private val map = LinkedHashMap<String, Sheet>(16, 0.75f, true)
         private val busy = HashMap<String, Long>()             // 펼치는 중인 그림 → 잡아 둔 바이트
+        private val opening = HashMap<String, HashSet<Int>>()  // 펼치는 중인 그림 → 쓰려는 쪽 (다 놓았으면 넣지 않는다)
         private val wanted = HashMap<String, HashSet<Int>>()   // 미리 펼치기를 기다리는 그림 → 부른 쪽
         private val failed = HashMap<String, Long>()           // 못 펼친 그림 → 그때 (잠시 뒤 다시 해 본다)
         private var held = 0L
@@ -403,20 +408,22 @@ class Buddy(val character: Character) {
                 map[f.path]?.let { it.owners.add(owner); return it.bmp }
                 if (stuck(f.path)) return null
                 busy[f.path] = 0L
+                opening[f.path] = hashSetOf(owner)
             }
-            return open(f, setOf(owner))
+            return open(f)
         }
 
         /** 일꾼 스레드에서 미리 펼치기. */
         fun warm(f: File, owner: Int = 0) {
             synchronized(lock) {
                 map[f.path]?.let { it.owners.add(owner); return }
+                opening[f.path]?.let { it.add(owner); return }
                 if (stuck(f.path)) return
                 wanted[f.path]?.let { it.add(owner); return }
                 wanted[f.path] = hashSetOf(owner)
             }
             worker.execute {
-                val owners = synchronized(lock) {
+                synchronized(lock) {
                     val who = wanted.remove(f.path)            // 그 사이에 놓았으면(`drop`) 안 펼친다
                     if (who == null || f.path in busy) return@execute
                     val have = map[f.path]
@@ -425,14 +432,14 @@ class Buddy(val character: Character) {
                         return@execute
                     }
                     busy[f.path] = 0L
-                    who
+                    opening[f.path] = who
                 }
-                open(f, owners)
+                open(f)
             }
         }
 
-        /** `busy` 에 이름을 올려 둔 그림을 펼쳐 넣는다. */
-        private fun open(f: File, owners: Set<Int>): Bitmap? {
+        /** `busy` 에 이름을 올려 둔 그림을 펼쳐 넣는다. 그 사이에 다 놓았으면(`drop`) 창고에 안 넣는다. */
+        private fun open(f: File): Bitmap? {
             var bmp: Bitmap? = null
             try {
                 val size = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -450,12 +457,15 @@ class Buddy(val character: Character) {
             } finally {
                 synchronized(lock) {
                     busy.remove(f.path)
+                    val owners = opening.remove(f.path) ?: hashSetOf()
                     if (bmp == null) {
                         failed[f.path] = System.nanoTime() / 1_000_000
                     } else {
                         failed.remove(f.path)
-                        map[f.path] = Sheet(bmp).also { it.owners.addAll(owners) }
-                        held += bmp.byteCount
+                        if (owners.isNotEmpty()) {
+                            map[f.path] = Sheet(bmp).also { it.owners.addAll(owners) }
+                            held += bmp.byteCount
+                        }
                     }
                     lock.notifyAll()
                 }
@@ -476,6 +486,7 @@ class Buddy(val character: Character) {
         fun drop(owner: Int, keep: Collection<File> = emptyList()) = synchronized(lock) {
             val stay = keep.map { it.path }.toSet()
             wanted.entries.removeAll { (path, who) -> path !in stay && who.remove(owner) && who.isEmpty() }
+            for ((path, who) in opening) if (path !in stay) who.remove(owner)
             val it = map.entries.iterator()
             while (it.hasNext()) {
                 val (path, sheet) = it.next()

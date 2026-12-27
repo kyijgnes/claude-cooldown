@@ -16,6 +16,7 @@ import com.kyijgnes.cooldown.update.NewVersion
 import com.kyijgnes.cooldown.update.UpdateWorker
 import com.kyijgnes.cooldown.update.Updater
 import com.kyijgnes.cooldown.wallpaper.WallpaperArt
+import com.kyijgnes.cooldown.widget.WidgetClaudi
 import com.kyijgnes.cooldown.work.RefreshWorker
 import com.kyijgnes.cooldown.work.ResetAlarm
 
@@ -106,6 +107,7 @@ class MainActivity : Activity() {
         super.onPause()
         claudi.pause()
         board?.pause()
+        WidgetClaudi.follow(this)   // 파먹거나 벗고 나가면 위젯도 바로
     }
 
     override fun onResume() {

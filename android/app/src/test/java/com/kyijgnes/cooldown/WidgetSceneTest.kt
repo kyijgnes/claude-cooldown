@@ -8,7 +8,9 @@ import android.graphics.drawable.BitmapDrawable
 import android.os.Bundle
 import android.os.Looper
 import android.widget.ImageView
+import androidx.work.WorkManager
 import com.kyijgnes.cooldown.play.PlayStore
+import com.kyijgnes.cooldown.wallpaper.Buddy
 import com.kyijgnes.cooldown.widget.WideWidget
 import com.kyijgnes.cooldown.widget.WidgetClaudi
 import org.junit.Assert.assertEquals
@@ -16,6 +18,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
@@ -102,5 +105,56 @@ class WidgetSceneTest {
             Thread.sleep(20)
         }
         fail("위젯이 안 갈아입었다")
+    }
+
+    @Test
+    fun `앱에서 갈아입고 나가면 위젯이 바로 따라 입고 그대로면 다시 안 그린다`() {
+        val store = dressed()
+        val mgr = AppWidgetManager.getInstance(ctx)
+        val id = shadowOf(mgr).createWidget(WideWidget::class.java, R.layout.widget_wide)
+        WidgetClaudi.tap(ctx, id)
+        WideWidget().draw(ctx, mgr, id)
+        fun slot() = (shadowOf(mgr).getViewFor(id).findViewById<ImageView>(R.id.claudi).drawable as BitmapDrawable).bitmap
+        fun wait(ms: Long, ok: () -> Boolean): Boolean {
+            val end = System.currentTimeMillis() + ms
+            while (System.currentTimeMillis() < end) {
+                shadowOf(Looper.getMainLooper()).idle()
+                if (ok()) return true
+                Thread.sleep(20)
+            }
+            return false
+        }
+        Store.setAskedNotify(ctx)
+        try {
+            WorkManager.initialize(ctx, androidx.work.Configuration.Builder().setExecutor { }.build())
+        } catch (e: IllegalStateException) { /* 이미 띄웠다 */ }
+        WidgetClaudi.follow(ctx)                               // 앞 시험이 본 차림 번호를 지금 것으로
+        wait(500) { false }
+        var wear = WallpaperPlayTest.OUTFIT
+        for (screen in listOf(BuddyActivity::class.java, MainActivity::class.java)) {
+            val c = Robolectric.buildActivity(screen).setup()
+            wait(1500) { false }                               // 첫 화면은 켤 때 스스로 위젯을 다시 그린다
+            val was = slot()
+            store.setOutfit(wear, 300.0)
+            c.pause()
+            assertTrue("$screen", wait(4000) { slot() !== was })
+            val now = slot()
+            assertTrue("차림이 바뀌었다", !now.sameAs(was))
+            WidgetClaudi.follow(ctx)
+            assertTrue("그대로면 다시 안 그린다", !wait(600) { slot() !== now })
+            wear = ""
+        }
+    }
+
+    @Test
+    fun `위젯이 펼친 그림은 한 장도 안 남는다`() {
+        val store = dressed()
+        store.setOutfit(WallpaperPlayTest.OUTFIT, 300.0, 1_700_000_000_000L)
+        fun mine() = Buddy.Sheets.names().toSet()
+        val before = mine()
+        val t0 = 1_700_000_000_000L
+        for (i in 0 until 12) px(t0 + i * 10_000L, i % 3 == 0, listOf("idle", "poke", "egg")[i % 3])
+        Thread.sleep(300)                                      // 일꾼이 펼치던 것까지
+        assertEquals("창고", before, mine())
     }
 }
