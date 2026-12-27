@@ -7,6 +7,8 @@
   바 안에서 끝나는 장면(쳐다봄 · 옷장 갈아입기 · 때 됨)은 올라오지 않는다.
 - ★ 그림은 걸음마다 하나다. 다음 그림이 아직 안 풀렸으면 지금 그림으로 기다린다(평소 그림이 안 낀다).
 - 원래 반응(누르기 · 끌기 · 던지기)이 늘 이긴다: 장면을 접고(`stop`) 원래 길로 보낸다.
+  끌었다 놓으면 늘 원래대로 뛰어 돌아온다(12-27 사용자). 우산을 쥐었거나 뜨는 차림일 때만 따로 내려온다.
+- 차림은 꾹 누르거나(`strip`) 오래 손대지 않으면(`_alone`) 벗는다. 벗기 단추는 없다. 옷장에서는 입은 옷 자리를 누른다.
 - 놀이 자료가 없는 캐릭터에는 이 무대가 아예 안 생긴다(`Buddy.open_play`).
 좌표 `x`·`y` 는 화면 좌표의 발 가운데. 바 안에 있을 때는 `Buddy.x` 를 그대로 쓴다.
 """
@@ -23,6 +25,7 @@ import cooldown_pack as pack
 import cooldown_play as cp
 
 from . import carry, wins
+from . import rain as rn
 from . import things as th
 
 T = cp.TUNE
@@ -95,21 +98,27 @@ class Stage:
         self.stood = (None, None)
         self.sprites: list = []
         self.pics: dict = {}
+        self.rain = rn.Rain(buddy.c, self.rng)
+        self.pouring = False        # 팩의 비 그림이 내리는 중
         self.drip = 0.0
         self.said = 1
         self.ticks = 0
         self._box = (None, None)
         self.floor_at: tuple | None = None
         self.todo: list = []
+        self.hold_strip = T.STRIP_HOLD
+        self.strip_after = T.STRIP_SOON if self.hurry else T.STRIP_AFTER
         kept = _keep.get((buddy.root, buddy.name))
         if kept:
-            self.mem, state, self.wear, self.closet_at = kept
+            self.mem, state, self.wear, self.closet_at, self.alone = kept
             self.state = replace(state, held="", rain=False, yard=())
         else:
             outfit = cp.outfit_get(buddy.name)
             self.state = cp.State(outfit=outfit if outfit in play.outfits() else "")
             self.mem = cp.next_spawn(None, now, self.rng)
             self.wear, self.closet_at = 0.0, now
+            self.alone = cp.alone_get(buddy.name) if self.state.outfit else 0.0   # 차림을 입은 채 손대지 않은 초
+        self.alone_kept = self.alone
         self.had = False
         if self.hurry:
             self.mem = replace(self.mem, at=now + 1.5)
@@ -202,6 +211,8 @@ class Stage:
         if kind == "옷장 들어감":
             self.closet_on = False
             return
+        if kind in ("옷장 열림", "잡음", "벗음"):
+            self.touch()
         if kind == "옷장 열림":
             self.b._face(1)
             return
@@ -351,11 +362,15 @@ class Stage:
         r = self.run
         if r.step.last:
             self.say(r.step.last)
+        more = r.scene.steps[r.i + 1:]
+        still = r.hidden if more and more[0].layer == "숨김" and more[0].item == r.hidden else ""
+        if still:                       # 다음 걸음에서도 감춘다: 사이에 잠깐 비치지 않게
+            r.hidden = ""
         self._leave(r)
-        if r.i + 1 >= len(r.scene.steps):
-            self._finish()
+        if more:
+            r.i, r.on, r.t, r.wait, r.hidden = r.i + 1, False, 0.0, 0.0, still
         else:
-            r.i, r.on, r.t, r.wait = r.i + 1, False, 0.0, 0.0
+            self._finish()
 
     def _finish(self) -> None:
         r, self.run = self.run, None
@@ -383,7 +398,7 @@ class Stage:
         old = self.state
         self.state = cp.settle(self.state, r.act, r.scene)
         if self.state.outfit != old.outfit:
-            self.wear = 0.0
+            self.wear = self.alone = self.alone_kept = 0.0
             cp.outfit_set(self.b.name, self.state.outfit)
             self._warm_all()
         if self.state.outfit != old.outfit and self.closet_on:
@@ -781,6 +796,7 @@ class Stage:
         self.hop = self.wait = None
         self.reacting = self.closet_on = self.to_closet = False
         self.things.close_all()
+        self.rain.close()
         self.quiet.clear()
         self.touched.clear()
         self.had = False
@@ -792,12 +808,34 @@ class Stage:
 
     def close(self) -> None:
         self.closed = True
+        self.rain.close()
         try:
             self.things.close_all()
         except tk.TclError:
             pass
 
     # ================================================ 캐릭터에게 한 일
+    def touch(self) -> None:
+        """손을 댔다: 스스로 벗는 때를 처음부터 다시 센다."""
+        self.alone = 0.0
+
+    def strip(self) -> None:
+        """차림을 벗는다. 지금 못 하면(날아가는 중 등) 할 수 있을 때 벗는다."""
+        self.reacting = False
+        act = cp.Act(cp.STRIP, at=self.b.now())
+        if not (self.can() and self.start(act)):
+            self.ask(act)
+
+    def _alone(self, dt: float) -> None:
+        """차림을 입은 채 손대지 않은 시간. 앱을 껐다 켜도 이어지게 가끔 적어 둔다."""
+        if not self.state.outfit:
+            return
+        self.alone = 0.0 if self.things.held() else self.alone + dt
+        step = self.strip_after / 30
+        if self.alone < self.alone_kept or self.alone - self.alone_kept >= step and self.alone_kept < self.strip_after:
+            self.alone_kept = self.alone
+            cp.alone_set(self.b.name, self.alone)
+
     def tapped(self, now: float) -> bool:
         """놀이 중에 캐릭터를 눌렀다. 장면이 받았으면 참, 원래 누르기 반응이면 거짓."""
         self.idle = 0.0
@@ -922,6 +960,7 @@ class Stage:
         dt, self.last = min(0.5, max(0.0, now - self.last)), now
         b = self.b
         self.ticks += 1
+        self._alone(dt)
         if self._rest_time():
             if not self.folded:
                 self.folded = True
@@ -932,6 +971,7 @@ class Stage:
         self.things.tick(now, self.who())
         f = self.things.field
         if f is None:
+            self.rain.close()
             return
         if self.floor_at is not None and self.up and self.floor_at != (f.left, f.floor):  # 바를 끌었다
             self.x += f.left - self.floor_at[0]
@@ -960,7 +1000,8 @@ class Stage:
                 clip, big = self.todo.pop(0)
                 if b._reels.packed < b._reels.packed_max * 0.75:
                     b._warm(clip, big, now=False)
-            _keep[(b.root, b.name)] = self.mem, self.state, self.wear, self.closet_at
+            _keep[(b.root, b.name)] = self.mem, self.state, self.wear, self.closet_at, self.alone
+        self._pour(dt)
         self._sprites(dt)
 
     def _rest_time(self) -> bool:
@@ -1029,6 +1070,9 @@ class Stage:
         b = self.b
         calm = b.mode == "" and not b._interacting() or b.mode == "놀이" and self.run is None
         if not self.state.outfit or not calm:
+            return
+        if self.alone >= self.strip_after and self.wait is None and not self.closet_on and self.can():
+            self.strip()
             return
         before, self.wear = self.wear, self.wear + dt
         act = cp.due(self.now_state(), self.play, before, self.wear, now)
@@ -1160,8 +1204,9 @@ class Stage:
                 self.drip = 0.0
                 w, h = self.size()
                 top = self.state.rain
-                self._sprite(("물",), self.rng.uniform(-w / 2, w / 2), -h - 14 if top else -h * 0.7, 0,
-                             120 if top else 20, 0.45, 260)
+                if not (top and self.pouring):      # 빗줄기 그림이 있으면 그것이 내린다
+                    self._sprite(("물",), self.rng.uniform(-w / 2, w / 2), -h - 14 if top else -h * 0.7, 0,
+                                 120 if top else 20, 0.45, 260)
         if r is not None and r.on and r.step.fx == "반짝" and self.ticks % 8 == 0:
             w, h = self.size()
             self._sprite(("글", "✦", "#ffd54a"), self.rng.uniform(-w / 2, w / 2), -h * self.rng.uniform(0.3, 1), 0,
@@ -1189,6 +1234,25 @@ class Stage:
                 continue
             live.append(s)
         self.sprites = live
+
+    def _pour(self, dt: float) -> None:
+        """팩에 비 그림이 있으면 구름 아래로 비를 내린다. 물건을 쥐거나 덮고 비를 가리는 동안 그 아래는 비가 없다."""
+        rows, f, r = self.play.rain, self.things.field, self.run
+        if not rows or not (self.state.rain or self.rain.kind):
+            self.pouring = False
+            return
+        from .base import P
+        red, green, blue = self.b.c.winfo_rgb(P.bg)
+        t = next((t for t in self.things.things if cp.WETS in self.play.props(t.name)), None)
+        w, h = self.size()
+        x, y = (self.x, self.y) if self.up else self.here()
+        head, cloud = (t.body.y - 4, t.body.x) if t is not None else (f.floor - h - CLOUD_UP, x)
+        if abs(cloud - x) > rn.LOW:         # 구름을 멀리 들고 있다: 비는 구름을 따라간다
+            x = cloud
+        cover = (x - w * 0.42, y - h * 0.72, x + w * 0.42) if r is not None and r.on and r.step.role == "가림" else None
+        self.pouring = self.rain.tick(dt, rows, self.state.rain, f, x, head, cloud,
+                                      0.3 * red + 0.59 * green + 0.11 * blue < 32768,
+                                      self.b._carry.top if self.up else None, cover)
 
     def _pic(self, key):
         if key not in self.pics:

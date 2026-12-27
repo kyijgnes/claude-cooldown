@@ -158,6 +158,21 @@ class Rig:
         self.down = False
         self.b.tap_up()
 
+    def press(self, sec):
+        """안 움직이고 누르고 있는다 (바 안에서는 앱이 0.34초 뒤 `hold` 를 부른다)."""
+        inside = not self.f.up
+        self.grab()
+        self.run(0.36)
+        if inside:
+            self.b.hold(self.b.x, self.b.y1 - 10)
+        self.run(sec - 0.36)
+
+    def lift_off(self):
+        """누르던 손을 그 자리에서 뗀다."""
+        self.down = False
+        self.b.let_go()
+        self.b.tap_up()
+
     def dress(self, outfit):
         self.f.state = cp.replace(self.f.state, outfit=outfit)
 
@@ -798,6 +813,259 @@ def test_mount_the_others(world, item, role):
     r.tap()
     r.run(0.1)
     assert r.role in ("나옴", "내림")
+
+
+# ------------------------------------------------ 벗기 (단추 없이)
+def test_long_press_undresses(world):
+    r = world()
+    r.dress("곰")
+    cp.outfit_set(td.CHAR, "곰")
+    r.b.on_morph = lambda: None
+    r.run(1)
+    r.press(1.1)
+    assert r.f.state.outfit == "곰" and r.b.motion == "눌림"
+    r.until(lambda: r.role == "벗음", 0.4)
+    r.run(0.1)
+    assert r.f.state.outfit == "" and cp.outfit_get(td.CHAR) == "" and not r.f.up
+    r.run(6)                                     # 계속 눌러도 변신하지 않는다
+    assert r.b._dino_at is None and r.f.run is None and r.b.mode == ""
+    r.lift_off()
+    r.run(0.1)
+    assert r.b.motion not in ("눌림", "놀람")       # 떼도 튕기거나 놀라지 않는다
+
+
+def test_short_press_and_drag_keep_clothes(world):
+    r = world()
+    r.dress("곰")
+    r.run(1)
+    r.press(0.9)
+    r.lift_off()
+    r.run(3)
+    assert r.f.state.outfit == "곰"
+    r.press(0.9)
+    r.haul(OX + 200, OY - 60)
+    r.run(3)                                     # 끌고 있는 동안에는 오래 있어도 안 벗는다
+    assert r.b.mode == "끌림" and r.f.state.outfit == "곰"
+    r.let()
+    r.until(lambda: r.b.mode == "", 20)
+    assert r.f.state.outfit == "곰"
+
+
+def test_long_press_bare_is_as_before(world):
+    r = world()
+    r.b.on_morph = lambda: None
+    r.run(1)
+    r.press(2)
+    assert r.b.motion == "눌림" and r.b.held
+    r.run(3.2)
+    assert r.b._dino_at is not None              # 다섯 초를 누르면 변신한다
+
+
+def test_long_press_on_the_yard_undresses(world):
+    r = world()
+    r.dress("곰")
+    r.put("책", OX + 60)
+    r.give("책")
+    r.until(lambda: r.f.up and r.f.run is None and r.f.hop is None, 20)
+    r.press(1.1)
+    assert r.f.state.outfit == "곰"
+    r.until(lambda: r.role == "벗음", 0.4)
+    r.run(0.1)
+    assert r.f.up and r.f.state.outfit == ""
+    n = r.b._taps
+    r.lift_off()
+    assert r.b._taps == n and r.role == "벗음"      # 뗀 것은 누르기로 치지 않는다
+
+
+def test_long_press_on_a_window_undresses_after_landing(world):
+    r = world()
+    r.dress("곰")
+    r.titles = (7, (OX, OY - 300, OX + 300, OY - 200))
+    r.grab()
+    r.haul(OX + 100, OY - 300)
+    r.let()
+    r.until(lambda: r.b.mode == "앉음", 2)
+    r.press(1.3)
+    r.until(lambda: r.f.state.outfit == "", 8)
+    r.lift_off()
+    r.until(lambda: r.b.mode == "", 20)
+
+
+def test_undresses_alone_after_a_while(world):
+    r = world()
+    r.dress("곰")
+    r.f.strip_after = 60.0
+    r.run(40)
+    r.tap()                                      # 손을 대면 처음부터 다시 센다
+    r.run(40)
+    assert r.f.state.outfit == "곰"
+    r.until(lambda: r.role == "벗음", 30)
+    assert r.f.state.outfit == "" and not r.f.up
+
+
+def test_alone_time_goes_on_after_restart(world):
+    r = world()
+    r.dress("곰")
+    cp.outfit_set(td.CHAR, "곰")
+    assert r.f.strip_after == cp.TUNE.STRIP_AFTER == 1800
+    r.run(200)
+    kept = cp.alone_get(td.CHAR)
+    assert 120 <= kept <= 200
+    stage._keep.clear()                          # 앱을 껐다 켰다
+    again = world()
+    assert again.f.alone == kept
+    again.f.alone = 1790.0
+    again.run(5)
+    assert again.f.state.outfit == "곰"
+    again.until(lambda: again.f.state.outfit == "", 15)
+    assert cp.outfit_get(td.CHAR) == "" and cp.alone_get(td.CHAR) == 0
+
+
+# ------------------------------------------------ 끌었다 놓기는 원래대로
+@pytest.mark.parametrize("outfit", ["", "곰"])
+@pytest.mark.parametrize("dx, dy", [(150, -90), (200, -260), (-60, -40)])
+def test_let_go_runs_home_as_before(world, outfit, dx, dy):
+    r = world()
+    r.dress(outfit)
+    r.run(1)
+    r.grab()
+    r.haul(OX + dx, OY + dy)
+    r.modes.clear()
+    r.let()
+    r.run(0.1)
+    assert r.b.motion == "뛰기" and r.b._flight is not None and r.f.run is None
+    x, y = r.b._carry.at
+    r.until(lambda: r.b._carry is None or abs(r.b._carry.at[0] - x) > 20, 3)
+    if r.b._carry is not None:                   # 똑바로 떨어지지 않고 제자리 쪽으로 곧게 온다
+        assert abs(r.b._carry.at[1] - y) < abs(dy) + 60 and r.b._toss is None
+    r.until(lambda: r.b.mode == "", 10)
+    assert "던짐" not in r.modes and "놀이" not in r.modes
+
+
+def test_only_a_window_seat_drops_straight(world):
+    r = world()
+    r.titles = (7, (OX, OY - 300, OX + 300, OY - 200))
+    r.grab()
+    r.haul(OX + 40, OY - 300)
+    r.let()
+    r.until(lambda: r.b.mode == "앉음", 2)
+    r.titles = None                              # 앉아 있던 창이 닫혔다
+    r.until(lambda: r.b.mode == "던짐", 2)
+    x = r.b._carry.at[0]
+    r.run(0.2)
+    assert r.b._toss is not None and abs(r.b._carry.at[0] - x) < 3
+    r.until(lambda: r.b.mode == "날기", 5)
+    assert r.b.motion == "뛰기"
+    r.until(lambda: r.b.mode == "", 10)
+
+
+@pytest.mark.parametrize("own", [False, True])
+def test_no_cloud_while_landing(world, own):
+    r = world()
+    if own:                                      # 그림에 구름까지 그려져 있는 팩
+        it = r.f.play._items["구름"]
+        r.f.play._items["구름"] = cp.replace(it, roles={**it.roles, "탐": next(iter(r.f.play.roles.values()))})
+    r.give("구름")
+    r.until(lambda: r.role == "탐" and r.f.run.on, 12)
+    assert r.f.thing("구름").hidden == own
+    r.run(1)
+    r.tap()
+    for _ in range(40):
+        if r.role == "내림" and r.f.run.on:
+            assert r.f.thing("구름") is None       # 옅어지며 남지도 않는다
+        elif own and r.f.thing("구름"):
+            assert r.f.thing("구름").hidden
+        r.run(DT)
+    assert r.f.thing("구름") is None
+
+
+def rain_rows(r, *names):
+    tile = lambda n: {"밝은 바": r.f.play.items()[n].image, "어두운 바": r.f.play.items()[n].image, "키": 100}  # noqa: E731
+    return {"빗줄기": tuple(tile(n) for n in names), "물방울": tile("돌"),
+            "웅덩이": tuple({"그림": r.f.play.items()[n].image, "키": 16} for n in ("책", "돌"))}
+
+
+def test_rain_pictures_from_the_pack(world):
+    r = world()
+    rows = r.f.play.rain = rain_rows(r, "책", "사과", "꽃")
+    seen, pools = [], []
+    for _ in range(4):
+        rain(r)
+        r.until(lambda: r.f.pouring and r.f.rain.top and r.f.up, 10)
+        w = r.f.rain
+        seen.append(rows["빗줄기"].index(w.kind))
+        pools.append(rows["웅덩이"].index(w.pool))
+        left, top, wide, high = w.geo
+        assert top + high == FLOOR and w.canvas is not r.b._carry.canvas
+        r.run(4)
+        assert w.pool_x and "웅덩이" in w.ids and w.ids["튐"] and not any(s["pic"] == ("물",) for s in r.f.sprites)
+        at = w.canvas.coords(w.ids["비"][0])
+        r.run(1)
+        assert w.canvas.coords(w.ids["비"][0]) == at        # 캐릭터가 뛰어다녀도 빗줄기는 바에 붙어 있다
+        r.until(lambda: not r.f.state.rain, 40)
+        r.run(DT)
+        assert not r.f.pouring and "비" not in w.ids and w.top is not None   # 웅덩이만 남아 마른다
+        r.run(5)
+        assert w.top is None and not w.pics
+        r.until(lambda: r.b.mode == "", 30)
+    assert all(a != b for a, b in zip(seen, seen[1:])) and all(a != b for a, b in zip(pools, pools[1:]))
+
+
+def test_rain_pictures_move_one_frame_per_tick(world, monkeypatch):
+    r = world()
+    r.f.play.rain = rain_rows(r, "책")
+    from PIL import ImageTk
+    made, most, real, tick = [0], [0], ImageTk.PhotoImage, r.f.rain.tick
+
+    def photo(*a, **k):
+        made[0] += 1
+        return real(*a, **k)
+
+    def one(*a, **k):
+        made[0] = 0
+        got = tick(*a, **k)
+        most[0] = max(most[0], made[0])
+        return got
+
+    monkeypatch.setattr(ImageTk, "PhotoImage", photo)
+    monkeypatch.setattr(r.f.rain, "tick", one)
+    rain(r)
+    r.until(lambda: r.f.pouring and r.f.rain.top, 10)
+    r.run(4)
+    assert most[0] == 1         # 한 틱에 몰아서 옮기면 화면이 멈칫한다
+
+
+def test_no_rain_under_the_umbrella(world):
+    r = world()
+    r.f.play.rain = rain_rows(r, "책")
+    rain(r)
+    r.until(lambda: r.f.pouring and r.f.rain.top and r.f.up, 10)
+    assert "우산" not in r.f.rain.ids
+    r.give("우산")
+    r.until(lambda: r.role == "가림" and r.f.run.on, 8)
+    r.run(0.1)
+    assert "우산" in r.f.rain.ids
+
+
+def test_rain_goes_when_play_folds(world):
+    r = world()
+    r.f.play.rain = rain_rows(r, "책")
+    rain(r)
+    r.until(lambda: r.f.pouring and r.f.rain.top, 10)
+    r.b.set_away(True)
+    r.run(1)
+    assert r.f.rain.top is None and not r.f.state.rain
+
+
+def test_broken_rain_picture_falls_back(world, tmp_path):
+    r = world()
+    bad = tmp_path / "비.webp"
+    bad.write_bytes(b"RIFF....")
+    row = {"밝은 바": str(bad), "어두운 바": str(bad), "키": 60}
+    r.f.play.rain = {**rain_rows(r, "책"), "빗줄기": (row,)}
+    rain(r)
+    r.until(lambda: any(s["pic"] == ("물",) for s in r.f.sprites), 12)     # 남은 빗줄기가 없으면 물방울
+    assert not r.f.pouring and r.f.rain.top is None
 
 
 def test_tap_in_clothes_stays_dressed(world):

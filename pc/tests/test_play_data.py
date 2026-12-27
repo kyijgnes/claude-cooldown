@@ -342,6 +342,40 @@ def test_outfit_file(tmp_path):
         assert play.outfit_get(CHAR, f) == "곰"
 
 
+def test_alone_time_file(tmp_path):
+    f = str(tmp_path / "차림.json")
+    assert play.alone_get(CHAR, f) == 0
+    play.outfit_set(CHAR, "곰", f)
+    play.alone_set(CHAR, 71.6, f)
+    play.alone_set("다른 떡", 5, f)
+    assert (play.alone_get(CHAR, f), play.alone_get("다른 떡", f), play.outfit_get(CHAR, f)) == (72, 5, "곰")
+    play.outfit_set(CHAR, "왕관", f)              # 갈아입으면 처음부터 센다
+    assert (play.alone_get(CHAR, f), play.alone_get("다른 떡", f)) == (0, 5)
+    for raw in ('{"그대로": 3}', '{"그대로": {"동글떡": "글"}}', '{"그대로": {"동글떡": -4}}', "{"):
+        with open(f, "w", encoding="utf-8") as fh:
+            fh.write(raw)
+        assert play.alone_get(CHAR, f) == 0
+
+
+def test_rain_pictures(root):
+    assert play.load(CHAR, root).rain is None    # 안 적으면 물방울이 떨어진다
+    good = data()
+    one, two = [row["그림"] for row in list(good["물건"].values())[:2]]
+    rows = [{"어두운 바": one, "키": 9999}, {"밝은 바": one, "어두운 바": two}, {"밝은 바": "없음.png"}, 3, None]
+    write(root, {**good, "비": {"빗줄기": rows, "물방울": {"밝은 바": one}, "웅덩이": [{"그림": two, "키": 14}, {}, 3]}})
+    rain = play.load(CHAR, root).rain
+    a, b = rain["빗줄기"]                         # 못 쓰는 줄만 빠진다
+    assert a["밝은 바"] == a["어두운 바"] and a["키"] == 300 and b["밝은 바"] != b["어두운 바"] and b["키"] == 154
+    assert rain["물방울"]["키"] == 9 and [p["키"] for p in rain["웅덩이"]] == [14]
+    write(root, {**good, "비": {"빗줄기": rows[:1]}})
+    rain = play.load(CHAR, root).rain
+    assert rain["물방울"] is None and rain["웅덩이"] == ()
+    for bad in (None, 3, [], {"빗줄기": 3}, {"빗줄기": rows[2:]}, {"빗줄기": [{"밝은 바": "../../설정.json"}]},
+                {"물방울": {"밝은 바": one}}):
+        write(root, {**good, "비": bad})
+        assert play.load(CHAR, root).rain is None
+
+
 def test_outfit_file_stays_out_of_pack(monkeypatch, tmp_path):
     monkeypatch.setenv("CLAUDE_COOLDOWN_PACK", str(tmp_path / "팩") + os.sep)
     assert play.play_file() == str(tmp_path / "팩") + "_play.json"

@@ -27,6 +27,8 @@
   ★ 누른 순간부터 `MORPH_HOLD`(5초) 안 움직이고 누르고 있으면 펑 하고 작은 공룡이 된 뒤(`MORPH_OPEN`) 앱이 바를
   공룡 점프 판으로 바꾼다(`on_morph`, 12-18 사용자: 마구 누르기는 너무 많이 눌러야 한다). 마지막
   `MORPH_SHAKE_SEC` 동안 점점 세게 떤다. 떼거나 끌면 접힌다. 변신에 쓴 누르기는 뗄 때 앱이 버린다(`morph_press`).
+  ★ 놀이에서 차림을 입고 있으면 꾹(`TUNE.STRIP_HOLD`) 누를 때 벗고 그 누르기는 끝난다(12-27 사용자: 벗기 단추 없이).
+  맨몸일 때 꾹 누르기는 위 그대로다.
 - 끌기: 캐릭터 위에서 눌러 끌면 **창이 아니라 캐릭터가** 마우스를 따라간다. 판정되는 순간 곧바로 끌림.
   끄는 동안은 투명한 맨 위 작은 창(`carry.Carry`)에 타서 화면 어디로든 가고(조금 크게, `CARRY_K`).
   놓으면 뛰기 그림으로, 처음엔 천천히 나중엔 빠르게 곧은 줄로 제자리에 온다(`carry.return_time`).
@@ -314,6 +316,7 @@ class Buddy:
         # 꾹 눌러 변신 (12-18)
         self._press_at: float | None = None  # 캐릭터를 누른 때 (떼거나 끌면 없앤다)
         self._puff_at: float | None = None  # 펑 한 때
+        self._strip_from: float | None = None  # 차림을 입은 캐릭터를 누른 때 (바 안팎 모두. 떼거나 끌면 없앤다)
         self.morph_press = False  # 지금 누른 손이 변신에 쓰였다: 뗄 때 앱이 클릭으로 안 친다 (다음 누름까지)
         self._egg_dirty = False  # 알을 다시 그릴 것 (알이 없어진 틱에 한 번 더 지운다)
         # 바 위 놀이 (12-27): 놀이 자료가 있는 캐릭터만 (`open_play`). 없으면 둘 다 None 이고 전과 똑같이 돈다
@@ -418,12 +421,13 @@ class Buddy:
         self._touched = now
         self._watch_armed = False
         self._pending = self._press_at = now
+        self._press_worn(now)
 
     def tap_up(self) -> None:
         """누른 손을 끌지 않고 뗐다: 받아 둔 누르기를 이제 정한다."""
         self._grabbed = False
         self._pad_from = None
-        self._press_at = None
+        self._press_at = self._strip_from = None
         if self._out_press:  # 바 밖에서 눌렀다 그냥 뗐다: 하던 일을 잇는다. 앉은 중이면 내려온다
             self._out_press = False
             if self.mode == "앉음":
@@ -516,6 +520,8 @@ class Buddy:
         self._played = True
         self._touched = now
         self._watch_armed = False
+        if self.fun is not None:
+            self.fun.touch()
         self._end_look()
         self.target = None
         self._ret = None
@@ -591,8 +597,30 @@ class Buddy:
         self._egg_dirty = True
         return True
 
+    def _press_worn(self, now: float) -> None:
+        if self.fun is not None:
+            self.fun.touch()
+            self._strip_from = now if self.fun.state.outfit else None
+
+    def _hold_strip(self, now: float) -> bool:
+        """차림을 입은 캐릭터를 `STRIP_HOLD` 동안 꾹 눌렀다: 벗는다. 그 누르기는 거기서 끝난다
+        (떼도 튕기거나 놀라지 않고, 계속 눌러도 변신하지 않는다). 벗었으면 참."""
+        if self._strip_from is None or now - self._strip_from < self.fun.hold_strip:
+            return False
+        self._strip_from = None
+        if not carry.button_down() or not self.fun.state.outfit \
+                or self.mode in ("기절", "끌림", "자리비움", "포기", "냠냠"):
+            return False
+        self._press_at = self._pending = self._hold_show = self._hop_at = None
+        if self.held:
+            self.held = self.busy = False
+            self.until = 0
+        self._out_press = False
+        self.fun.strip()
+        return True
+
     def let_go(self) -> None:
-        self._press_at = None
+        self._press_at = self._strip_from = None
         if not self.held:
             return
         self.held = False
@@ -814,6 +842,7 @@ class Buddy:
         self._grab_off = (max(-w / 2, min(w / 2, x - sx)), max(0.0, min(h, bottom - sy)))
         self._held_at = (x - ox, bottom - oy)
         self._grabbed = self._out_press = True
+        self._press_worn(self.now())
 
     def _out_size(self) -> tuple[float, float]:
         """떠 있는 창에 지금 그려진 그림의 폭·높이."""
@@ -872,7 +901,7 @@ class Buddy:
             self._out_press = False
             self._squash_at = None
             self._toss = self._flight = self._perch = self._kapow = None  # 날거나 쉬던 것을 다시 잡았다
-            self._pending = self._hold_show = self._hop_at = self._press_at = None
+            self._pending = self._hold_show = self._hop_at = self._press_at = self._strip_from = None
             self._taps = 0
             self._tap_motion = ""
             self._watch_armed = False
@@ -1381,6 +1410,8 @@ class Buddy:
         now = self.now()
         self._touched = now
         self._watch_armed = False
+        if self.fun is not None:
+            self.fun.touch()
         self._end_look()
         self._spins = [t for t in self._spins if now - t <= SPIN_WINDOW] + [now]
         if len(self._spins) >= SPIN_FAINT:  # 너무 돌렸다: 어지러워 비틀댄다 (기절은 흔들기 3단계 전용)
@@ -2004,7 +2035,7 @@ class Buddy:
                 self._egg_dirty = True
             if self._dino_at is not None:  # 공룡으로 서 있다: 캐릭터는 숨어 쉰다
                 return True
-        if self._hold_morph(now):
+        if self._hold_strip(now) or self._hold_morph(now):
             return True
         dirty = self._advance(dt * self._pace) or self._shaking(now) > 0
         if self._out_press and self._wait_held(dt / 1000):
