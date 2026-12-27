@@ -543,6 +543,27 @@ class PlayStage(
                 y = max(FLOOR - Yard.LIFT_UP, y - (if (t != null) 160 * PX else Yard.SOAR) * dt)
                 x = Yard.clamp(r.x0 + 14 * PX * sin(r.t * 1.2f), s.lo, s.hi)
             }
+            PlayWords.PACE, PlayWords.AWAY -> {
+                val speed = if (st.role == "허겁지겁") Yard.HURRY else Yard.WALK * pace
+                if (st.path == PlayWords.AWAY && t != null) r.way = if (x >= t.body.x) 1 else -1
+                x += r.way * speed * dt
+                if (st.path == PlayWords.PACE && abs(x - r.x0) > 60 * PX && (x - r.x0) * r.way > 0) r.way = -r.way
+                if (x !in s) {
+                    x = Yard.clamp(x, s.lo, s.hi)
+                    if (st.path == PlayWords.PACE) r.way = -r.way
+                }
+                mascot.playAt(x, y, r.way)
+                ground(dt)
+            }
+            PlayWords.GLIDE -> {
+                x += (Yard.clamp(r.x0, s.lo, s.hi) - x) * min(1f, dt * 2) + sin(r.t * 2.2f) * 20 * PX * dt
+                y = min(FLOOR, y + 90 * PX * dt)
+                return y >= FLOOR
+            }
+            PlayWords.DRIFT -> {
+                float(dt, Yard.DRIFT_UP)
+                x = Yard.clamp(x + sin(r.t * 1.3f) * 40 * PX * dt, s.lo, s.hi)
+            }
             PlayWords.VANISH -> {
                 if (t != null) {
                     x = t.body.x
@@ -1171,6 +1192,25 @@ class PlayStage(
     }
 
     private fun drag(g: Grip, gx: Float, gy: Float, ms: Long) {
+        val first = !g.drag
+        if (first) {
+            if (hypot(gx - g.x, gy - g.y) <= Yard.SLOP) return
+            val t = g.t ?: takeOut(g.slot!!) ?: return
+            g.t = t
+            g.drag = true
+            t.mode = Mode.HAND
+            t.behind = false
+            t.fresh = false
+            t.thrown = false
+            t.alpha = 1f
+        }
+        val t = g.t ?: return
+        val b = field.box
+        t.body.stand(Yard.clamp(gx, b.l, b.r), Yard.clamp(gy - FINGER_GAP, b.t + t.body.h, b.b))
+        g.trail.removeAll { ms - it.ms > 300 }
+        g.trail += Yard.Dot(ms, gx, gy)
+        if (first) grabbedThing(t)
+        if (grip === g && g.shake.feed(gx, gy, ms) && !t.cloth) tell(PlayWords.SHAKE, t, PlayWords.AIR)
     }
 
     private fun grabbedThing(t: Thing) {
@@ -1201,6 +1241,31 @@ class PlayStage(
             }
             return
         }
+        val t = g.t ?: return
+        if (t !in things) return
+        val who = who()
+        val near = who != null && Yard.touch(t.body.box, who, Yard.NEAR)
+        if (t.cloth) {
+            homeward(t)                            // 캐릭터가 입으면 장면이 없앤다
+            if (near) tell(PlayWords.GIVE, t, PlayWords.AIR)
+            return
+        }
+        if (t.aloft) {
+            letFloat(t, who, near)
+            return
+        }
+        val v = Yard.handSpeed(g.trail, ms)
+        if (Yard.thrown(v)) {
+            fall(t, v.first, v.second)
+            t.thrown = true
+            tell(PlayWords.THROWN, t, PlayWords.AIR)
+            return
+        }
+        val other = things.firstOrNull { it !== t && it.mode == Mode.STAND && !it.cloth && !it.leaving && Yard.touch(it.body.box, t.body.box, -3 * PX) }
+        fall(t)
+        if (near || other != null) quiet += t.name
+        if (near) tell(PlayWords.GIVE, t, PlayWords.AIR)
+        else if (other != null) tell(PlayWords.MIX, t, PlayWords.AIR, other.name)
     }
 
     // ================================================================ 캐릭터에게 한 일
@@ -1257,7 +1322,26 @@ class PlayStage(
 
     /** 끌던 캐릭터를 놓았다. 놀이가 받았으면 참, 아니면 원래대로 떨어지거나 날아간다. */
     private fun put(px: Float, py: Float, vx: Float, vy: Float): Boolean {
-        return false
+        if (!on || hands != Hands.ALL) return false
+        if (vx != 0f || vy != 0f) return start(Act(PlayWords.FLING, at = seconds()))
+        val high = py < FLOOR - HIGH
+        val s = Yard.yard(field, bodyW)
+        if (play.tryout && !high && px <= s.lo + Yard.EDGE) {
+            turnUp(px)
+            return false
+        }
+        val rows = things.filter { it.mode == Mode.STAND && !it.cloth && !it.leaving }
+        Yard.under(rows.map { it.body.box }, Yard.Box(px - bodyW / 2, py - TALL, px + bodyW / 2, min(FLOOR, py + Yard.NEAR)))?.let {
+            out = true
+            if (start(Act(PlayWords.MOUNT, rows[it].name, PlayWords.FLOOR, seconds()))) return true
+        }
+        if (racks && !high && px >= s.hi - Yard.EDGE) {
+            if (!closet.on) showCloset()
+            take()
+            mascot.playShow(null)
+            return true
+        }
+        return high && start(Act(PlayWords.DROP, at = seconds()))
     }
 
     /** 왼쪽 끝에 놓았다: 아직 안 나온 물건을 차례로 하나 낸다. 놓은 자리는 비워 둔다. */

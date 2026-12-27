@@ -809,6 +809,14 @@ class PlayStageTest {
         r.sec(3.0)
         assertEquals("꾹 벗기는 없다", "곰", store.outfit())
         r.up(l.x, l.y - 6f)
+        r.rest()
+        r.wear("날개")
+        r.mascot.dragStart()
+        r.mascot.dragTo(r.px(0f), r.py(-40f))
+        r.frame()
+        r.mascot.dragEnd(0f, 0f)
+        r.frame()
+        assertEquals("놓는 자리도 안 본다", "", r.look.act)
     }
 
     @Test
@@ -831,6 +839,265 @@ class PlayStageTest {
         assertSame(files[0].path, r.mascot.buddy!!.playing!!.file.path)
     }
 
+    // ================================================================ 끌기 · 던지기
+    @Test
+    fun `먹을 것을 들면 쫓아오고 캐릭터에 놓으면 먹는다`() {
+        val r = Rig()
+        r.place("사과", -25f)
+        r.rest()
+        r.carry("사과", 15f, -4f)
+        assertEquals("사과", r.look.hands)
+        val b = r.look.things.getValue("사과")
+        near("손끝 위에 뜬다", b.b, -5f, 0.2f)
+        val x0 = r.look.x
+        r.sec(1.0)
+        assertTrue("쫓아온다: $x0 → ${r.look.x}", r.look.x > x0 + 4f || abs(r.look.x - 15f) < 4f)
+        r.sec(3.0)
+        r.drop(15f, -4f)
+        r.until("먹는다", 6.0) { r.state.full == 1 }
+        assertEquals(listOf("먹음"), r.roles.takeLast(1))
+        r.rest()
+    }
+
+    @Test
+    fun `먹을 것이 아니면 바라보기만 하고 그냥 놓으면 떨어져 선다`() {
+        val r = Rig()
+        r.place("책", -25f)
+        r.rest()
+        r.carry("책", 20f, -14f)
+        r.sec(1.0)
+        near("안 쫓는다", r.look.x, r.mascot.playHome)
+        assertEquals("보는 쪽", 1, r.mascot.facing)
+        r.acts.clear()
+        r.drop(20f, -14f)
+        r.until("선다", 2.0) { r.look.things.getValue("책").b >= PlayStage.FLOOR }
+        r.until("놓임", 2.0) { "놓임" in r.acts }
+        r.rest()
+    }
+
+    @Test
+    fun `먹을 것을 바닥에 놓으면 걸어가 먹는다`() {
+        val r = Rig()
+        r.place("사과", -25f)
+        r.rest()
+        r.carry("사과", 25f, -10f, frames = 4)
+        r.drop(25f, -10f)
+        r.until("먹는다", 15.0) { r.state.full == 1 }
+        assertTrue("걷기" in r.roles)
+        r.rest()
+    }
+
+    @Test
+    fun `던지면 뛰어가 먹고 마당 안에 선다`() {
+        val r = Rig()
+        r.place("사과", -20f)
+        r.rest()
+        val b = r.look.things.getValue("사과")
+        r.down(b.cx, b.cy)
+        for (i in 1..5) { r.frame(); r.move(b.cx + i * 14f, b.cy - i * 5f) }
+        r.acts.clear()
+        r.up(b.cx + 5 * 14f, b.cy - 25f)
+        r.frame()
+        r.until("던져짐", 1.0) { "던져짐" in r.acts }
+        assertTrue("뛰기" in r.roles || r.look.role == "뛰기")
+        r.until("먹는다", 15.0) { r.state.full == 1 }
+        r.rest()
+    }
+
+    @Test
+    fun `머리 위에 들고 있으면 조르다 토라진다`() {
+        val r = Rig()
+        r.place("사과", -25f)
+        r.rest()
+        r.carry("사과", 0f, -14f)
+        r.until("올려다본다", 3.0) { r.look.role == "올려다봄" }
+        r.until("조른다", 5.0) { r.look.role == "조름" }
+        r.until("토라진다", 15.0) { r.look.role == "토라짐" && r.look.shown }
+        assertEquals("토라짐", r.state.memory.last().result)
+        r.drop(0f, -4f)
+        r.until("주면 잠깐 거절하고 먹는다", 12.0) { r.state.full == 1 }
+        assertTrue("거절" in r.roles)
+        r.rest()
+        // 내리면 바로 그만둔다
+        r.place("하드", -25f)
+        r.carry("하드", r.look.x, -14f)
+        r.until("올려다본다", 4.0) { r.look.role == "올려다봄" }
+        for (i in 1..5) { r.move(r.look.x + 28f, 3f); r.frame() }
+        r.until("그만둔다", 2.0) { r.look.act.isEmpty() }
+        r.drop(28f, 3f)
+    }
+
+    @Test
+    fun `물건을 다른 물건 위에 놓으면 물건끼리`() {
+        val r = Rig()
+        r.place("덤불", -25f)
+        r.place("사과", 12f)
+        r.rest()
+        val b = r.look.things.getValue("덤불")
+        r.carry("사과", b.cx, b.cy + 1f)
+        r.drop(b.cx, b.cy + 1f)
+        r.until("숨어서 먹는다", 15.0) { r.state.full == 1 }
+        assertTrue("물건끼리" in r.acts)
+        assertTrue(r.look.gone)
+        r.rest()
+    }
+
+    @Test
+    fun `손가락을 빼앗기면 들고 있던 물건은 그 자리에서 떨어져 선다`() {
+        val r = Rig()
+        r.place("책", -25f)
+        r.rest()
+        r.carry("책", -22f, -20f)
+        r.stage.touch(MotionEvent.ACTION_CANCEL, 0f, 0f, r.now)
+        r.sec(1.5)
+        val b = r.look.things.getValue("책")
+        near("바닥", b.b, PlayStage.FLOOR, 0.05f)
+        near("그 자리", b.cx, -22f)
+    }
+
+    @Test
+    fun `한 번에 셋까지다`() {
+        val r = Rig()
+        for ((i, n) in listOf("책", "꽃", "돌", "바구니").withIndex()) r.place(n, -25f + i * 9)
+        r.sec(1.0)
+        assertEquals(setOf("꽃", "돌", "바구니"), r.look.things.keys)
+    }
+
+    // ================================================================ 캐릭터를 끌기
+    @Test
+    fun `캐릭터를 잡으면 장면을 접고 쥔 것을 내려놓는다`() {
+        val r = Rig()
+        r.place("책")
+        r.tap("책")
+        r.until("쥔다") { r.look.role == "쥐고 놂" && r.look.shown }
+        r.carryBody(5f, -20f)
+        assertTrue(r.look.act.isEmpty() && !r.look.hold)
+        assertEquals("", r.state.held)
+        assertEquals("끌림", r.mascot.motion())
+        r.sec(1.0)
+        near("책은 바닥", r.look.things.getValue("책").b, PlayStage.FLOOR, 0.05f)
+        r.drop(5f, -20f)
+        r.sec(3.0)
+        near("원래대로 떨어져 돌아온다", r.look.y, PlayStage.FLOOR)
+    }
+
+    @Test
+    fun `물건 위에 놓으면 올라탄다`() {
+        for ((name, role) in listOf("그루터기" to "앉음", "구름" to "탐", "바구니" to "점프")) {
+            clean()
+            val r = Rig()
+            r.place(name, -22f)
+            r.rest()
+            val b = r.look.things.getValue(name)
+            r.carryBody(b.cx, PlayStage.FLOOR - 6f)
+            r.drop(b.cx, PlayStage.FLOOR - 6f)
+            r.until("$name → $role", 3.0) { r.look.act == "올라탐" && r.look.role == role }
+            r.rest()
+        }
+    }
+
+    @Test
+    fun `뜨는 것이 있으면 높이서 놓아도 천천히 내려온다`() {
+        val r = Rig()
+        r.wear("날개")
+        r.carryBody(4f, -26f)
+        val high = r.look.y
+        r.drop(4f, -26f)
+        r.until("떠다닌다", 1.0) { r.look.role == "뜸" }
+        assertTrue(high < PlayStage.FLOOR - 17f)
+        r.until("내려앉는다", 12.0) { r.look.role == "내려앉음" }
+        r.rest()
+        near("바닥", r.look.y, PlayStage.FLOOR)
+        // 우산을 쥐면 끌려도 안 놓는다
+        clean()
+        val s = Rig()
+        s.place("우산")
+        s.tap("우산")
+        s.until("쥔다") { s.state.held == "우산" && s.look.shown }
+        s.carryBody(4f, -26f)
+        assertEquals("우산", s.state.held)
+        s.drop(4f, -26f)
+        s.until("천천히", 1.0) { s.look.role == "쥐고 놂" && s.look.act == "떨어뜨림" }
+        s.rest()
+    }
+
+    @Test
+    fun `맨몸이면 높이서 놓거나 던져도 원래대로다`() {
+        val r = Rig()
+        r.carryBody(4f, -26f)
+        r.drop(4f, -26f)
+        assertFalse(r.look.hold)
+        r.until("착지", 4.0) { r.look.y >= PlayStage.FLOOR - 0.01f }
+        r.sec(4.0)
+        r.mascot.dragStart()
+        r.mascot.dragTo(r.px(0f), r.py(-10f))
+        r.mascot.dragEnd(900f, -900f)
+        r.frame()
+        assertEquals("날아감", r.mascot.motion())
+    }
+
+    @Test
+    fun `오른쪽 끝에 놓으면 옷장이 나오고 왼쪽 끝에 놓으면 물건이 차례로 나온다`() {
+        val r = Rig()
+        r.carryBody(33f, 2f)
+        r.drop(33f, 2f)
+        assertTrue(r.look.closet.on)
+        r.until("비켜 선다", 4.0) { r.look.x + 6.5f <= r.look.shut.l + 0.1f }
+        r.until("내려간다", 12.0) { !r.look.closet.seen }
+        r.rest()
+        val turn = PlayRules.inTurn(r.stage.play)
+        for (name in turn.take(2)) {
+            r.sec(2.0)
+            r.carryBody(-34f, 2f)
+            r.drop(-34f, 2f)
+            assertTrue("$name: ${r.look.things.keys}", name in r.look.things)
+            r.rest()
+        }
+        assertEquals(turn[1], store.note(PlayStore.LEFT_TURN, ""))
+    }
+
+    @Test
+    fun `옷장의 옷은 끌어다 줘도 입고 서랍 속 물건은 꺼내 들 수 있다`() {
+        val r = Rig()
+        r.carryBody(33f, 2f)
+        r.drop(33f, 2f)
+        openCloset(r)
+        val o = r.look.opened!!
+        val i = r.stage.play.outfits.keys.indexOf("우비")
+        r.drag(o.slots[i].cx, o.slots[i].cy, 0f, -20f)
+        assertEquals("우비", r.look.hands)
+        r.drop(0f, -20f)
+        r.sec(0.5)
+        assertEquals("빈 데 놓으면 옷장으로 돌아간다", "", r.state.outfit)
+        assertTrue("우비" !in r.look.things)
+        r.drag(o.slots[i].cx, o.slots[i].cy, r.look.x, 0f)
+        r.drop(r.look.x, 0f)
+        r.until("입는다", 6.0) { r.state.outfit == "우비" }
+        r.until("끝", 6.0) { r.look.act.isEmpty() }
+        r.tapAt(o.drawer!!.cx, o.drawer!!.cy)
+        val (name, box) = r.look.goods[1]                  // 0 은 먹을 것이라 놓자마자 먹는다
+        r.drag(box.cx, box.cy, -28f, -16f)
+        assertEquals(name, r.look.hands)
+        r.drop(-28f, -16f)
+        r.sec(1.0)
+        assertTrue(name in r.look.things)
+    }
+
+    @Test
+    fun `폭이 넓은 기기에서도 옷장과 물건이 마당 안에 선다`() {
+        for (w in listOf(720f, 1080f, 2208f)) {
+            clean()
+            val r = Rig(w = w)
+            r.carryBody(33f, 2f)
+            r.drop(33f, 2f)
+            openCloset(r)
+            r.sec(3.0)
+            val o = r.look.opened!!
+            val f = PlayStage.fieldOf(r.cx, r.cy, r.u, r.w, r.h).box
+            assertTrue("$w: ${o.box} ⊄ $f", o.box.l >= f.l && o.box.r <= f.r + 0.01f && o.box.t >= f.t)
+            assertTrue("캐릭터도 안", r.look.x - 6.5f >= f.l - 0.01f)
+        }
+    }
 
 
     companion object {
