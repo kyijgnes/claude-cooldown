@@ -446,7 +446,7 @@ def _lowest(im: Image.Image) -> tuple[int, int]:
 
 
 class Thing:
-    """물건 하나. `mode`: 섬 · 듦 · 낢 · 얹힘 · 쥠(엔진이 붙듦) · 돌아감(옷장으로)."""
+    """물건 하나. `mode`: 섬 · 듦 · 낢 · 얹힘 · 뜸(안 떨어지는 것) · 쥠(엔진이 붙듦) · 돌아감(옷장으로)."""
 
     def __init__(self, owner: "Things", name: str, im: Image.Image, x: float, y: float,
                  source: str = "", grip: bool = True):
@@ -457,6 +457,8 @@ class Thing:
         self.thrown = self.hidden = False
         self.clear = False      # 던진 뒤 캐릭터에서 한 번 떨어졌나 (그 뒤에 닿아야 받은 것)
         self.perch = None       # (창, 네모)
+        self.aloft = False      # 놓아도 안 떨어지고 그 자리에 뜬다 (비구름)
+        self.shift = 0          # 그림만 옆으로 비키는 px (흔들림)
         self.home = None        # 돌아감: (시작 때, 시작 점, 끝 점)
         g = (lambda x, y: owner._down(self, x, y), owner._move, owner._up)
         self.pane = Pane(owner.canvas, g if grip else (lambda *_: None,) * 3)
@@ -475,7 +477,7 @@ class Thing:
             self.pane.hide()
             return
         self.pane.draw(self.photo)
-        self.pane.put(self.body.x - self.body.w / 2, self.body.y - self.body.h, *self.im.size)
+        self.pane.put(self.body.x - self.body.w / 2 + self.shift, self.body.y - self.body.h, *self.im.size)
 
 
 class Closet:
@@ -739,6 +741,37 @@ class Things:
             t.hidden = on
             t.show()
 
+    def float_at(self, name: str, x: float, y: float) -> None:
+        """안 떨어지는 물건으로 삼아 (x, y) 에 띄운다. 손에 들려 있으면 놓은 뒤부터 뜬다.
+        놓으면 「놓임」이 자리 「공중」으로 온다."""
+        t = self._get(name)
+        if t is None:
+            return
+        t.aloft = True
+        if t.mode != "듦":
+            t.mode, t.fresh = "뜸", False
+            t.body.stand(x, y)
+            t.show()
+
+    def front(self, name: str) -> None:
+        """그 물건을 캐릭터 앞에 그린다."""
+        t = self._get(name)
+        if t is not None:
+            t.pane.top.lift()
+
+    def nudge(self, name: str, px: int) -> None:
+        """그림만 옆으로 px 비킨다 (속에 누가 있어 들썩이는 것). 0 이면 제자리."""
+        t = self._get(name)
+        if t is not None and t.shift != px:
+            t.shift = px
+            t.show()
+
+    def flash(self, name: str) -> None:
+        """옅어졌다 다시 짙어진다 (다른 것으로 바뀐 순간)."""
+        t = self._get(name)
+        if t is not None:
+            t.pane.fade(0.15)
+
     def closet_art(self, shut=None, opened=None, key: float = CLOSET_KEY,
                    open_key: float = CLOSET_OPEN_KEY) -> None:
         """닫힌 옷장·열린 옷장 그림을 받는다. 안 주면 수수한 네모 장. 부르면 오른쪽 끝이 옷장 몫이 된다."""
@@ -799,7 +832,7 @@ class Things:
                 return
             if old is not None and old.left != field.left:  # 바를 끌면 마당에 선 것이 같이 간다
                 for t in self.things:
-                    if t.mode in ("섬", "낢"):
+                    if t.mode in ("섬", "낢", "뜸"):
                         t.body.x += field.left - old.left
                         t.body.land += field.left - old.left
             self._hold_tick(now)
@@ -1000,6 +1033,18 @@ class Things:
                 self._say("줌", t, place="높은 곳" if t.mode == "얹힘" else "공중" if t.mode == "낢" else "바닥")
             return
         if t not in self.things:
+            return
+        if t.aloft:
+            t.mode = "뜸"
+            low = next((o for o in self.things if o is not t and o.mode == "섬" and not o.source and o.fade_to > 0
+                        and abs(o.body.x - t.body.x) <= (o.body.w + t.body.w) / 2
+                        and t.body.y <= o.body.y), None)
+            if low is not None:
+                self._say("물건끼리", t, place="공중", other=low.name)
+            elif self.who is not None and (touch(t.body.box, self.who, NEAR) or over_head(t.body.box, self.who)):
+                self._say("줌", t, place="공중")
+            else:
+                self._say("놓임", t, place="공중")
             return
         vx, vy = hand_speed(h["trail"], self._time())
         fast = math.hypot(vx, vy) >= THROW_SPEED

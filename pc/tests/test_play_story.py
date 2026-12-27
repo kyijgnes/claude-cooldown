@@ -1,0 +1,955 @@
+"""바 위 놀이가 엔진까지 이어지는지(`skins/stage.py` · `buddy.py`): 가짜 시계로 물건을 주고 장면을 끝까지 튼다.
+그림은 `test_play_data` 가 만든 시험 팩이고 창은 전부 화면 밖 자리에 뜬다."""
+import os
+import random
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PC = os.path.dirname(HERE)
+sys.path[:0] = [PC, os.path.join(PC, "windows"), HERE]
+
+import tkinter as tk  # noqa: E402
+
+import pytest  # noqa: E402
+
+import cooldown_play as cp  # noqa: E402
+import test_play_data as td  # noqa: E402
+from skins import buddy as bm  # noqa: E402
+from skins import carry, stage, wins  # noqa: E402
+from skins.base import set_palette  # noqa: E402
+from skins.buddy import TICK_MS, Buddy  # noqa: E402
+
+DT = TICK_MS / 1000
+W, H = 460, 48
+OX, OY = -4400, -3000                       # 바의 왼쪽 위 (화면 밖)
+SCREEN = (-5400, -4000, -3000, -2900)
+FLOOR = OY
+
+
+@pytest.fixture(scope="module")
+def tkroot():
+    r = tk.Tk()
+    r.withdraw()
+    set_palette("dark")
+    yield r
+    r.destroy()
+
+
+class Clock:
+    t = 1000.0
+
+    def __call__(self):
+        return self.t
+
+
+class Rig:
+    """캐릭터 하나와 가짜 손."""
+
+    def __init__(self, tkroot, root, monkeypatch, box=(200, 0, 450, H), name=td.CHAR):
+        self.down = False
+        monkeypatch.setattr(carry, "screen_of", lambda c, x, y: (OX + x, OY + y))
+        monkeypatch.setattr(carry, "button_down", lambda: self.down)
+        monkeypatch.setattr(wins, "screen_box", lambda *_: SCREEN)
+        self.titles = None
+        monkeypatch.setattr(wins, "title_bar_at", lambda *_: self.titles)
+        monkeypatch.setattr(wins, "rect_of", lambda *_: self.titles and self.titles[1])
+        self.canvas = tk.Canvas(tkroot, width=W, height=H)
+        self.clock = Clock()
+        self.b = b = Buddy(self.canvas, box, name, root=root)
+        b.now = self.clock
+        b._last = b._touched = self.clock.t
+        b.pointer = lambda: (OX - 900, OY - 900)
+        b.home((box[0] + box[2]) / 2)
+        b.open_play(inline=True)
+        self.f = f = b.fun
+        if f is not None:
+            f.rng = random.Random(3)
+            f.bar = lambda: ((OX, OY, OX + W, OY + H), SCREEN)
+            f.things.pressed = lambda: True
+        b._play("서기", 3.0)
+        self.pics, self.modes = [], []      # 화면에 나온 그림과 큰 일의 차례
+
+    # ------------------------------------------------ 시간
+    def run(self, sec, until=None):
+        for _ in range(round(sec / DT)):
+            self.clock.t += DT
+            self.b.step()
+            self.b._draw()
+            key = pic(self.b)
+            if not self.pics or self.pics[-1] != key:
+                self.pics.append(key)
+            if not self.modes or self.modes[-1] != self.b.mode:
+                self.modes.append(self.b.mode)
+            if until and until():
+                return True
+        return not until
+
+    # ------------------------------------------------ 손
+    def put(self, name, x=OX + 100):
+        assert self.f.put(name, x)
+        self.run(0.8)
+        return self.f.thing(name)
+
+    def lift(self, name, x=None, y=None, sec=0.5):
+        """물건을 집어 (x, y) 로 옮긴다. 안 주면 캐릭터 곁."""
+        t = self.f.thing(name)
+        sx, sy = t.body.x, t.body.y - 6
+        self.f.things._down(t, sx, sy)
+        n = max(1, round(sec / DT))
+        for i in range(1, n + 1):
+            self.f.things._move(sx + ((sx if x is None else x) - sx) * i / n,
+                                sy + ((sy - 40 if y is None else y) - sy) * i / n)
+            self.run(DT)
+        return t
+
+    def drop(self):
+        self.f.things._up(0, 0)
+
+    def at(self):
+        f = self.f
+        return (f.x, f.y) if f.up else f.here()
+
+    def give(self, name, x=OX + 100):
+        """생긴 물건을 끌어다 캐릭터에게 준다."""
+        if self.f.thing(name) is None:
+            self.put(name, x)
+        self.lift(name)
+        self.run(0.7)                       # 폴짝 올라올 때까지
+        t = self.f.thing(name)
+        for _ in range(12):                 # 캐릭터가 마중 나오니 따라가며 놓는다
+            x, y = self.at()
+            self.f.things._move(self.f.things.hand["from"][0] + x - t.body.x + (t.body.x - self.start(t)[0]),
+                                self.f.things.hand["from"][1] + y - 12 - self.start(t)[1])
+            self.run(DT)
+        self.run(0.2)
+        self.drop()
+
+    def start(self, t):
+        h = self.f.things.hand
+        return h["from"][0] + h["off"][0], h["from"][1] + h["off"][1]
+
+    def grab(self):
+        """캐릭터를 잡는다."""
+        b = self.b
+        self.down = True
+        if self.f.up:
+            x, y = b._carry.at
+            b._pad_down(x, y - 10)
+        else:
+            assert b.catch(b.x, b.y1 - 10)
+            b.react(b.x, b.y1 - 10)
+
+    def haul(self, x, y, sec=0.4):
+        b = self.b
+        sx, sy = b._carry.at if self.f.up else self.f.here()
+        n = max(1, round(sec / DT))
+        for i in range(1, n + 1):
+            px, py = sx + (x - sx) * i / n, sy - 10 + (y - sy) * i / n
+            b._pad_move(px, py) if b._pad_from else b.drag(px - OX, py - OY)
+            self.run(DT)
+        self.run(0.2)
+
+    def let(self):
+        self.down = False
+        self.b.put_down()
+
+    def tap(self):
+        self.grab()
+        self.down = False
+        self.b.tap_up()
+
+    def dress(self, outfit):
+        self.f.state = cp.replace(self.f.state, outfit=outfit)
+
+    @property
+    def role(self):
+        r = self.f.run
+        return r.step.role if r else ""
+
+    def until(self, what, sec=20):
+        assert self.run(sec, what), (self.b.mode, self.role, self.f.state)
+
+    def shown(self):
+        """지금까지 나온 그림 파일의 끝 이름들."""
+        return [p.replace("\\", "/").split(td.CHAR + "/")[-1] for p in self.pics]
+
+
+def pic(b):
+    return b.clip.files[0] if b.clip else ""
+
+
+@pytest.fixture
+def world(tkroot, tmp_path, monkeypatch):
+    made = []
+    root = td.make(str(tmp_path / "팩"))
+    monkeypatch.setattr(cp, "play_file", lambda: str(tmp_path / "play.json"))
+    stage._keep.clear()
+
+    def build(**kw):
+        made.append(Rig(tkroot, root, monkeypatch, **kw))
+        return made[-1]
+
+    yield build
+    for r in made:
+        if r.f:
+            r.f.close()
+        r.canvas.destroy()
+    carry.close_all()
+
+
+# ================================================================ 1단계: 주기 · 쥐기 · 앉기 …
+def test_give_food_climbs_eats_and_goes_home(world):
+    r = world()
+    r.put("사과")
+    r.until(lambda: r.role == "쳐다봄", 2)    # 생긴 것을 바 안에서 쳐다본다
+    assert not r.f.up
+    r.give("사과")
+    r.until(lambda: r.role == "먹음", 3)
+    r.run(0.2)
+    assert r.f.up and "놀이/장면/사과 먹기.png" in r.shown()[-1]
+    assert r.f.thing("사과") is None and r.f.state.full == 1
+    r.until(lambda: r.b.mode == "", 20)
+    assert not r.f.up and abs(r.b.x - r.b.home_x) < 1
+    assert r.f.state.memory[-1].result == "먹음"
+
+
+def test_one_picture_per_step(world):
+    """1모션: 걸음마다 그림 하나, 사이에 평소 그림이 안 낀다."""
+    r = world()
+    r.give("물음표")
+    r.until(lambda: r.role == "생각", 3)
+    r.pics.clear()
+    r.until(lambda: r.f.run is None, 12)
+    assert len(r.pics) == 2, r.shown()
+
+
+def test_full_refuses_and_hunger_returns(world):
+    r = world()
+    for _ in range(3):
+        r.give("사과")
+        r.until(lambda: r.role == "먹음", 5)
+        r.until(lambda: r.f.run is None, 12)
+    assert r.f.state.full == 3
+    r.give("하드")
+    r.until(lambda: r.role == "거절", 5)
+    r.run(1.0)
+    assert r.f.thing("하드") is not None     # 돌려놓았다
+
+
+def test_same_food_third_time_tilts_first(world):
+    r = world()
+    for _ in range(2):
+        r.give("사과")
+        r.until(lambda: r.role == "먹음", 5)
+        r.until(lambda: r.f.run is None, 12)
+    r.give("사과")
+    r.until(lambda: r.role == "갸웃", 5)
+    r.until(lambda: r.role == "먹음", 5)
+
+
+@pytest.mark.parametrize("item, role", [("책", "쥐고 놂"), ("꽃", "쥐고 놂"), ("새싹", "쥐고 놂"),
+                                        ("물음표", "생각"), ("바구니", "버둥"), ("그루터기", "앉음"),
+                                        ("덤불", "숨음"), ("구름", "탐"), ("돌", "쳐다봄")])
+def test_every_kind_answers(world, item, role):
+    r = world()
+    r.give(item)
+    r.until(lambda: r.role == role and r.f.run.on, 6)
+    if item in ("책", "꽃", "새싹"):
+        assert r.f.state.held == item
+        r.until(lambda: r.f.run is None, 20)
+        r.until(lambda: r.b.mode == "", 20)
+        assert r.f.state.held == "" and r.f.thing(item)  # 내려갈 때 발치에 두고 간다
+    else:
+        r.until(lambda: r.b.mode == "", 60)
+    assert not r.f.up
+
+
+def test_other_thing_puts_down_the_held_one(world):
+    r = world()
+    r.give("책")
+    r.until(lambda: r.f.state.held == "책", 5)
+    r.give("사과", OX + 60)
+    r.until(lambda: r.role == "먹음", 8)
+    assert r.f.state.held == "" and r.f.thing("책").mode != "쥠"
+
+
+def test_refusing_three_times(world):
+    r = world()
+    seen = []
+    for _ in range(3):
+        r.give("돌")
+        r.run(0.3)
+        seen.append(r.role)
+        r.until(lambda: r.f.run is None, 12)
+    assert seen == ["쳐다봄", "갸웃", "거절"]
+
+
+def test_near_drop_is_walked_to(world):
+    """바 위에 있을 때 먹을 것을 바닥에 놓으면 걸어가서 먹는다."""
+    r = world()
+    r.put("사과")
+    r.lift("사과", OX + 150, OY - 60)
+    r.run(0.6)
+    assert r.f.up
+    r.f.things.hand and r.lift("사과", OX + 40, OY - 40, sec=0.2)
+    r.run(0.1)
+    r.f.x = OX + 320
+    r.drop()
+    r.until(lambda: r.role == "걷기", 3)
+    r.until(lambda: r.role == "먹음", 12)
+
+
+def test_follows_food_in_hand_but_not_when_full(world):
+    r = world()
+    r.put("사과")
+    r.lift("사과", OX + 40, OY - 60)
+    r.run(4.0)
+    assert abs(r.f.x - (OX + 40)) <= stage.CHASE_FAR
+    r.f.state = cp.replace(r.f.state, full=3)
+    r.f.x = OX + 300
+    r.run(2.0)
+    assert r.f.x == OX + 300
+
+
+def test_put_on_thing_rides(world):
+    """캐릭터를 끌어다 그루터기 위에 놓으면 앉고, 누르면 내린다."""
+    r = world()
+    r.put("그루터기", OX + 60)
+    r.until(lambda: r.b.mode == "", 8)
+    r.grab()
+    r.haul(OX + 60, FLOOR - 2)
+    r.let()
+    r.until(lambda: r.role == "앉음", 2)
+    r.run(1.0)
+    r.tap()
+    r.run(0.1)
+    assert r.role != "앉음" and r.f.up
+
+
+# ================================================================ 저절로 생김
+def test_spawns_only_after_ten_minutes_and_leaves(world):
+    r = world()
+    r.run(590)
+    assert not r.f.things.names()
+    r.until(lambda: r.f.things.names(), 60)
+    name = r.f.things.names()[0]
+    assert r.f.thing(name).body.x < OX + r.b.home_x
+    r.run(110)
+    assert r.f.things.names()
+    r.run(20)
+    assert not r.f.things.names()
+    r.run(600)
+    assert not r.f.things.names()
+
+
+def test_play_now(world, monkeypatch):
+    monkeypatch.setenv(stage.NOW, "1")
+    r = world()
+    r.until(lambda: r.f.things.names(), 3)
+
+
+def test_not_near_cursor_or_fullscreen(world, monkeypatch):
+    monkeypatch.setenv(stage.NOW, "1")
+    r = world()
+    r.b.set_behind(True)
+    r.run(5)
+    assert not r.f.things.names()
+    r.b.set_behind(False)
+    monkeypatch.setattr(r.f, "_clear_of_cursor", lambda *_: False)
+    r.run(10)
+    assert not r.f.things.names()
+
+
+# ================================================================ 2단계: 옷장 · 차림
+def open_closet(r):
+    """캐릭터를 끌어다 바 오른쪽 끝에 놓고, 나온 옷장을 누른다."""
+    b = r.b
+    r.grab()
+    r.haul(OX + b.x1 - 4, OY + b.y1 - 2)
+    r.let()
+    assert b.mode == "놀이" and not r.f.up and r.f.things.closet_up()
+    r.run(0.8)
+    r.f.things.closet.press_shut(0, 0)
+    r.run(0.2)
+    assert r.f.things.closet.state.open
+
+
+def wear(r, item):
+    """열린 옷장에서 그 옷을 누른다."""
+    names = [o.name for o in r.f.things.closet.outfits]
+    l, t, right, bottom = r.f.things.closet.slots[names.index(item)]
+    x, y = r.f.things.closet.at_open[:2]
+    r.f.things.closet.press_open(x + (l + right) / 2, y + (t + bottom) / 2)
+    r.f.things._up(0, 0)
+
+
+def test_closet_dress_undress_and_remember(world):
+    r = world()
+    open_closet(r)
+    assert len(r.f.things.closet.outfits) == len(td.OUTFITS)
+    wear(r, "곰 옷")
+    r.until(lambda: r.role == "입음", 2)
+    r.run(0.1)
+    assert not r.f.up and "차림/곰/장면/입음.png" in r.shown()[-1]
+    assert r.f.state.outfit == "곰" and cp.outfit_get(td.CHAR) == "곰"
+    r.until(lambda: r.f.run is None, 5)
+    r.run(0.2)
+    assert "차림/곰/" in r.shown()[-1]
+    r.until(lambda: r.b.mode == "", 40)          # 옷장이 들어가면 제자리로
+    r.pics.clear()
+    r.run(60)
+    r.b.set_away(True)
+    r.run(4)
+    r.b.set_away(False)
+    r.run(4)
+    r.grab()
+    r.haul(OX + 100, OY - 200)
+    r.let()
+    r.run(8)
+    assert r.pics and all("차림/곰/" in p for p in r.shown()), set(r.shown())  # 무엇을 해도 벗겨지지 않는다
+    stage._keep.clear()                          # 앱을 껐다 켰다
+    again = world()
+    assert again.f.state.outfit == "곰"
+    again.run(1)
+    open_closet(again)
+    wear(again, "곰 옷")                          # 입은 옷 자리를 누르면 벗는다
+    again.until(lambda: again.role == "벗음", 2)
+    assert again.f.state.outfit == "" and cp.outfit_get(td.CHAR) == ""
+
+
+def test_change_clothes_and_drag_out(world):
+    r = world()
+    open_closet(r)
+    wear(r, "우비")
+    r.until(lambda: r.f.state.outfit == "우비", 2)
+    r.until(lambda: r.f.run is None, 5)
+    wear(r, "갓")
+    r.until(lambda: r.f.state.outfit == "갓", 2)
+    r.until(lambda: r.f.run is None, 5)
+    # 옷을 꺼내 캐릭터에게 끌어다 줘도 입는다
+    c = r.f.things.closet
+    i = [o.name for o in c.outfits].index("왕관")
+    l, t, right, bottom = c.slots[i]
+    sx, sy = c.at_open[0] + (l + right) / 2, c.at_open[1] + (t + bottom) / 2
+    c.press_open(sx, sy)
+    x, y = r.f.here()
+    for k in range(1, 11):
+        r.f.things._move(sx + (x - sx) * k / 10, sy + (y - 6 - sy) * k / 10)
+        r.run(DT)
+    r.run(0.3)
+    r.drop()
+    r.until(lambda: r.f.state.outfit == "왕관", 2)
+    assert not r.f.up
+
+
+def test_closet_by_itself(world):
+    r = world()
+    r.f.rng = random.Random(1)
+    r.run(590)
+    assert not r.f.closet_on
+    r.f.mem = cp.replace(r.f.mem, at=1e9)
+    r.until(lambda: r.f.closet_on, 900)
+    r.run(1)
+    assert r.b.mode == "놀이" and abs(r.b.x - r.b._bounds()[1]) < 2
+    r.until(lambda: r.b.mode == "", 15)          # 안 누르면 들어가고 하던 대로
+    r.run(5)
+    assert not r.f.things.closet_up()
+
+
+def test_outfit_combos(world):
+    r = world()
+    r.dress("곰")
+    r.put("사과")
+    r.until(lambda: r.role == "가리킴", 2)
+    assert not r.f.up
+    r.give("사과")
+    r.until(lambda: r.role == "손사래", 6)
+    r.give("국수", OX + 40)
+    r.until(lambda: r.role == "국수 먹기", 10)
+    r.until(lambda: r.role == "파닥", 6)
+    r.run(0.1)
+    assert "차림/곰/장면/파닥.png" in r.shown()[-1] and r.f.state.full == 1
+
+
+def test_crown_rice_cracker(world):
+    r = world()
+    r.dress("왕관")
+    r.give("센베이")
+    r.until(lambda: r.role == "센베이 먹기", 6)
+    assert r.f.state.full == 1
+
+
+def test_time_driven_steps(world):
+    r = world()
+    r.f.mem = cp.replace(r.f.mem, at=1e9)
+    r.dress("갓")
+    r.until(lambda: r.role == "덜덜", 60)
+    r.until(lambda: r.role == "", 5)
+    r.until(lambda: r.role == "덜덜", 60)
+    assert not r.f.up
+    r.f.stop()
+    r.b.mode = ""
+    r.dress("찐빵")
+    r.f.wear = 0.0
+    r.until(lambda: r.role == "제 몸 먹음", 120)
+    r.until(lambda: r.f.state.stage == "먹음", 10)
+    r.until(lambda: r.b.mode == "", 10)
+    r.pics.clear()
+    r.run(20)
+    assert any("빼꼼.png" in p for p in r.shown())
+
+
+def test_snack_with_seat_in_the_yard(world):
+    r = world()
+    r.put("그루터기", OX + 60)
+    r.give("봉지 과자", OX + 120)
+    r.until(lambda: r.role == "먹음" and r.f.run.on, 6)
+    assert r.f.thing("그루터기").hidden
+    r.until(lambda: r.f.run is None, 8)
+    assert not r.f.thing("그루터기").hidden
+
+
+# ================================================================ 3단계: 던지기 · 높은 곳 · 숨기 · 비
+def throw(r, name, vx, vy):
+    """들고 있던 것을 던진다."""
+    t = r.f.thing(name)
+    for i in range(4):
+        r.f.things._move(t.body.x + vx * 0.02, t.body.y + vy * 0.02)
+        r.clock.t += 0.02
+    r.drop()
+
+
+def test_thrown_food_is_chased_and_eaten(world):
+    r = world()
+    r.put("사과")
+    r.lift("사과", OX + 320, OY - 60)
+    r.run(2)
+    r.lift("사과", OX + 330, OY - 60, sec=0.1) if not r.f.things.hand else None
+    throw(r, "사과", -1500, -300)
+    r.until(lambda: r.role == "뛰기", 1)
+    r.until(lambda: r.role == "먹음" and r.f.run.on, 12)
+    assert [m.result for m in r.f.state.memory].count("먹음") == 1
+
+
+def test_teasing_sulks_and_holds_a_grudge(world):
+    r = world()
+    r.put("사과")
+    r.lift("사과")
+    r.run(0.8)
+    t = r.f.thing("사과")
+
+    def follow(sec, what):
+        for _ in range(round(sec / DT)):
+            h = r.f.things.hand
+            r.f.things._move(r.f.x - h["off"][0], r.f.y - r.b.height - 30 - h["off"][1])
+            r.run(DT)
+            if what():
+                return
+        raise AssertionError((r.role, r.b.mode))
+
+    follow(4, lambda: r.role == "올려다봄")
+    follow(6, lambda: r.role == "조름")
+    follow(14, lambda: r.role == "토라짐")
+    r.run(0.2)
+    assert r.f.state.memory[-1].result == "토라짐" and t.mode == "듦"
+    r.until(lambda: r.f.run is None, 6)
+    r.f.things._move(r.f.x - r.f.things.hand["off"][0], r.f.y - 12)
+    r.run(0.2)
+    r.drop()
+    r.until(lambda: r.role == "거절", 3)           # 잠깐 토라졌다가 먹는다
+    r.until(lambda: r.role == "먹음", 5)
+
+
+def test_pulling_it_away_stops_the_begging(world):
+    r = world()
+    r.put("사과")
+    r.lift("사과")
+    r.run(0.8)
+    for _ in range(40):
+        h = r.f.things.hand
+        r.f.things._move(r.f.x - h["off"][0], r.f.y - r.b.height - 30 - h["off"][1])
+        r.run(DT)
+    assert r.role in ("올려다봄", "조름")
+    r.lift("사과", OX - 100, OY - 60)
+    r.run(1.0)
+    assert r.role not in ("올려다봄", "조름") and not r.f.state.memory
+
+
+def test_food_on_a_window_is_looked_up_at(world):
+    r = world()
+    r.put("사과")
+    r.titles = (7, (OX, OY - 400, OX + 300, OY - 200))
+    r.lift("사과", OX + 100, OY - 400)
+    r.run(0.3)
+    r.drop()
+    r.until(lambda: r.role == "올려다봄", 8)
+    r.run(5)
+    assert r.role == "올려다봄" and abs(r.f.x - r.f.thing("사과").body.x) < 20
+    r.titles = None                              # 창을 닫으면 떨어지고, 주워 먹는다
+    r.until(lambda: r.role == "먹음", 12)
+
+
+def test_wings_fetch_from_high(world):
+    r = world()
+    r.dress("날개")
+    r.put("책")
+    r.f.things.remove("책", fade=False)
+    r.put("사과")
+    r.titles = (7, (OX, OY - 300, OX + 300, OY - 200))
+    r.lift("사과", OX + 100, OY - 300)
+    r.run(0.3)
+    r.drop()
+    r.until(lambda: r.f.up and r.f.y < OY - 200, 20)
+    r.until(lambda: r.f.run is None, 20)
+    assert r.f.y == FLOOR and r.f.thing("사과").mode in ("낢", "섬")
+
+
+def test_umbrella_floats_down(world):
+    r = world()
+    r.give("우산")
+    r.until(lambda: r.f.state.held == "우산", 5)
+    r.grab()
+    r.haul(OX + 200, OY - 260)
+    assert r.f.state.held == "우산" and not r.f.thing("우산").hidden   # 쥔 채로 끌려 간다
+    r.let()
+    r.until(lambda: r.role == "쥐고 놂", 1)
+    y = r.f.y
+    r.run(1.0)
+    assert 40 < r.f.y - y < 160
+    r.until(lambda: r.f.y == FLOOR, 8)
+    r.until(lambda: r.b.mode == "", 20)
+
+
+def test_wings_drift_when_thrown(world):
+    r = world()
+    r.dress("날개")
+    r.grab()
+    r.haul(OX + 100, OY - 200, sec=0.2)
+    x, y = r.b._carry.at
+    r.b._pad_from = None
+    for i in range(1, 4):
+        r.clock.t += 0.02
+        r.b.drag(x - OX - 40 * i, y - OY - 10)
+    r.let()
+    r.until(lambda: r.role == "뜸", 1)
+    r.until(lambda: r.role == "내려앉음", 12)
+    r.until(lambda: r.b.mode == "", 20)
+
+
+def test_bush_hides_and_tap_brings_out(world):
+    r = world()
+    r.give("덤불")
+    r.until(lambda: r.role == "숨음" and r.f.run.on, 6)
+    r.run(1)
+    assert r.f.gone and r.f.now_state().spot == cp.INSIDE
+    r.tap()
+    r.until(lambda: r.role == "나옴", 1)
+    assert not r.f.gone
+
+
+def test_food_into_the_bush_brings_out(world):
+    r = world()
+    r.put("덤불", OX + 80)
+    r.put("사과", OX + 160)
+    r.lift("사과", OX + 80, OY - 14)
+    r.run(0.6)
+    r.drop()
+    r.until(lambda: r.role == "숨음", 12)
+    r.until(lambda: r.role == "나옴", 8)
+    assert r.f.state.full == 1 and r.f.thing("사과") is None
+
+
+def rain(r, x=OX + 100):
+    """구름을 흔들어 비구름으로 바꾸고 캐릭터 옆에 놓는다."""
+    r.put("구름", x)
+    t = r.lift("구름", x, OY - 90)
+    bx, by = r.f.things.hand["from"]
+    for i in range(60):
+        r.f.things._move(bx + (50 if i % 2 else -50), by - 60)
+        r.run(DT)
+        if t.name == "비구름":
+            break
+    assert t.name == "비구름"
+    r.run(0.6)
+    r.drop()
+
+
+def test_rain_bare(world):
+    r = world()
+    rain(r)
+    r.until(lambda: r.role == "허겁지겁", 6)
+    r.run(0.5)
+    assert r.f.state.rain and r.f.state.wet > 30
+    cloud = r.f.thing("비구름")
+    r.run(3)
+    assert cloud.mode == "뜸" and cloud.body.y < FLOOR - 40 and abs(cloud.body.x - r.f.x) < 60
+    r.until(lambda: not r.f.state.rain, 20)
+    r.until(lambda: r.b.mode == "", 30)
+    assert not r.f.things.names()
+
+
+def test_rain_with_umbrella_and_shake_dry(world):
+    r = world()
+    r.give("우산")
+    r.until(lambda: r.f.state.held == "우산", 5)
+    r.until(lambda: r.f.run is None, 10)
+    rain(r)
+    r.until(lambda: r.role == "가림", 8)
+    r.run(1)
+    assert r.f.state.wet == 0
+
+
+@pytest.mark.parametrize("outfit, role", [("우비", "비 반김"), ("갓", "가림")])
+def test_rain_in_clothes(world, outfit, role):
+    r = world()
+    r.dress(outfit)
+    rain(r)
+    r.until(lambda: r.role == role, 8)
+    r.until(lambda: r.b.mode == "", 40)
+    assert not r.f.state.rain
+
+
+def test_rain_with_bush(world):
+    r = world()
+    r.put("덤불", OX + 30)
+    rain(r, OX + 160)
+    r.until(lambda: r.role == "숨음", 15)
+    r.until(lambda: r.role == "나옴", 25)
+    assert not r.f.state.rain
+
+
+def test_umbrella_given_in_the_rain(world):
+    r = world()
+    r.put("우산", OX + 40)
+    rain(r, OX + 160)
+    r.until(lambda: r.role == "허겁지겁", 8)
+    r.run(0.3)
+    r.f.things._down(r.f.thing("우산"), r.f.thing("우산").body.x, FLOOR - 5)
+    r.drop()                                     # 물건을 눌러서 준다
+    r.until(lambda: r.role == "가림" and r.f.run.on, 15)
+    assert r.f.state.held == "우산"
+
+
+def test_treat_by_the_closet_calls_it(world):
+    r = world()
+    r.put("사과")
+    r.lift("사과", OX + 420, OY - 60)
+    r.run(0.4)
+    r.f.x = OX + 200
+    r.drop()
+    r.until(lambda: r.role == "먹음" and r.f.run.on, 12)
+    assert r.f.things.closet_up()
+    r.until(lambda: r.b.mode == "", 40)
+    assert not r.f.things.closet_up()
+
+
+@pytest.mark.parametrize("item, role", [("덤불", "숨음"), ("구름", "탐")])
+def test_mount_the_others(world, item, role):
+    r = world()
+    r.put(item, OX + 60)
+    r.until(lambda: r.b.mode == "", 8)
+    r.grab()
+    r.haul(OX + 60, FLOOR - 2)
+    r.let()
+    r.until(lambda: r.role == role, 2)
+    r.run(1)
+    r.tap()
+    r.run(0.1)
+    assert r.role in ("나옴", "내림")
+
+
+def test_tap_in_clothes_stays_dressed(world):
+    r = world()
+    r.dress("곰")
+    r.run(1)
+    r.pics.clear()
+    r.tap()
+    r.run(1.5)
+    assert all("차림/곰/" in p for p in r.shown()[1:]) and r.b.motion
+
+
+def test_faint_folds(world):
+    r = world()
+    r.put("책")
+    r.put("돌", OX + 40)
+    r.grab()
+    r.haul(OX + 200, OY - 100, sec=0.2)
+    x, y = r.b._carry.at
+    for i in range(400):
+        r.b.drag(x - OX + (90 if i % 2 else -90), y - OY - 10)
+        r.run(DT)
+        if r.b._stage == 3:
+            break
+    r.let()
+    r.run(0.5)
+    assert r.b.mode == "기절" and not r.f.things.names()
+    r.until(lambda: r.b.mode == "" and not r.f.up, 20)
+
+
+def test_wet_shakes_off(world):
+    r = world()
+    r.f.state = cp.replace(r.f.state, wet=40.0)
+    r.grab()
+    r.haul(OX + 200, OY - 100, sec=0.2)
+    x, y = r.b._carry.at
+    for i in range(30):
+        r.b.drag(x - OX + (60 if i % 2 else -60), y - OY - 10)
+        r.run(DT)
+        if r.b._stage:
+            break
+    assert r.b._stage and r.f.state.wet == 0 and r.f.sprites
+    r.let()
+    r.until(lambda: r.b.mode == "", 20)
+
+
+def test_sprout_grows_under_the_cloud(world):
+    r = world()
+    r.put("새싹", OX + 60)
+    r.put("비구름", OX + 160)
+    assert r.f.thing("비구름").mode == "뜸"
+    r.lift("비구름", OX + 60, OY - 50)
+    r.run(0.6)
+    r.drop()
+    r.until(lambda: r.f.thing("꽃") is not None, 4)
+    assert r.f.thing("새싹") is None
+
+
+# ================================================================ 끼어듦 (설계 3.3)
+STORIES = ["사과", "책", "물음표", "그루터기", "덤불", "구름", "바구니"]
+
+
+@pytest.mark.parametrize("item", STORIES)
+@pytest.mark.parametrize("at", [0.02, 0.5, 1.5])
+def test_drag_in_the_middle(world, item, at):
+    r = world()
+    r.give(item)
+    r.until(lambda: r.f.run is not None and r.f.run.act.kind == cp.GIVE, 4)
+    r.run(at)
+    r.grab()
+    r.pics.clear()
+    r.haul(r.f.x, FLOOR - 90)
+    assert r.b.mode == "끌림" and r.f.run is None and len(set(r.pics)) == 1
+    r.let()
+    r.until(lambda: r.b.mode == "", 40)
+    assert not r.f.up and not r.f.gone
+    assert all(t.mode != "쥠" and not t.hidden for t in r.f.things.things)
+
+
+@pytest.mark.parametrize("item", STORIES)
+def test_tap_in_the_middle(world, item):
+    """누르면 다음 걸음이거나 원래 놀람이고, 끝나면 이어서 내려간다."""
+    r = world()
+    r.give(item)
+    r.until(lambda: r.f.run is not None and r.f.run.act.kind == cp.GIVE and r.f.run.on, 6)
+    r.run(0.4)
+    step, taps = r.f.run.i, r.f.run.step.tap
+    r.tap()
+    assert (r.f.run is None or r.f.run.i > step) if taps else r.b.motion == "놀람"
+    r.until(lambda: r.b.mode == "", 60)
+    assert not r.f.up
+
+
+def test_taps_up_to_giving_up(world):
+    r = world()
+    r.give("책")
+    r.until(lambda: r.role == "쥐고 놂", 5)
+    for _ in range(40):
+        r.tap()
+        r.run(0.12)
+        if r.b.mode == "포기":
+            break
+    assert r.b.mode == "포기"
+    r.until(lambda: r.b.mode == "", 20)
+    assert not r.f.up and not r.f.things.names()
+
+
+@pytest.mark.parametrize("item", STORIES)
+def test_away_and_back(world, item):
+    r = world()
+    r.give(item)
+    r.until(lambda: r.f.run is not None and r.f.run.act.kind == cp.GIVE, 4)
+    r.run(0.5)
+    r.b.set_away(True)
+    r.run(1.0)
+    assert r.b.mode == "자리비움" and not r.f.up and not r.f.things.names() and carry._open == []
+    r.b.set_away(False)
+    r.until(lambda: r.b.mode == "" and r.b.motion in bm.SHOWS, 15)
+
+
+@pytest.mark.parametrize("mood", ["허둥", "잠", "보통"])
+def test_mood_changes_do_not_mix(world, mood):
+    r = world()
+    r.give("사과")
+    r.until(lambda: r.role == "먹음" and r.f.run.on, 4)
+    r.pics.clear()
+    r.b.set_mood(mood)
+    r.b.celebrate()
+    r.until(lambda: r.f.run is None, 10)
+    assert len(set(r.pics)) == 1, r.shown()
+    r.until(lambda: r.b.mode == "", 20)
+
+
+def test_sleeping_wakes_to_eat(world):
+    r = world()
+    r.b.set_mood("잠")
+    r.run(1)
+    r.give("사과")
+    r.until(lambda: r.role == "깸", 5)
+    r.until(lambda: r.role == "먹음", 5)
+
+
+def test_morph_folds_everything(world, monkeypatch):
+    r = world()
+    r.b.on_morph = lambda: None
+    r.put("사과")
+    r.until(lambda: r.b.mode == "", 8)
+    r.grab()
+    r.run(bm.MORPH_HOLD + 0.3)
+    assert r.b._dino_at is not None and not r.f.things.names()
+    r.down = False
+    r.b.unmorph()
+    r.run(3)
+    assert r.b._dino_at is None
+
+
+def test_held_mouse_pauses_scene(world):
+    r = world()
+    r.give("사과")
+    r.until(lambda: r.role == "먹음" and r.f.run.on, 4)
+    r.run(0.4)
+    t = r.f.run.t
+    r.grab()
+    r.run(3)
+    assert r.f.run.t - t < 0.1
+
+
+def test_bar_hidden_folds(world):
+    r = world()
+    r.give("책")
+    r.until(lambda: r.role == "쥐고 놂", 5)
+
+    def gone():
+        raise tk.TclError
+    r.f.bar = gone
+    r.run(0.2)
+    assert not r.f.up and r.b.mode == ""
+
+
+# ================================================================ 놀이 자료가 없는 팩
+def test_plain_pack_is_untouched(tkroot, tmp_path, monkeypatch):
+    root = str(tmp_path)
+    for m in td.BODY:
+        td.png(root, f"{m}/1.png")
+    r = Rig(tkroot, root, monkeypatch)
+    assert r.f is None and r.b._reels is None
+    random.seed(5)
+    tops = lambda: [w for w in r.canvas.winfo_children() if isinstance(w, tk.Toplevel)]  # noqa: E731
+    r.run(120)
+    assert not tops()
+    here = random.random()
+    # 그림 고르기에 쓴 난수의 차례가 놀이를 넣기 전(2d1464b)과 같다
+    assert here == pytest.approx(PLAIN_DRAW)
+    r.canvas.destroy()
+
+
+PLAIN_DRAW = 0.9750995631442353

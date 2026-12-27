@@ -491,6 +491,8 @@ class SlimSkin(Skin):
         else:
             self.claudi = Claudi(self.c, (x1, 0, box_r, self.h))
         self.claudi.home(mascot_cx)
+        if self.buddy_name:
+            self.claudi.open_play()  # 놀이 자료가 있는 캐릭터만 바 위에서 논다
         self._slot_init()
         if self.no_five and not self.compact:  # 글자가 늘 떠 있는 바: 첫 글자도 칸보다 길면 훑는다
             self._slot = [(LOADING, P.faint, False)]

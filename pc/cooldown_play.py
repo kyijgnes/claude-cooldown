@@ -911,7 +911,13 @@ class _Reader:
         row = _dict(self.raw.get("옷장"))
         play = os.path.join(self.home, "놀이")
         shut, wide = (_picture(row.get(k), play, play) for k in ("닫힘", "열림"))
-        return {"닫힘": shut, "열림": wide, "키": int(_num(row.get("키"), *SIZE, 44))} if shut and wide else None
+        if not shut or not wide:
+            return None
+        # 「열림 키」 열린 장의 높이(px) · 「자리」 물건 이름 → 열린 장 그림 안의 [가운데 x, 바닥 y, 높이]. 둘 다 없어도 된다
+        spots = {n: tuple(float(x) for x in v) for n, v in _dict(row.get("자리")).items()
+                 if isinstance(v, list) and len(v) == 3 and all(_num(x, 0, 4000, None) == x for x in v) and v[2] > 0}
+        return {"닫힘": shut, "열림": wide, "키": int(_num(row.get("키"), *SIZE, 44)),
+                "열림 키": int(_num(row.get("열림 키"), 60, 300, 150)), "자리": spots}
 
 
 def load(char: str, root: str = pack.PACK_DIR) -> Play | None:
