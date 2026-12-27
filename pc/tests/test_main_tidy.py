@@ -127,7 +127,7 @@ def test_pack_jobs_live_in_more_menu(app, tkroot):  # noqa: F811
 
 @pytest.mark.parametrize("chars, shown, hidden", [
     ([], "캐릭터팩 넣기", "⋯"), (["가", "나"], "⋯", "캐릭터팩 넣기"),
-    ([f"이름이 긴 캐릭터 {i}" for i in range(6)], "클로디 ▼", "이름이 긴 캐릭터 3")])
+    ([f"이름이 긴 캐릭터 {i}" for i in range(6)], "이름이 긴 캐릭터 0 ▼", "이름이 긴 캐릭터 3")])
 def test_buddy_row(app, tkroot, chars, shown, hidden):  # noqa: F811
     scr = cooldown_main.MainScreen(app, m)
     box = tk.Frame(tkroot)

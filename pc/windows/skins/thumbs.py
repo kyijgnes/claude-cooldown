@@ -8,7 +8,11 @@
 
 from __future__ import annotations
 
+import os
 import tkinter as tk
+from functools import lru_cache
+
+import cooldown_pack
 
 from .base import P
 
@@ -28,6 +32,34 @@ def _claudi(c: tk.Canvas, x: float, y: float, s: float = 2) -> None:
                            fill=P.mascot, width=0)
 
 
+@lru_cache(maxsize=16)
+def _face(path: str, _mtime: float, h: int):
+    """캐릭터 그림 첫 장을 높이 h 로 (PIL)."""
+    from PIL import Image
+
+    with Image.open(path) as im:
+        im = im.convert("RGBA")
+    im = im.crop(im.getbbox())
+    return im.resize((max(1, round(im.width * h / im.height)), h), Image.LANCZOS)
+
+
+def _who(c: tk.Canvas, x: float, y: float, s: float = 2) -> None:
+    """위젯에 서는 마스코트: 고른 캐릭터, 없으면 클로디. 자리는 클로디와 같다(발끝을 맞춘다)."""
+    name = cooldown_pack.active()
+    if name is None:
+        _claudi(c, x, y, s)
+        return
+    try:
+        from PIL import ImageTk
+
+        path = cooldown_pack.rest_clip(name).files[0]
+        img = ImageTk.PhotoImage(_face(path, os.path.getmtime(path), round(s * 5.5)), master=c)
+    except Exception:  # noqa: BLE001  깨진 그림이면 그 자리만 비운다
+        return
+    c.face = img  # 캔버스가 있는 동안 쥔다
+    c.create_image(x + 2.5 * s, y + 4 * s + 1, image=img, anchor="s")
+
+
 def _bar(c: tk.Canvas, x: float, y: float, w: float, h: float, frac: float, color: str) -> None:
     c.create_rectangle(x, y, x + w, y + h, fill=P.gauge, width=0)
     c.create_rectangle(x, y, x + w * frac, y + h, fill=color, width=0)
@@ -41,7 +73,7 @@ def _box(c: tk.Canvas, w: int, h: int, bw: int, bh: int) -> tuple[float, float]:
 
 def _card(c, w, h, one):
     x, y = _box(c, w, h, 44, 24 if one else 36)
-    _claudi(c, x + 32, y + 4)
+    _who(c, x + 32, y + 4)
     c.create_rectangle(x + 5, y + 6, x + 18, y + 8, fill=P.label, width=0)
     if one:
         _bar(c, x + 5, y + 15, 34, 4, 0.6, P.amber)
@@ -60,12 +92,12 @@ def _arc(c, w, h, one):
                      outline=P.gauge, width=3)
         c.create_arc(cx - 9, y + 9, cx + 9, y + 27, start=210, extent=-240 * frac, style="arc",
                      outline=color, width=3)
-    _claudi(c, x + (26 if one else 21), y + (15 if one else 28), 1.5)
+    _who(c, x + (26 if one else 21), y + (15 if one else 28), 1.5)
 
 
 def _table(c, w, h, one):
     x, y = _box(c, w, h, 54, 27 if one else 36)
-    _claudi(c, x + 42, y + 4)
+    _who(c, x + 42, y + 4)
     rows = ((0.6, P.amber), (0.1, P.green))
     for i, (frac, color) in enumerate(rows if one else ((0.2, P.green), *rows)):
         ry = y + 6 + i * 9
@@ -85,7 +117,7 @@ def _taskbar(c, w, h, bw):
 
 def _slim(c, w, h, one):
     x, y = _taskbar(c, w, h, 46 if one else 62)
-    _claudi(c, x + 4, y + 2)
+    _who(c, x + 4, y + 2)
     if one:
         _bar(c, x + 17, y + 4, 24, 4, 0.6, P.amber)
         return
@@ -95,7 +127,7 @@ def _slim(c, w, h, one):
 
 def _mini(c, w, h, one):
     x, y = _taskbar(c, w, h, 34)
-    _claudi(c, x + 3, y + 2)
+    _who(c, x + 3, y + 2)
     if one:
         _bar(c, x + 15, y + 4, 15, 4, 0.6, P.amber)
         return
@@ -112,6 +144,6 @@ def draw(c: tk.Canvas, key: str, w: int, h: int, one: bool = False) -> None:
     fn = _DRAW.get(key)
     if fn is None:
         x, y = _box(c, w, h, 44, 32)
-        _claudi(c, x + 4, y + 4)
+        _who(c, x + 4, y + 4)
         return
     fn(c, w, h, one)
