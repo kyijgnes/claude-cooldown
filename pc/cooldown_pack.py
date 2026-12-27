@@ -3,10 +3,11 @@
 
 그림은 저장소에 넣지 않는다. 각자 PC 의 `~/.claude_cooldown_pack/` 폴더에만 둔다
 (이 저장소는 공개이고 친구들에게 나눠주므로, 남의 그림이 실려 나가면 안 된다).
-캐릭터는 여럿 넣어 둘 수 있고, 바에는 고른 **한 명**(`active`)만 나온다. 고른 게 없으면 클로디.
+캐릭터는 여럿 넣어 둘 수 있고, 위젯에는 고른 **한 명**(`active`)만 나온다. 고른 게 없으면 첫 캐릭터,
+넣은 캐릭터가 하나도 없을 때만 클로디.
 
     ~/.claude_cooldown_pack/
-        설정.json                  {"바 캐릭터": "<이름>"}   비었거나 "클로디"면 클로디
+        설정.json                  {"바 캐릭터": "<이름>"}   비었거나 없는 이름이면 첫 캐릭터
         <캐릭터 이름>/              이름은 사용자가 정한다 (폴더 이름 = 캐릭터 이름)
             서기/ 딴짓/ 걷기/ 인사/  뛰기/ 점프/
             놀람/ 눌림/ 짜증/ 화남/ 포기/ 끌림/ 어질/ 헤롱/ 기절/ 깡충/ 빙글/ 날아감/ 헉헉/ 꽈당/
@@ -186,13 +187,12 @@ def set_setting(key: str, value, root: str = PACK_DIR) -> None:
 
 
 def active(root: str = PACK_DIR) -> str | None:
-    """바에 세울 캐릭터 이름. None 이면 클로디.
-    ★ 기본은 클로디(11-20 사용자: 설치했을 때는 원래 클로디). 사용자가 「바 캐릭터」에서 고른
-    캐릭터만 선다. 팩을 넣거나 만들어도 저절로 바뀌지 않고, 고른 캐릭터가 빠지면 클로디로 돌아간다."""
+    """위젯에 세울 캐릭터 이름. None 이면 클로디.
+    ★ 클로디는 세울 캐릭터가 하나도 없을 때만 선다(12-28 사용자). 고른 것이 없거나, 옛 설정대로
+    클로디이거나, 고른 이름이 사라졌으면 고르는 칸의 첫 캐릭터."""
+    have = characters(root)
     name = settings(root).get("바 캐릭터")
-    if not name or name == CLAUDI:
-        return None
-    return name if name in characters(root) else None
+    return name if name in have else have[0] if have else None
 
 
 def set_active(name: str | None, root: str = PACK_DIR) -> None:
@@ -1280,7 +1280,7 @@ def _last(folder: str) -> str:
 
 
 def import_pack(src: str, root: str = PACK_DIR) -> str:
-    """팩 파일을 넣는다. 넣은 캐릭터 이름(겹치면 `이름 (2)`)을 돌려준다. 바 캐릭터는 안 바꾼다."""
+    """팩 파일을 넣는다. 넣은 캐릭터 이름(겹치면 `이름 (2)`)을 돌려준다. 고른 캐릭터는 안 바꾼다."""
     import zipfile
 
     try:

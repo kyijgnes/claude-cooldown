@@ -103,6 +103,7 @@ import cooldown_play
 
 from . import carry, wins
 from .base import P, Annoy, ShakeMeter
+from .claudi import Claudi
 from .reels import Raw
 
 TICK_MS = 40
@@ -213,6 +214,24 @@ STYLE = {
 def _width(frame) -> int:
     """장면 하나의 폭. 창고의 장면은 그림을 만들지 않고 안다."""
     return frame.w if hasattr(frame, "w") else frame[0].width()
+
+
+def mascot(canvas: tk.Canvas, box: tuple[float, float, float, float], **claudi):
+    """카드·아크·표의 마스코트: 고른 캐릭터, 없으면 클로디(`claudi` 는 클로디에만 주는 값).
+    캐릭터는 상자를 안 넘고, 바 위 놀이는 안 켠다. 그림은 창고(`reels.Reels`)에 상한을 두고 쥔다."""
+    name = pack.active()
+    if name is None:
+        return Claudi(canvas, box, **claudi)
+    from .reels import Reels
+
+    b = Buddy(canvas, box, name)
+    b.fenced = True
+    b.max_w = min(b.max_w, int(box[2] - box[0]) - 2)  # 어두운 바탕의 밝은 테두리 1px 씩
+    b._reels = Reels(canvas)
+    for motion in ("놀람", "뛰기", "날아감", "헉헉", "허우적", "어질", "헤롱", "기절"):  # 누르고 끌 때 멈칫하지 않게
+        b._warm(b._pick(motion, stable=True), now=False)
+    b._warm(b._pick("끌림", stable=True), CARRY_K, now=False)
+    return b
 
 
 class Buddy:

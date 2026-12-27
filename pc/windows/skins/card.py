@@ -12,7 +12,7 @@ import tkinter as tk
 from cooldown_core import Pace, Usage, marks
 
 from .base import DueHover, KR, MARK_W, NUM, P, Skin, dot_unit, fill_w, inside, mark_x, pace_color, scoped_text, tone, z, zf
-from .claudi import Claudi
+from .buddy import mascot
 
 # 치수는 100% 기준이다. build 첫머리 `_rescale` 이 크기 배율(base.z)대로 다시 잡는다.
 _BASE = dict(
@@ -135,13 +135,13 @@ class CardSkin(Skin):
             self.head_pad, text="", bg=P.bg, fg=P.faint, font=(KR, zf(9)), padx=0
         )
         self.stamp.pack(side="right")
-        # 클로디 — 제목 옆 빈자리에서 논다. 축하 폭죽도 이 칸 안에서만 터진다.
+        # 마스코트(고른 캐릭터, 없으면 클로디) — 제목 옆 빈자리에서 논다. 축하 폭죽도 이 칸 안에서만 터진다.
         self.pet = tk.Canvas(
             self.head_pad, width=CLAUDI_W, height=CLAUDI_H, bg=P.bg,
             highlightthickness=0, bd=0,
         )
         self.pet.pack(side="left", padx=(z(6), 0))
-        self.claudi = Claudi(self.pet, (0, 0, CLAUDI_W, CLAUDI_H), leave=False, unit=dot_unit())
+        self.claudi = mascot(self.pet, (0, 0, CLAUDI_W, CLAUDI_H), leave=False, unit=dot_unit())
         self.claudi.start()
 
         self.five = None

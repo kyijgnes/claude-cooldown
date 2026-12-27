@@ -12,7 +12,7 @@ from tkinter import font as tkfont
 from cooldown_core import Usage, marks
 
 from .base import DueHover, KR, MARK_W, NUM, P, Skin, dot_unit, inside, mark_x, scoped_text, seg_fills, tone, z, zf
-from .claudi import Claudi
+from .buddy import mascot
 
 # 치수는 100% 기준이다. build 첫머리 `_rescale` 이 크기 배율(base.z)대로 다시 잡는다.
 _BASE = dict(
@@ -118,13 +118,13 @@ class TableSkin(Skin):
             self.head_pad, text="클로드 사용량", bg=P.bg, fg=P.title, font=(KR, zf(10), "bold")
         )
         self.title.pack(side="left")
-        # 클로디 — 제목 옆 빈자리에서 논다. 축하 폭죽도 이 칸 안에서만 터진다.
+        # 마스코트(고른 캐릭터, 없으면 클로디) — 제목 옆 빈자리에서 논다. 축하 폭죽도 이 칸 안에서만 터진다.
         self.pet = tk.Canvas(
             self.head_pad, width=CLAUDI_W, height=CLAUDI_H, bg=P.bg,
             highlightthickness=0, bd=0,
         )
         self.pet.pack(side="left", padx=(z(10), 0))
-        self.claudi = Claudi(self.pet, (0, 0, CLAUDI_W, CLAUDI_H), leave=False, unit=dot_unit())
+        self.claudi = mascot(self.pet, (0, 0, CLAUDI_W, CLAUDI_H), leave=False, unit=dot_unit())
         self.stamp = tk.Label(self.head_pad, text="", bg=P.bg, fg=P.faint, font=(KR, zf(9)))
         self.stamp.pack(side="right")
         self.claudi.start()

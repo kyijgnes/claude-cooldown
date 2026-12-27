@@ -15,7 +15,7 @@ import tkinter.font as tkfont
 from cooldown_core import Usage, marks
 
 from .base import DueHover, KR, NUM, P, Skin, dot_unit, scoped_text, tone, z, zf
-from .claudi import Claudi
+from .buddy import mascot
 
 try:
     from PIL import Image, ImageDraw, ImageTk
@@ -297,9 +297,9 @@ class ArcSkin(Skin):
             font=F_SMALL, state="hidden",
         )
 
-        # 클로디 — 두 링 사이 빈 틈(게이지가 하나면 그 오른쪽)에서 논다(집은 좁아도 **축하 폭죽은 위젯 전체**에).
+        # 마스코트(고른 캐릭터, 없으면 클로디) — 두 링 사이 빈 틈(게이지가 하나면 그 오른쪽)에서 논다(집은 좁아도 **축하 폭죽은 위젯 전체**에).
         # 맨 마지막에 켠다: 매 프레임 다시 그리므로 늘 링 위에 온다.
-        self.claudi = Claudi(
+        self.claudi = mascot(
             c, (gap[0] + z(2), CY - z(28), gap[1] - z(2), CY + z(28)),
             party=(MARGIN, z(10), self.width - MARGIN, Y_LINE - z(10)), leave=False,
             unit=dot_unit(),
