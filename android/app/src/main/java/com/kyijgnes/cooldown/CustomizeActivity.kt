@@ -113,6 +113,7 @@ class CustomizeActivity : Activity() {
     override fun onPause() {
         super.onPause()
         handler.removeCallbacks(ticker)
+        mascot.buddy?.letGo()              // 안 보이는 동안 펼친 그림을 안 쥔다
     }
 
     // ---------------------------------------------------------------- 값 바꾸기
