@@ -17,12 +17,14 @@
                                         남아 있어도 안 읽는다(지우지 않는다).
                                         먹기는 11-22 에 상호작용으로 되살렸다)
             설정.json              {"보는 쪽": "오른쪽"}  그림 속 캐릭터가 보는 쪽
+            놀이/                  놀이.json 과 물건·장면 그림 (`cooldown_play` 가 읽는다. 없어도 된다)
+            차림/<차림 이름>/<동작>/  차림을 입은 그림. 같은 폴더 구조의 작은 팩(`layer`)
 
 - 동작 폴더마다 그림(png·gif·webp, 움직이는 것도 됨)을 넣는다. 그 동작을 할 때 후보 하나를 골라 튼다.
   후보 수 한도는 동작마다 다르다(`LIMITS`: 상호작용 1 · 평소·자리비움 16 · 잠 8 · 나머지 4).
   한도보다 많이 든 폴더는 앞에서부터 한도만큼만 쓴다(나머지는 지우지 않고 둔다).
 - 동작 폴더의 `움직임.json`(있으면)이 고정 그림에 효과를 주고 여러 장을 한 후보로 잇는다(`motion_meta`).
-      {"그림": {"<파일명>": {"효과": "통통", "세기": 2}},
+      {"그림": {"<파일명>": {"효과": "통통", "세기": 2, "보는 쪽": "왼쪽"}},
        "이어 붙이기": [{"이름": "..", "그림": ["a.png", "b.png"], "간격": 0.3, "효과": "없음"}],
        "다음": {"<파일명>": ["<평소 동작>/<파일명>", ...]}}
   「다음」은 평소 동작에서 이 그림 다음에 자연스러운 그림들이다(`next_clips`, 대개 `NEXT_RATE` 로 따른다).
@@ -148,6 +150,10 @@ RESET_DROP = 30.0  # 주인공 한도가 이만큼 넘게 한꺼번에 내려가
 BAD_NAME = set('\\/:*?"<>|')
 
 
+OUTFITS = "차림"  # 캐릭터 폴더 안에서 차림들이 든 폴더
+FACES = ("왼쪽", "오른쪽", "정면")  # 그림마다 보는 쪽. 정면은 좌우를 안 뒤집는다
+
+
 # ---------------------------------------------------------------- 설정 파일
 def _read_json(path: str) -> dict:
     try:
@@ -197,7 +203,28 @@ def faces_right(char: str, root: str = PACK_DIR) -> bool:
     return char_settings(char, root).get("보는 쪽", "오른쪽") != "왼쪽"
 
 
+def face_word(v) -> str:
+    return v if isinstance(v, str) and v in FACES else ""
+
+
+def flips(clip, going_right: bool, char_right: bool) -> bool:
+    """그 그림을 좌우로 뒤집어야 하나. 그림에 보는 쪽이 안 적혔으면 캐릭터 설정(`faces_right`)을 따른다."""
+    if clip is not None and clip.faces == "정면":
+        return False
+    right = char_right if clip is None or not clip.faces else clip.faces == "오른쪽"
+    return going_right != right
+
+
 # ---------------------------------------------------------------- 캐릭터·그림 찾기
+def _body(char: str, layer: str = "") -> str:
+    """그림을 찾을 폴더(팩 폴더에서의 자리). `layer` 가 있으면 그 차림 폴더이고 맨몸으로 안 내려간다."""
+    return os.path.join(char, OUTFITS, layer) if layer else char
+
+
+def any_clip(char: str, root: str = PACK_DIR, layer: str = "") -> bool:
+    return any(clips(char, m, root, layer) for m in MOTIONS)
+
+
 def all_characters(root: str = PACK_DIR) -> list[str]:
     """그림이 없어도 폴더가 있는 캐릭터까지 (팩 넣기·내보내기가 쓴다)."""
     if not os.path.isdir(root):
@@ -232,9 +259,9 @@ def present(root: str = PACK_DIR) -> bool:
     return bool(characters(root))
 
 
-def clips(char: str, motion: str, root: str = PACK_DIR) -> list[str]:
-    """그 캐릭터·동작 폴더에 바로 들어 있는 그림 파일들 (이름 순)."""
-    folder = os.path.join(root, char, motion)
+def clips(char: str, motion: str, root: str = PACK_DIR, layer: str = "") -> list[str]:
+    """그 캐릭터(의 차림)·동작 폴더에 바로 들어 있는 그림 파일들 (이름 순)."""
+    folder = os.path.join(root, _body(char, layer), motion)
     if not os.path.isdir(folder):
         return []
     return sorted(p for p in glob.glob(os.path.join(folder, "*")) if p.lower().endswith(EXTS))
@@ -271,17 +298,21 @@ GAP_MIN, GAP_MAX = 0.1, 1.0
 
 
 class Clip(tuple):
-    """후보 하나: (key, files, effect, power, gap). key 는 캐시·같은 것 피하기에 쓰는 이름."""
+    """후보 하나: (key, files, effect, power, gap, faces, still). key 는 캐시·같은 것 피하기에 쓰는 이름.
+    faces 는 그림이 보는 쪽(`FACES`, 빈 값이면 캐릭터 설정), still 이면 움직이는 그림도 첫 장만 쓴다."""
     __slots__ = ()
 
-    def __new__(cls, key: str, files: tuple, effect: str = "없음", power: int = 2, gap: float = 0.3):
-        return super().__new__(cls, (key, tuple(files), effect, power, gap))
+    def __new__(cls, key: str, files: tuple, effect: str = "없음", power: int = 2, gap: float = 0.3,
+                faces: str = "", still: bool = False):
+        return super().__new__(cls, (key, tuple(files), effect, power, gap, faces, still))
 
     key = property(lambda s: s[0])
     files = property(lambda s: s[1])
     effect = property(lambda s: s[2])
     power = property(lambda s: s[3])
     gap = property(lambda s: s[4])
+    faces = property(lambda s: s[5])
+    still = property(lambda s: s[6])
 
 
 def _fx(v) -> str | None:
@@ -326,7 +357,11 @@ def clean_meta(got) -> dict:
             if not isinstance(name, str) or clean_name(name) != name or not name.lower().endswith(EXTS):
                 continue
             conf = conf if isinstance(conf, dict) else {}
-            out["그림"][name] = {"효과": _fx(conf.get("효과")) or "없음", "세기": _power(conf.get("세기"))}
+            face = face_word(conf.get("보는 쪽"))
+            row = {"효과": _fx(conf.get("효과")) or "없음", "세기": _power(conf.get("세기"))}
+            if face and "효과" not in conf:
+                row = {}  # 보는 쪽만 적은 그림은 동작의 기본 효과를 그대로 받는다
+            out["그림"][name] = {**row, "보는 쪽": face} if face else row
     groups = got.get("이어 붙이기")
     if isinstance(groups, list):
         for i, g in enumerate(groups):
@@ -345,9 +380,9 @@ def clean_meta(got) -> dict:
     return out
 
 
-def motion_meta(char: str, motion: str, root: str = PACK_DIR) -> dict:
+def motion_meta(char: str, motion: str, root: str = PACK_DIR, layer: str = "") -> dict:
     """그 동작 폴더의 움직임.json (걸러 낸 것). 없거나 깨졌으면 빈 약속."""
-    return clean_meta(_read_json(os.path.join(root, char, motion, META)))
+    return clean_meta(_read_json(os.path.join(root, _body(char, layer), motion, META)))
 
 
 def plan_clips(names: list[str], meta: dict, motion: str, folder: str = "") -> list[Clip]:
@@ -355,29 +390,32 @@ def plan_clips(names: list[str], meta: dict, motion: str, folder: str = "") -> l
     have = set(names)
     out = []
     grouped = set()
+    pics = meta["그림"]
     for i, g in enumerate(meta["이어 붙이기"]):
         files = [f for f in g["그림"] if f in have]
         grouped.update(g["그림"])
         if files:
             out.append(Clip(f"{folder}|{i}|{g['이름']}", [os.path.join(folder, f) for f in files],
-                            g["효과"], g["세기"], g["간격"]))
+                            g["효과"], g["세기"], g["간격"], pics.get(files[0], {}).get("보는 쪽", "")))
     singles = []
     for n in names:
-        conf = meta["그림"].get(n)
-        if conf is None and n in grouped:
+        conf = pics.get(n, {})
+        if "효과" not in conf and n in grouped:
             continue  # 묶음에만 쓰인 그림
-        fx, power = (conf["효과"], conf["세기"]) if conf else DEFAULT_FX.get(motion, ("없음", 2))
-        singles.append(Clip(os.path.join(folder, n), [os.path.join(folder, n)], fx, power))
+        fx, power = (conf["효과"], conf["세기"]) if "효과" in conf else DEFAULT_FX.get(motion, ("없음", 2))
+        singles.append(Clip(os.path.join(folder, n), [os.path.join(folder, n)], fx, power,
+                            faces=conf.get("보는 쪽", "")))
     return singles + out
 
 
-def candidates(char: str, motion: str, root: str = PACK_DIR) -> list[Clip]:
+def candidates(char: str, motion: str, root: str = PACK_DIR, layer: str = "") -> list[Clip]:
     """그 동작의 후보들 (그림 하나 또는 이어 붙이기 묶음 하나가 후보 하나). 한도까지만."""
-    files = clips(char, motion, root)
+    files = clips(char, motion, root, layer)
     if not files:
         return []
     folder = os.path.dirname(files[0])
-    got = plan_clips([os.path.basename(p) for p in files], motion_meta(char, motion, root), motion, folder)
+    got = plan_clips([os.path.basename(p) for p in files], motion_meta(char, motion, root, layer), motion,
+                     folder)
     return got[:limit(motion)]
 
 
@@ -385,27 +423,30 @@ def limit(motion: str) -> int:
     return LIMITS.get(motion, 2)
 
 
-def own(char: str, motion: str, root: str = PACK_DIR) -> bool:
+def own(char: str, motion: str, root: str = PACK_DIR, layer: str = "") -> bool:
     """그 동작 그림을 제 것으로 갖고 있나 (빌리지 않고)."""
-    return bool(clips(char, motion, root))
+    return bool(clips(char, motion, root, layer))
 
 
-def borrowed(clip: Clip, motion: str) -> Clip:
+def borrowed(clip: Clip, motion: str, still: bool = False) -> Clip:
     """빌려 온 후보에 빌린 동작의 기본 효과를 준다(기절 그림이 없어 서기를 빌려도 헤롱헤롱).
-    key 에 동작을 붙여 제 것과 캐시가 안 겹치게 한다. 움직이는 그림은 효과가 원래 안 먹는다."""
+    key 에 동작을 붙여 제 것과 캐시가 안 겹치게 한다. 움직이는 그림은 효과가 원래 안 먹는데,
+    `still`(차림)이면 첫 장만 뽑아 효과를 준다: 서기 하나뿐인 차림도 끌림·기절·잠이 다르게 보인다."""
     fx, power = DEFAULT_FX.get(motion, ("없음", 2))
-    return Clip(f"{motion}<{clip.key}", clip.files, fx, power, clip.gap)
+    return Clip(f"{motion}<{clip.key}", clip.files, fx, power, clip.gap, clip.faces, still)
 
 
-def pick_clip(char: str, motion: str, root: str = PACK_DIR, avoid=(), stable: bool = False) -> Clip | None:
+def pick_clip(char: str, motion: str, root: str = PACK_DIR, avoid=(), stable: bool = False,
+              layer: str = "") -> Clip | None:
     """동작 하나에 틀 후보 하나. 없으면 빌려 오고(FALLBACK), 그래도 없으면 아무 그림이나.
     `avoid` 는 최근에 튼 것들의 key — 남는 게 있으면 그것들을 피한다(평소 동작이 잇달아 같지 않게).
-    `stable` 이면 늘 첫 후보 (상호작용: 빌려 온 동작에 그림이 여럿이어도 같은 반응)."""
+    `stable` 이면 늘 첫 후보 (상호작용: 빌려 온 동작에 그림이 여럿이어도 같은 반응).
+    `layer`(차림 이름)를 주면 그 차림 폴더 안에서만 찾고 빌린다. 맨몸 그림은 절대 안 나온다."""
     for m in (motion, *FALLBACK.get(motion, ()), *MOTIONS):
-        found = candidates(char, m, root)
+        found = candidates(char, m, root, layer)
         if found:
             if m != motion:
-                found = [borrowed(c, motion) for c in found]
+                found = [borrowed(c, motion, still=bool(layer)) for c in found]
             if stable:
                 return found[0]
             rest = [c for c in found if c.key not in avoid]
@@ -413,13 +454,13 @@ def pick_clip(char: str, motion: str, root: str = PACK_DIR, avoid=(), stable: bo
     return None
 
 
-def rest_clip(char: str, root: str = PACK_DIR) -> Clip | None:
+def rest_clip(char: str, root: str = PACK_DIR, layer: str = "") -> Clip | None:
     """평소 그림 사이에 잠깐 쉬는 서기 한 장 (늘 같은 것: 서기 첫 후보. 없으면 빌린 것)."""
-    found = candidates(char, "서기", root)
-    return found[0] if found else pick_clip(char, "서기", root)
+    found = candidates(char, "서기", root, layer)
+    return found[0] if found else pick_clip(char, "서기", root, layer=layer)
 
 
-def next_clips(char: str, clip: Clip, root: str = PACK_DIR) -> list[tuple[str, Clip]]:
+def next_clips(char: str, clip: Clip, root: str = PACK_DIR, layer: str = "") -> list[tuple[str, Clip]]:
     """이 평소 그림 다음에 자연스러운 그림들 [(동작, 후보)] (그 폴더 움직임.json 의 「다음」).
     묶음은 첫 장 이름으로 찾는다. 없는 동작·없는 파일·한도 밖 후보는 빼고 낸다."""
     if not clip or not clip.files:
@@ -432,7 +473,7 @@ def next_clips(char: str, clip: Clip, root: str = PACK_DIR) -> list[tuple[str, C
     out = []
     for t in targets:
         m, f = t.split("/")
-        for c in candidates(char, m, root):
+        for c in candidates(char, m, root, layer):
             if os.path.basename(c.files[0]) == f:
                 out.append((m, c))
                 break
@@ -884,6 +925,8 @@ def clip_frames(clip: Clip, work_h: int = 140):
     _RISEN.pop(clip.key, None)
     if len(clip.files) == 1:
         raw = read_frames(clip.files[0])
+        if clip.still:
+            raw = raw[:1]
         # 움직이는 그림은 효과를 안 준다. 단 꽈당이 빌린 움직이는 그림(놀람 등)은 첫 장을 쓰러뜨리고,
         # 버둥(날아감)은 장면마다 덧입힌다
         if len(raw) > 1 and clip.effect == "버둥":
@@ -940,15 +983,22 @@ def _forget(meta: dict, names: set) -> dict:
 #     팩.json                {"형식": 1, "캐릭터": "<이름>"}
 #     <이름>/설정.json        캐릭터 설정 (보는 쪽 등)
 #     <이름>/<동작>/<그림>    동작 폴더마다 그림
+#     <이름>/놀이/놀이.json · <이름>/놀이/{물건,장면}/<그림>            놀이 자료 (있으면)
+#     <이름>/차림/<차림>/<동작>/<그림> · <이름>/차림/<차림>/장면/<그림>   차림 (있으면)
 # ★ 남이 만든 파일을 받는 길이라 넣을 때 다 의심한다: 경로 탈출(`..`·절대경로·드라이브)·
 #   그림 아닌 파일·한도(캐릭터 수·동작당 장수)·지나치게 큰 파일. 하나라도 걸리면 통째로 거절하고
 #   팩 폴더에는 아무것도 안 남긴다(임시 폴더 `_넣는 중…` 에 풀어 다 맞으면 이름만 바꿔 옮긴다).
 PACK_SUFFIX = ".캐릭터팩.zip"
 PACK_FORMAT = 1
 PACK_MANIFEST = "팩.json"
-PACK_MAX_FILE = 20 * 1024 * 1024  # 팩 파일 자체
+PACK_MAX_FILE = 60 * 1024 * 1024  # 팩 파일 자체 (놀이·차림 그림까지 든 팩)
 PACK_MAX_CLIP = 8 * 1024 * 1024  # 풀었을 때 그림 한 장
-PACK_MAX_TOTAL = 60 * 1024 * 1024  # 풀었을 때 전부
+PACK_MAX_TOTAL = 120 * 1024 * 1024  # 풀었을 때 전부
+PLAY = "놀이"
+PLAY_JSON = "놀이.json"
+SCENES, THINGS = "장면", "물건"  # 동작이 아닌 그림 폴더 (평소에는 안 나온다)
+MAX_SCENES = 256   # 장면·물건 폴더 하나에 둘 그림 수
+MAX_OUTFITS = 32
 PACK_SKIP = {"thumbs.db", "desktop.ini", ".ds_store"}  # 탐색기가 저절로 만드는 것
 
 
@@ -986,22 +1036,57 @@ def export_pack(char: str, dest: str, root: str = PACK_DIR) -> str:
         conf = char_settings(char, root)
         if conf:
             z.writestr(f"{char}/설정.json", json.dumps(conf, ensure_ascii=False, indent=1))
-        for m in MOTIONS:
-            for p in clips(char, m, root):
-                z.write(p, f"{char}/{m}/{os.path.basename(p)}")
-            meta = motion_meta(char, m, root)
-            if clips(char, m, root) and not meta_empty(meta):
-                z.writestr(f"{char}/{m}/{META}", json.dumps(meta, ensure_ascii=False, indent=1))
+        layers = outfit_names(char, root)
+        for layer in ("", *layers):
+            home = f"{char}/{OUTFITS}/{layer}" if layer else char
+            for m in MOTIONS:
+                for p in clips(char, m, root, layer):
+                    z.write(p, f"{home}/{m}/{os.path.basename(p)}")
+                meta = motion_meta(char, m, root, layer)
+                if clips(char, m, root, layer) and not meta_empty(meta):
+                    z.writestr(f"{home}/{m}/{META}", json.dumps(meta, ensure_ascii=False, indent=1))
+            if layer:
+                for p in clips(char, SCENES, root, layer):
+                    z.write(p, f"{home}/{SCENES}/{os.path.basename(p)}")
+        data = _read_json(os.path.join(root, char, PLAY, PLAY_JSON))
+        if data:
+            z.writestr(f"{char}/{PLAY}/{PLAY_JSON}", json.dumps(data, ensure_ascii=False, indent=1))
+            for sub in (THINGS, SCENES):
+                for p in clips(os.path.join(char, PLAY), sub, root):
+                    z.write(p, f"{char}/{PLAY}/{sub}/{os.path.basename(p)}")
     os.replace(tmp, dest)
     return dest
 
 
+def outfit_names(char: str, root: str = PACK_DIR) -> list[str]:
+    """그 캐릭터의 차림 폴더 이름들 (동작 그림이 하나라도 있는 것)."""
+    folder = os.path.join(root, char, OUTFITS)
+    if not os.path.isdir(folder):
+        return []
+    return [n for n in sorted(os.listdir(folder)) if not n.startswith(("_", ".")) and any_clip(char, root, n)]
+
+
 PACK_MAX_META = 64 * 1024  # 움직임.json 한 개
+PACK_MAX_PLAY = 1024 * 1024  # 놀이.json
 
 
-def _pack_plan(z) -> tuple[str, dict, list, dict]:
-    """zip 을 훑어 (캐릭터 이름, 캐릭터 설정, [(zip 안 이름, 동작, 파일 이름)], {동작: 움직임}) 를 낸다.
-    후보 수는 움직임.json 까지 보고 센다(묶음은 하나). 틀리면 PackError."""
+def _pack_folder(parts: list[str]) -> str | None:
+    """캐릭터 폴더 아래 폴더 이름들 → 넣을 자리. 이 앱이 모르는 동작이면 None, 모양이 틀리면 PackError."""
+    if len(parts) == 1:
+        return parts[0] if parts[0] in MOTIONS else None
+    if len(parts) == 2 and parts[0] == PLAY:
+        return "/".join(parts) if parts[1] in (THINGS, SCENES) else None
+    if len(parts) == 3 and parts[0] == OUTFITS:
+        if not parts[1] or clean_name(parts[1]) != parts[1] or parts[1].startswith("_"):
+            raise PackError("차림 이름이 잘못됨")
+        return "/".join(parts) if parts[2] in MOTIONS or parts[2] == SCENES else None
+    raise PackError("팩 안에 모르는 파일")
+
+
+def _pack_plan(z) -> tuple[str, dict, list, dict, dict]:
+    """zip 을 훑어 (캐릭터 이름, 캐릭터 설정, [(zip 안 이름, 폴더, 파일 이름)], {폴더: 움직임}, 놀이 자료) 를 낸다.
+    폴더는 `서기`·`차림/<이름>/서기`·`놀이/물건` 꼴. 후보 수는 움직임.json 까지 보고 센다(묶음은 하나).
+    틀리면 PackError."""
     try:
         meta = json.loads(z.read(PACK_MANIFEST).decode("utf-8-sig"))
     except KeyError:
@@ -1015,7 +1100,7 @@ def _pack_plan(z) -> tuple[str, dict, list, dict]:
     name = clean_name(str(meta.get("캐릭터") or ""))
     if not name or name.startswith("_"):
         raise PackError("캐릭터 이름이 잘못됨")
-    conf, files, total = {}, [], 0
+    conf, files, total, play = {}, [], 0, {}
     per_motion: dict[str, list] = {}
     metas: dict[str, dict] = {}
     for info in z.infolist():
@@ -1041,9 +1126,19 @@ def _pack_plan(z) -> tuple[str, dict, list, dict]:
                 raise PackError("캐릭터 설정이 깨짐") from None
             conf = {k: v for k, v in got.items() if isinstance(k, str)} if isinstance(got, dict) else {}
             continue
-        if len(parts) != 3 or not parts[2]:
+        if len(parts) == 3 and parts[1:] == [PLAY, PLAY_JSON]:
+            if info.file_size > PACK_MAX_PLAY:
+                raise PackError("놀이 설정이 너무 큼")
+            try:
+                got = json.loads(z.read(info).decode("utf-8-sig"))
+                json.dumps(got, ensure_ascii=False).encode()  # 적을 수 없는 글자가 들었으면 여기서 걸린다
+            except (ValueError, RecursionError):
+                raise PackError("놀이 설정이 깨짐") from None
+            play = got if isinstance(got, dict) else {}
+            continue
+        if len(parts) < 3 or not parts[-1]:
             raise PackError("팩 안에 모르는 파일")
-        _top, motion, fname = parts
+        motion, fname = _pack_folder(parts[1:-1]), parts[-1]
         if fname == META:
             if info.file_size > PACK_MAX_META:
                 raise PackError("움직임 설정이 너무 큼")
@@ -1051,32 +1146,40 @@ def _pack_plan(z) -> tuple[str, dict, list, dict]:
                 got = json.loads(z.read(info).decode("utf-8-sig"))
             except ValueError:
                 raise PackError("움직임 설정이 깨짐") from None
-            if motion in MOTIONS:
+            if motion and _last(motion) in MOTIONS:
                 metas[motion] = clean_meta(got)
             continue
         if not fname.lower().endswith(EXTS) or clean_name(fname) != fname:
             raise PackError("그림이 아닌 파일이 든 팩")
-        if motion not in MOTIONS:
+        if motion is None:
             continue  # 더 새 버전의 동작(이 앱은 모르는 것)은 건너뛴다
         per_motion.setdefault(motion, []).append(fname)
-        if len(per_motion[motion]) > MAX_FILES_PER_MOTION:
-            raise PackError(f"{motion} 그림이 {MAX_FILES_PER_MOTION}장 넘음")
+        most = MAX_FILES_PER_MOTION if _last(motion) in MOTIONS else MAX_SCENES
+        if len(per_motion[motion]) > most:
+            raise PackError(f"{motion} 그림이 {most}장 넘음")
         files.append((info, motion, fname))
-    if not files:
+    if not any(m in MOTIONS for m in per_motion):
         raise PackError("그림 없는 팩")
+    if len({m.split("/")[1] for m in per_motion if m.startswith(OUTFITS + "/")}) > MAX_OUTFITS:
+        raise PackError(f"차림이 {MAX_OUTFITS}벌 넘음")
     empty = clean_meta({})
     for motion, names in per_motion.items():
-        meta = metas.get(motion, empty)
-        if len(plan_clips(sorted(names), meta, motion)) > limit(motion):
-            raise PackError(f"{motion} 후보가 {limit(motion)}개 넘음")
+        last = _last(motion)
+        if last in MOTIONS and len(plan_clips(sorted(names), metas.get(motion, empty), last)) > limit(last):
+            raise PackError(f"{motion} 후보가 {limit(last)}개 넘음")
     # 그림이 없는 동작의 움직임.json 은 버리고, 남은 것은 그 폴더 그림 이름만 남긴다
     metas = {m: _forget(meta, (_named(meta) | set(meta["다음"])) - set(per_motion[m]))
              for m, meta in metas.items() if m in per_motion}
     have = {f"{m}/{f}" for m, names in per_motion.items() for f in names}
-    for meta in metas.values():  # 「다음」은 팩 안에 있는 그림만 가리키게
-        nxt = {k: [t for t in v if t in have] for k, v in meta["다음"].items()}
+    for m, meta in metas.items():  # 「다음」은 팩 안(차림이면 그 차림 안)에 있는 그림만 가리키게
+        home = m[:-len(_last(m))]
+        nxt = {k: [t for t in v if home + t in have] for k, v in meta["다음"].items()}
         meta["다음"] = {k: v for k, v in nxt.items() if v}
-    return name, conf, files, metas
+    return name, conf, files, metas, play
+
+
+def _last(folder: str) -> str:
+    return folder.rsplit("/", 1)[-1]
 
 
 def import_pack(src: str, root: str = PACK_DIR) -> str:
@@ -1092,14 +1195,14 @@ def import_pack(src: str, root: str = PACK_DIR) -> str:
     except zipfile.BadZipFile:
         raise PackError("캐릭터팩 파일이 아님") from None
     with z:
-        name, conf, files, metas = _pack_plan(z)
+        name, conf, files, metas, play = _pack_plan(z)
         if len(all_characters(root)) >= MAX_CHARS:
             raise PackError(f"캐릭터는 {MAX_CHARS}명까지 · 하나 빼고 넣기")
         os.makedirs(root, exist_ok=True)
         tmp = os.path.join(root, f"_넣는 중 {os.getpid()} {time.time_ns()}")
         try:
             for info, motion, fname in files:
-                folder = os.path.join(tmp, motion)
+                folder = os.path.join(tmp, *motion.split("/"))
                 os.makedirs(folder, exist_ok=True)
                 out = os.path.join(folder, fname)
                 left = PACK_MAX_CLIP
@@ -1121,7 +1224,9 @@ def import_pack(src: str, root: str = PACK_DIR) -> str:
                 _write_json(os.path.join(tmp, "설정.json"), conf)
             for motion, meta in metas.items():
                 if not meta_empty(meta):
-                    _write_json(os.path.join(tmp, motion, META), meta)
+                    _write_json(os.path.join(tmp, *motion.split("/"), META), meta)
+            if play:
+                _write_json(os.path.join(tmp, PLAY, PLAY_JSON), play)
             final = free_name(name, root)
             os.rename(tmp, os.path.join(root, final))
             return final
