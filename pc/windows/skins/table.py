@@ -11,7 +11,7 @@ from tkinter import font as tkfont
 
 from cooldown_core import Usage, marks
 
-from .base import KR, MARK_W, NUM, P, Skin, dot_unit, inside, mark_x, scoped_text, seg_fills, tone, z, zf
+from .base import DueHover, KR, MARK_W, NUM, P, Skin, dot_unit, inside, mark_x, scoped_text, seg_fills, tone, z, zf
 from .claudi import Claudi
 
 # 치수는 100% 기준이다. build 첫머리 `_rescale` 이 크기 배율(base.z)대로 다시 잡는다.
@@ -56,6 +56,7 @@ class Row:
             body, width=GAUGE_W, height=GAUGE_H, bg=P.bg, highlightthickness=0, bd=0
         )
         self.bar.grid(row=r, column=2, sticky="w", padx=(z(10), 0), pady=ROW_PAD)
+        self.hover = DueHover(self.bar)
 
         self.left = tk.Label(body, text="", bg=P.bg, fg=P.faint, font=(KR, zf(8)), anchor="e")
         self.left.grid(row=r, column=3, sticky="e", pady=ROW_PAD)
@@ -80,9 +81,12 @@ class Row:
             if w > 0:
                 self.bar.create_rectangle(x0, 0, x0 + w, GAUGE_H, fill=color, width=0)
         # '지금쯤' 눈금 — 칸 사이 틈에 떨어져도 보이게 맨 위에 대비색으로 긋는다
-        if due is not None:
+        if due is None:
+            self.hover.drop("due")
+        else:
             x = mark_x(due, GAUGE_W)
             self.bar.create_rectangle(x, 0, x + MARK_W, GAUGE_H, fill=P.title, width=0)
+            self.hover.mark("due", x, 0, GAUGE_H, due)
 
     def clear(self) -> None:
         """줄 자리는 그대로 두고 안만 비운다 — 해당 한도가 아예 없을 때."""
@@ -90,6 +94,7 @@ class Row:
         self.pct.config(text="")
         self.left.config(text="")
         self.bar.delete("all")
+        self.hover.drop("due")
 
 
 class TableSkin(Skin):

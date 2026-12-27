@@ -14,7 +14,7 @@ import tkinter.font as tkfont
 
 from cooldown_core import Usage, marks
 
-from .base import KR, NUM, P, Skin, dot_unit, scoped_text, tone, z, zf
+from .base import DueHover, KR, NUM, P, Skin, dot_unit, scoped_text, tone, z, zf
 from .claudi import Claudi
 
 try:
@@ -120,6 +120,14 @@ def _ring(pct: float | None, due: float | None = None):
     return ImageTk.PhotoImage(img.resize((size, size), RESAMPLE))
 
 
+def _mark_ends(cx: float, due: float) -> tuple[float, float, float, float]:
+    """가운데가 (cx, CY) 인 링에서 적정선 눈금의 안쪽 끝과 바깥 끝."""
+    a = math.radians(_angle(due))
+    r0, r1 = R_MID - W_ARC / 2 - z(1), R_MID + W_ARC / 2 + z(1)
+    return (cx + r0 * math.cos(a), CY + r0 * math.sin(a),
+            cx + r1 * math.cos(a), CY + r1 * math.sin(a))
+
+
 def _band(w: int, h: int, radius: int, fill: str, outline: str):
     img = Image.new("RGB", (w * SS, h * SS), P.bg)
     d = ImageDraw.Draw(img)
@@ -137,8 +145,9 @@ def _band(w: int, h: int, radius: int, fill: str, outline: str):
 class Gauge:
     """도넛 한 개 — 링 / 큰 숫자 / 이름 / 남은 시간."""
 
-    def __init__(self, canvas: tk.Canvas, cx: int, label: str, fonts):
+    def __init__(self, canvas: tk.Canvas, cx: int, label: str, fonts, hover: DueHover):
         self.c = canvas
+        self.hover = hover
         self.cx = cx
         self.f_num, self.f_sig = fonts
         self.image = None  # PhotoImage 는 붙들어 두지 않으면 GC 로 사라진다
@@ -176,6 +185,10 @@ class Gauge:
     def set(self, pct: float | None, left: str, due: float | None = None) -> None:
         color = tone(pct)
         self._ring(pct, color, due)
+        if due is None:
+            self.hover.drop(self)
+        else:
+            self.hover.cross(self, *_mark_ends(self.cx, due), due)
         self._percent(pct, color)
         self.c.itemconfigure(
             self.left, text=left, fill=P.sub if pct is not None else P.faint
@@ -195,13 +208,7 @@ class Gauge:
         if due is None:
             self.c.itemconfigure(self.mark, state="hidden")
         else:
-            a = math.radians(_angle(due))
-            r0, r1 = R_MID - W_ARC / 2 - 1, R_MID + W_ARC / 2 + 1
-            self.c.coords(
-                self.mark,
-                self.cx + r0 * math.cos(a), CY + r0 * math.sin(a),
-                self.cx + r1 * math.cos(a), CY + r1 * math.sin(a),
-            )
+            self.c.coords(self.mark, *_mark_ends(self.cx, due))
             self.c.itemconfigure(self.mark, state="normal")
         if pct is None or pct <= 0:
             self.c.itemconfigure(self.arc, state="hidden")
@@ -247,15 +254,16 @@ class ArcSkin(Skin):
 
         mid = self.width // 2
         fonts = (self.f_num, self.f_sig)
+        hover = DueHover(c)
         if self.no_five:  # 게이지 하나와 클로디를 나란히 가운데에
             week_x = MARGIN + R_OUT + z(10)
             self.five = None
             gap = week_x + R_OUT + z(6), self.width - MARGIN - z(4)
         else:
             week_x = mid + GAP_X
-            self.five = Gauge(c, mid - GAP_X, "5시간", fonts)
+            self.five = Gauge(c, mid - GAP_X, "5시간", fonts, hover)
             gap = mid - GAP_X + R_OUT, mid + GAP_X - R_OUT  # 링 사이 빈 가로 범위
-        self.week = Gauge(c, week_x, "주간", fonts)
+        self.week = Gauge(c, week_x, "주간", fonts, hover)
 
         x0, x1 = MARGIN, self.width - MARGIN
         self.line = c.create_line(x0, Y_LINE, x1, Y_LINE, fill=P.line)

@@ -42,6 +42,7 @@ from tkinter import font as tkfont
 from cooldown_core import Usage, marks
 
 from .base import (
+    DueHover,
     KR,
     MARK_W,
     NUM,
@@ -231,6 +232,7 @@ class Cell:
         self.mark = self.c.create_rectangle(
             0, 0, 0, 0, fill=P.title, width=0, state="hidden"
         )
+        self.hover, self.hover_y1 = skin.due_hover, skin.h  # 게이지 밑 빈 자리까지 봐준다 (화면 맨 아래)
 
     def set(self, pct: float | None, left: str, due: float | None = None) -> None:
         color = tone(pct)
@@ -259,10 +261,12 @@ class Cell:
 
         if due is None:
             self.c.itemconfigure(self.mark, state="hidden")
+            self.hover.drop(self)
         else:
             x = self.x + mark_x(due, self.w)
             self.c.coords(self.mark, x, self.mark_y0, x + MARK_W, self.mark_y1)
             self.c.itemconfigure(self.mark, state="normal", fill=P.title)
+            self.hover.mark(self, x, self.mark_y0 - 2, self.hover_y1, due)
 
 
 # ---------------------------------------------------------------- 스킨
@@ -415,6 +419,7 @@ class SlimSkin(Skin):
             highlightthickness=0, bd=0,
         )
         self.c.pack(fill="both", expand=True)
+        self.due_hover = DueHover(self.c, clear_window=True)
 
         self.accent = self.c.create_rectangle(0, 0, ACC, self.h, fill=P.track, width=0)
 
