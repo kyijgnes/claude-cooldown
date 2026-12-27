@@ -80,6 +80,7 @@ CHAR_SHIFT = 1 / 6
 SLOT_GAP = 2      # 제 자리가 있는 캐릭터와 글자 칸 사이 (넓은 바)
 MIN_LEFT = 12     # 글자 칸과 자리를 나눠 쓰는 캐릭터는 주간 칸 끝에서 이만큼 떨어져 논다 (걷는 그림이 남은 시간을 안 덮게)
 EDGE_R = 2
+STRETCH = PAD_R - EDGE_R  # 글자가 칸을 이만큼까지 넘치면 훑지 않고 칸을 잠깐 넓힌다 (`Fable 100%`·`불러오는 중`). 바 폭은 그대로
 MIN_SLOT = 52  # 번갈아 칸이 아무리 좁아도 이만큼은 준다 (그 아래는 훑어도 못 읽는다)
 MAX_SLOT = 160  # 긴 모델 이름에 맞춰 글자 칸을 넓히는 한도. 이보다 길면 훑는다
 GAP = 16  # 칸 사이
@@ -294,7 +295,7 @@ class SlimSkin(Skin):
         """모델별 글자가 기본 칸(MIN_SLOT)에 안 들어갈 때 필요한 폭. 다 들어가면 0.
         넘치는 이름은 100% 일 때로 재서, 숫자가 오르내려도 바 폭이 흔들리지 않게 한다.
         5시간 한도가 없는 바는 넘치는지도 지금 숫자가 아니라 두 자리일 때로 본다: `Fable` 은 100% 가
-        돼도 폭이 그대로이고(그 몇 px 은 훑는다), 긴 이름은 0% 부터 넓다."""
+        돼도 폭이 그대로이고(그 몇 px 은 칸만 넓힌다, `_slot_stretch`), 긴 이름은 0% 부터 넓다."""
         if self.compact:
             return 0
         hot = any(pct >= SCOPED_HOT for _, pct in self._scoped)
@@ -442,6 +443,7 @@ class SlimSkin(Skin):
         #   클로디가 허리에서 잘려 다리만 삐죽 나온다(실제로 그랬다).
         slot_h = self.h if self.compact else (line + SLOT_RISE * 2)
         self.slot_h = slot_h
+        self._slot_w = self.right_w  # 글자 칸의 지금 폭 (`_slot_stretch` 가 잠깐 넓힌다)
         # ★ 훑는 글자가 옆으로 흘러넘치지 않게 이 칸만 따로 캔버스로 둔다 (테두리에서 잘림)
         self.slot = tk.Canvas(
             self.c, width=self.right_w, height=slot_h, bg=P.bg,
@@ -452,8 +454,9 @@ class SlimSkin(Skin):
                 x1, self.h // 2, window=self.slot, anchor="w", state="hidden"
             )
         else:
+            self._slot_right = self.content_w - PAD_R + shift
             self._slot_win = self.c.create_window(
-                self.content_w - PAD_R + shift, self.div_bot + SLOT_RISE,
+                self._slot_right, self.div_bot + SLOT_RISE,
                 window=self.slot, anchor="se",
             )
         # ★ 바 캐릭터가 이 칸에 걸쳐 서므로(넓은 바) 글자에 **바탕색 테두리**를 두른다 —
@@ -495,7 +498,7 @@ class SlimSkin(Skin):
         if self.buddy_name:
             self.claudi.open_play()  # 놀이 자료가 있는 캐릭터만 바 위에서 논다
         self._slot_init()
-        if self.no_five and not self.compact:  # 글자가 늘 떠 있는 바: 첫 글자도 칸보다 길면 훑는다
+        if self.no_five and not self.compact:  # 글자가 늘 떠 있는 바: 첫 글자도 칸에 맞춰 앉힌다
             self._slot = [(LOADING, P.faint, False)]
             self._slot_enter(self._slot_gen, SLOT_FRAMES)
         self.claudi.start()  # 코랄 도트 마스코트 — 통통 튀고 눌리면 폴짝
@@ -624,6 +627,7 @@ class SlimSkin(Skin):
         # 하염없이 흐르지 않게, 칸의 PAN_MAX 배를 넘는 글자는 … 로 줄여서 들인다
         text = _fit(text, font, int(self.right_w * PAN_MAX))
         self._slot_pan = max(0.0, font.measure(text) - self.right_w)
+        self._slot_stretch()
         self.slot.itemconfigure(
             self.model, text=text, font=font,
             # 좁은 바는 문구가 띠 쪽(왼쪽)에서 시작한다 — 숫자를 덮는 자리라
@@ -633,13 +637,28 @@ class SlimSkin(Skin):
         self._slot_face(bool(text))
         return text, color, bold
 
+    def _slot_stretch(self) -> None:
+        """넓은 바에서 몇 px 만 넘치는 글자는 훑지 않고 칸을 그만큼 넓혀 한 번에 다 보인다.
+        오른쪽 여백부터 쓰고 모자라면 왼쪽으로 는다. 클로디는 오른쪽 여백만으로 다 들어가 안 가리고,
+        바 캐릭터는 오른쪽 여백을 이미 써서 왼쪽으로 늘지만 칸에도 겹쳐 그려(`mirror`) 안 잘린다."""
+        if self.compact:
+            return
+        grow = 0
+        if 0 < self._slot_pan <= STRETCH:
+            grow, self._slot_pan = math.ceil(self._slot_pan), 0.0
+        if self.right_w + grow != self._slot_w:
+            self._slot_w = self.right_w + grow
+            self.slot.configure(width=self._slot_w)
+            room = max(0, self.width - EDGE_R - self._slot_right)
+            self.c.coords(self._slot_win, self._slot_right + min(grow, room), self.div_bot + SLOT_RISE)
+
     def _slot_paint(self, dx: float = 0.0, dy: float = 0.0, fade: float = 0.0) -> None:
         """`dx` 는 훑은 만큼, `dy` 는 위아래 밀림, `fade` 는 바탕에 스민 정도."""
         if not self._slot:
             return
         color = self._slot[min(self._slot_i, len(self._slot) - 1)][1]
         # 훑을 때(와 좁은 바)는 왼쪽 끝에서 시작한다
-        x = dx if (self._slot_pan or self.compact) else self.right_w
+        x = dx if (self._slot_pan or self.compact) else self._slot_w
         try:
             self.slot.coords(self.model, x, self.slot_h / 2 + dy)
             self.slot.itemconfigure(
@@ -669,10 +688,11 @@ class SlimSkin(Skin):
             right = self.c.coords(self._slot_win)[0]
             if self.no_five:
                 box = self.slot.bbox(self.model)
-                return right - self.right_w + max(0, box[0]) if box else None
+                return right - self._slot_w + max(0, box[0]) if box else None
             if not self._slot_base or self.scoped_tunable() and self.scoped_every < 0 and not self._slot_hot:
                 return None
-            return right - min(self.right_w, max(self.f_small.measure(t) for t, *_ in self._slot_base[:MAX_SLOTS]))
+            wide = max(self.f_small.measure(t) for t, *_ in self._slot_base[:MAX_SLOTS])
+            return right - (wide if wide <= self._slot_w else self.right_w)
         except (tk.TclError, IndexError):
             return None
 
