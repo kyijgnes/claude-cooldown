@@ -829,7 +829,7 @@ class MainScreen:
         self._switch(wrap, Label.TOPMOST, bool(a.state["topmost"]), a.toggle_topmost)
         if a.skin.dockable:
             self._switch(wrap, Label.DOCK, bool(a.state["dock"]), a._tray_toggle_dock)
-            # 바 캐릭터: 클로디 자리에 세울 한 명 (그림은 내 PC 폴더에만, cooldown_pack)
+            # 바 캐릭터: 세울 한 명 (그림은 내 PC 폴더에만, cooldown_pack)
             chars = cooldown_pack.characters()
             now = cooldown_pack.active()
             rows2 = tk.Frame(wrap, bg=P.bg)
@@ -850,14 +850,14 @@ class MainScreen:
     def _buddy_row(self, box: tk.Frame, chars: list[str], now: str | None) -> None:
         """바에 세울 캐릭터 고르기 + 드물게 쓰는 팩 일은 [⋯] 안에 (12-20 사용자: 폰으로 내보내기는 잘 안 쓴다).
         넣은 캐릭터가 없으면 고를 것도 내보낼 것도 없으니 [캐릭터팩 넣기] 하나만.
-        팩을 넣어도 바 캐릭터는 안 바뀐다. 만들기 창은 11-21 에 뺐다(팩은 고르기 화면에서 만든 것만 넣는다)."""
+        클로디는 캐릭터가 하나도 없을 때만 서므로 고르는 칸에 없다(12-28). 만들기 창은 11-21 에 뺐다(팩은 고르기 화면에서 만든 것만 넣는다)."""
         if not chars:
             self._button(box, "캐릭터팩 넣기", self._pack_in).pack(side="right")
             return
         more = self._button(box, "⋯", lambda: self._drop(more, self._pack_menu(chars)))
         more.config(pady=2)
         more.pack(side="right", fill="y", padx=(6, 0))
-        names, cur = [cooldown_pack.CLAUDI, *chars], now or cooldown_pack.CLAUDI
+        names, cur = chars, now or chars[0]
         bold = tkfont.Font(font=(KR, 9, "bold"))
         if sum(bold.measure(n) + 25 for n in names) <= self.BUDDY_W:
             self._segments(box, [(n, cur == n, lambda n=n: self._set_buddy(n)) for n in names])
@@ -906,7 +906,7 @@ class MainScreen:
 
     def _set_buddy(self, name: str) -> None:
         """바에 세울 캐릭터를 바꾸고 위젯을 다시 짓는다."""
-        cooldown_pack.set_active(None if name == cooldown_pack.CLAUDI else name)
+        cooldown_pack.set_active(name)
         self._pack_note = None
         self.app.reload_pack()
         self._render()
@@ -942,7 +942,8 @@ class MainScreen:
         except Exception:
             self._pack_changed("넣지 못함: 캐릭터팩 파일이 아님", bad=True)
             return
-        self._pack_changed(f"「{name}」 넣음 · 바 캐릭터에서 고르기")
+        pick = "" if cooldown_pack.active() == name else " · 바 캐릭터에서 고르기"
+        self._pack_changed(f"「{name}」 넣음{pick}")
 
     def _pack_save(self, char: str) -> None:
         from tkinter import filedialog

@@ -53,17 +53,17 @@ def _png_bytes():
     return buf.getvalue()
 
 
-# ------------------------------------------------ ① 기본값 클로디
+# ------------------------------------------------ ① 기본값 (화면은 test_pack_default)
 def test_empty_pack_is_claudi(tmp_path):
     assert pack.active(str(tmp_path)) is None
     assert pack.active(str(tmp_path / "없는 폴더")) is None
 
 
-def test_chars_but_never_chosen_is_claudi(tmp_path):
+def test_never_chosen_is_first_char(tmp_path):
     root = str(tmp_path)
     _char(root)
     assert pack.characters(root) == ["솜구름"]
-    assert pack.active(root) is None
+    assert pack.active(root) == "솜구름"
 
 
 def test_chosen_char_stands_and_gone_char_falls_back(tmp_path):
@@ -77,12 +77,15 @@ def test_chosen_char_stands_and_gone_char_falls_back(tmp_path):
     assert pack.active(root) is None
 
 
-def test_import_does_not_change_active(tmp_path):
+def test_import_keeps_chosen_char(tmp_path):
     a, b = str(tmp_path / "a"), str(tmp_path / "b")
     _char(a)
     f = pack.export_pack("솜구름", str(tmp_path / ("솜구름" + pack.PACK_SUFFIX)), a)
+    _char(b, "나비")
+    _char(b, "다람")
+    pack.set_active("다람", b)
     pack.import_pack(f, b)
-    assert pack.active(b) is None
+    assert pack.active(b) == "다람"
 
 
 # ------------------------------------------------ ② 내보내고 넣으면 같다
