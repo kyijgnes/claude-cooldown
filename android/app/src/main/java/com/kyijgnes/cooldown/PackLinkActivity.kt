@@ -157,9 +157,9 @@ class PackLinkActivity : Activity() {
     }
 
     companion object {
-        /** 이름·기한(1년)·Contents 읽기가 채워진 만들기 화면. 저장소만 사람이 고른다. */
+        /** 이름·기한(1년)·Contents 읽기가 채워진 만들기 화면. 저장소만 사람이 고른다. ★ 기한은 365 까지다. 넘으면 깃허브가 물리고 30일로 바꾼다. */
         const val MAKE_TOKEN =
-            "https://github.com/settings/personal-access-tokens/new?name=cooldown-phone&expires_in=366&contents=read"
+            "https://github.com/settings/personal-access-tokens/new?name=cooldown-phone&expires_in=365&contents=read"
 
         private fun timeText(at: Long): String = SimpleDateFormat("M월 d일 HH:mm", Locale.KOREA).format(Date(at))
 

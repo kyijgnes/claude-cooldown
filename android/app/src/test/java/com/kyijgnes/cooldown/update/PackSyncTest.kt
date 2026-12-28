@@ -3,7 +3,10 @@ package com.kyijgnes.cooldown.update
 import android.graphics.Bitmap
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.view.View
 import com.kyijgnes.cooldown.BuddyPack
+import com.kyijgnes.cooldown.PackLinkActivity
+import com.kyijgnes.cooldown.R
 import com.kyijgnes.cooldown.play.PlayStore
 import org.json.JSONArray
 import org.json.JSONObject
@@ -17,6 +20,7 @@ import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
@@ -174,6 +178,18 @@ class PackSyncTest {
     private fun pics(name: String) = BuddyPack.root(ctx).walk().filter { it.extension == "webp" }.map { it.name }.toSet().also { assertTrue(name in names()) }
 
     // ---------------------------------------------------------------- 받기
+
+    /** 깃허브는 366일부터 물리고 기한을 30일로 바꾼다(12-28 화면에서 확인). */
+    @Test
+    fun `토큰 만들기 단추는 기한 365일과 읽기 권한을 채워 연다`() {
+        val a = Robolectric.buildActivity(PackLinkActivity::class.java).setup().get()
+        a.findViewById<View>(R.id.make).performClick()
+        val to = shadowOf(a).nextStartedActivity.data!!
+        assertEquals("https://github.com/settings/personal-access-tokens/new", to.toString().substringBefore('?'))
+        assertEquals("365", to.getQueryParameter("expires_in"))
+        assertEquals("read", to.getQueryParameter("contents"))
+        assertEquals(setOf("name", "expires_in", "contents"), to.queryParameterNames)
+    }
 
     @Test
     fun `바뀌면 받고 안 바뀌면 안 받는다`() {
