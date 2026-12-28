@@ -199,6 +199,8 @@ class Mascot {
     private var demoDrag = 0            // 놀이 칸 보여 주기: 이 프레임 동안 들려 있다
     private var demoing = false         // 보여 주기 중에는 놀이 기록을 안 남긴다
     private var eggX0 = 0f              // 알이 놓인 몸 자리 (칸, 낳을 때 잰다)
+    private var eggFar = 0f             // 그 몸 자리에서 알까지 (칸)
+    private var tuck = 0f               // 벽 옆에서 넓은 그림이 안 잘리게 안으로 당긴 만큼 (칸)
 
     // -------------------------------------------------- 놀이 무대의 문 (2026-12-28, `docs/모바일 놀기 설계.md` 8.3)
     /** 캐릭터를 눌렀다. 장면이 받았으면 참(원래 톡 반응이 안 나온다). */
@@ -246,6 +248,7 @@ class Mascot {
         if (buddy != null) stepBuddy()
         if (u > 0f) { stepCx = cx; stepCy = cy; stepU = u }
         stepPhone()
+        stepTuck()
     }
 
     private var stepCx = 0f
@@ -336,6 +339,7 @@ class Mascot {
         if (on) {
             endAct()
             walkTo = walkX
+            posX += tuck; tuck = 0f            // 보이던 자리에서 이어받는다
             blink = 0; look = 0; headTilt = 0; stretch = 0; wave = 0
         } else {
             playGone = false
@@ -959,6 +963,21 @@ class Mascot {
         }
     }
 
+    /**
+     * 벽 옆에 눕거나 쉬는 그림은 선 그림보다 넓어 칸 밖으로 잘린다. 밀려나 있는 동안 그림 폭만큼 안으로 당긴다.
+     * 손에 들렸거나 나는 중 · 자리를 비우는 중 · 무대가 쥔 동안은 자리를 그쪽이 정한다.
+     */
+    private fun stepTuck() {
+        val b = buddy
+        var to = 0f
+        if (b != null && posX != 0f && !dino && !playing && !dragging && !flying && running == 0 && !rushing && away == 0) {
+            val half = min(b.widthAt(BUDDY_H), edgeR - edgeL) / 2f
+            val x = walkX + posX
+            to = x.coerceIn(edgeL + half, max(edgeL + half, edgeR - half)) - x
+        }
+        tuck += (to - tuck).coerceIn(-TUCK_SPEED, TUCK_SPEED)
+    }
+
     /** 날기·떨어지기 — 벽·천장·바닥에 튕기며 느려지고, 바닥에 자리 잡으면 끝(헉헉 또는 꽈당). */
     private fun stepFly() {
         velY += FLY_GRAV
@@ -1001,7 +1020,7 @@ class Mascot {
     }
 
     private fun resetPhone() {
-        posX = 0f; posY = 0f; velX = 0f; velY = 0f
+        posX = 0f; posY = 0f; velX = 0f; velY = 0f; tuck = 0f
         dragging = false; flying = false; thrown = false; flyHard = false
         thud = 0; pant = 0; tickle = 0; eat = 0; woke = 0
         dizzy = 0f; dizzyStage = 0; demoDrag = 0; demoQuiet = 0
@@ -1016,9 +1035,22 @@ class Mascot {
     // -------------------------------------------------- 공룡알
     /** 기절에서 깨어났다 — 넓은 쪽으로 알이 굴러 나온다. */
     private fun layEgg() {
-        eggX0 = (if (buddy != null) walkX else 0f) + posX
+        val home = if (buddy != null) walkX else 0f
+        val gap = if (buddy != null) EGG_GAP + 2f else EGG_GAP
+        eggX0 = home + posX + tuck
         eggSide = if (edgeR >= -edgeL) 1 else -1
         if (EGG_GAP + 5f > (if (eggSide > 0) edgeR else -edgeL)) eggSide = -eggSide
+        eggFar = gap
+        // 밀려난 자리에서 뻗었으면 곧 제자리로 돌아간다: 지금 몸과 돌아갈 몸을 다 비켜 가장 가까운 데에 놓는다
+        if (abs(eggX0 - home) > 0.5f) {
+            val spots = listOf(eggX0 + eggSide * gap, eggX0 - eggSide * gap, home + eggSide * gap, home - eggSide * gap)
+            val fits = spots.filter { it - 5f >= edgeL && it + 5f <= edgeR && abs(it - home) >= gap - 0.01f }
+            val at = fits.filter { abs(it - eggX0) >= gap - 0.01f }.minByOrNull { abs(it - eggX0) } ?: fits.firstOrNull()
+            if (at != null) {
+                eggSide = if (at >= eggX0) 1 else -1
+                eggFar = abs(at - eggX0)
+            }
+        }
         egg = EGG_LIFE
         eggAge = 0
         eggHits = 0
@@ -1052,16 +1084,16 @@ class Mascot {
     /** 알 한가운데 (몸 한가운데 기준 칸) — 굴러 나오는 동안은 포물선, 그 뒤엔 클로디 옆 땅 위. */
     private fun eggAt(): FloatArray {
         val restY = MascotSprite.ROWS / 2f - com.kyijgnes.cooldown.dino.DinoSpec.EGG.size / 2f
-        // 캐릭터는 클로디보다 넓고 거닐므로 그 자리에서 조금 더 떨어져 나온다
+        // 캐릭터는 클로디보다 넓고 거닐므로 그 자리에서 조금 더 떨어져 나온다 (`layEgg`)
         val x0 = eggX0
-        val gap = if (buddy != null) EGG_GAP + 2f else EGG_GAP
+        val gap = eggFar
         if (eggAge >= EGG_POP) return floatArrayOf(x0 + eggSide * gap, restY)
         val k = eggAge / EGG_POP.toFloat()
         return floatArrayOf(x0 + eggSide * gap * k, restY * k - 7f * 4f * k * (1f - k))
     }
 
     /** 지금 몸이 제자리에서 밀려난 만큼 (칸, 가로·세로). 곁에 다는 표시(`PetRefresh`)가 따라다닌다. */
-    fun bodyAt(): FloatArray = floatArrayOf(posX + if (buddy != null) walkX else 0f, posY)
+    fun bodyAt(): FloatArray = floatArrayOf(posX + tuck + if (buddy != null) walkX else 0f, posY)
 
     /** 누른 자리가 알 위인가 (넉넉히). */
     fun hitsEgg(cx: Float, cy: Float, u: Float, x: Float, y: Float): Boolean {
@@ -1290,7 +1322,7 @@ class Mascot {
             val h = BUDDY_H * u
             val halfW = max(b.widthAt(h) / b.size / 2f, 3f * u)   // 큰 모자는 빼고 몸만
             val foot = cy + (MascotSprite.ROWS / 2f + yoff + posY) * u
-            return abs(x - (cx + (walkX + runx + posX) * u)) <= halfW + u && y in foot - h - u..foot + u
+            return abs(x - (cx + (walkX + runx + posX + tuck) * u)) <= halfW + u && y in foot - h - u..foot + u
         }
         val halfW = (MascotSprite.COLS / 2f + 2f) * u
         val halfH = MascotSprite.ROWS / 2f * u
@@ -1564,7 +1596,7 @@ class Mascot {
         }
         val h = BUDDY_H * u
         val sink = sinkAmount()
-        val fx = cx + (walkX + runx + posX) * u
+        val fx = cx + (walkX + runx + posX + tuck) * u
         val fy = cy + (MascotSprite.ROWS / 2f + yoff + posY) * u + sink * (edgeB + BUDDY_H) * u
         val want = buddyMotion()
         if (sink < 1f && !playGone) {
@@ -1921,6 +1953,7 @@ class Mascot {
 
         // ── 손가락 놀이 · 인사 · 먹기 (2026-12-02, 흔든 폭과 빠르기 문턱은 `sense.ShakeTurns` 에) ──
         const val FPS = 30f
+        const val TUCK_SPEED = 1.5f      // 벽 옆의 넓은 그림을 안으로 당기는 빠르기 (칸/걸음)
         const val RETURN_SPEED = 0.15f   // 밀려난 자리에서 제자리로 걸어 돌아오는 빠르기
         const val FINGER_GAP = 1f        // 끌 때 발이 손끝보다 이만큼(칸) 위 (손가락에 안 가리게)
         const val FLING_MIN = 0.8f       // 놓는 빠르기가 이만큼(칸/프레임) 넘으면 던진 것

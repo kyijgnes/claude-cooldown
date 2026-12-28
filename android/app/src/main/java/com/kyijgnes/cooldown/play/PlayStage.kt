@@ -683,16 +683,35 @@ class PlayStage(
     private fun home(dt: Float) {
         ground(dt)
         val to = mascot.playHome
+        val pushing = shove(to, dt)
         if (abs(to - x) > PX) {
             val far = abs(to - x) > HOP_NEAR || stood?.first == "뛰어 옴"
             pose(if (far) "뛰어 옴" else "걸어 옴", if (far) "뛰기" else "걷기")
             toward(to, if (far) Yard.RUN else Yard.WALK, dt, 0f)
             if (abs(to - x) > PX && x in span()) return
         }
-        if (y < FLOOR) return
+        if (y < FLOOR || pushing) return
         mascot.playAt(x, y)
         release()
         idle = PlayWords.Tune.PLAY_LEAVE.toFloat()
+    }
+
+    /** 돌아갈 자리에 선 물건은 가는 쪽으로 밀어 놓는다. 안 그러면 캐릭터 뒤에 가려 안 보인다. 아직 미는 중이면 참. */
+    private fun shove(home: Float, dt: Float): Boolean {
+        var busy = false
+        for (t in things) {
+            if (t.mode != Mode.STAND || t.leaving || grip?.t === t) continue
+            val gap = (bodyW + t.body.w) / 2
+            if (abs(t.body.x - home) >= gap - PX) continue
+            val rows = stoods(t) + Yard.Stood(home, bodyW)
+            val side = if (t.body.x < x) -1 else 1
+            val to = Yard.clearX(home + side * gap, t.body.w, yard(t.body.w), rows)
+            if (abs(to - home) < gap - PX) continue    // 밀 자리가 없다
+            val step = Yard.HURRY * dt
+            t.body.x += (to - t.body.x).coerceIn(-step, step)
+            busy = true
+        }
+        return busy
     }
 
     /** 앞에 선 물건과 겹치면 옆으로 비켜 선다 (앉았다 일어난 뒤 등). */

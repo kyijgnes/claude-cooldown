@@ -80,15 +80,17 @@ class BuddyTest {
     )
 
     private fun pack(name: String = "시험떡", extra: List<Pair<String, ByteArray>> = emptyList(),
-                     manifestName: String = "폰팩.json", withNew: Boolean = false): ByteArray {
+                     manifestName: String = "폰팩.json", withNew: Boolean = false,
+                     wide: Map<String, Int> = emptyMap()): ByteArray {
         val files = ArrayList<Pair<String, ByteArray>>()
         val table = JSONObject()
         var k = 0
         for ((m, spec) in if (withNew) motions + newMotions else motions) {
             val (n, color) = spec
             val pic = "c0/%016x.webp".format(++k)
-            files.add(pic to sheet(n, color))
-            table.put(m, JSONArray().put(JSONObject().put("그림", pic).put("폭", 40).put("높이", 60).put("열", 4)
+            val w = wide[m] ?: 40
+            files.add(pic to sheet(n, color, w))
+            table.put(m, JSONArray().put(JSONObject().put("그림", pic).put("폭", w).put("높이", 60).put("열", 4)
                 .put("ms", JSONArray(List(n) { 200 })).put("되감기", 0)))
         }
         val manifest = JSONObject().put("형식", 1).put("바 캐릭터", name).put("캐릭터", JSONArray().put(
@@ -420,6 +422,61 @@ class BuddyTest {
         m.dragEnd(700f, 0f)
         val soft = steps(m, c, 300)
         assertTrue("살살: $soft", "날아감" in soft && "헉헉" in soft && "꽈당" !in soft)
+    }
+
+    /** 누운 그림은 선 그림보다 훨씬 넓다. 벽 옆에 떨어져도 반이 잘리지 않고 다 보인다 (12-28 실기). */
+    @Test
+    fun `벽 옆에 뻗은 넓은 그림이 칸 밖으로 안 잘린다`() {
+        import(pack(withNew = true, wide = mapOf("꽈당" to 160)))
+        BuddyPack.setActive(ctx, "시험떡")
+        val c = canvas()
+        val half = 13f * 160 / 60 / 2                  // 칸
+        for (side in listOf(-1, 1)) {
+            val m = Mascot()
+            BuddyPack.sync(ctx, m, Snapshot.EMPTY)
+            frame(m, c)
+            var lain = 0
+            var deep = false
+            for (go in 0 until 6) {
+                assertTrue(m.dragStart())
+                steps(m, c, 5) { m.dragTo(540f + side * 480f, 1300f) }
+                m.dragEnd(0f, 1500f + 300f * go)     // 벽 옆에서 아래로 세게
+                lain = 0
+                repeat(700) {
+                    frame(m, c)
+                    if (m.buddy!!.showing == "꽈당") lain++ else lain = 0
+                    if (lain > 0 && kotlin.math.abs(m.phoneDebug().x) + half > 45f) deep = true
+                    if (lain > 12) assertTrue("${m.bodyAt()[0]}", kotlin.math.abs(m.bodyAt()[0]) + half <= 45.01f)
+                }
+                assertEquals("제자리로 다 돌아온다", 0f, m.bodyAt()[0], 0.001f)
+            }
+            assertTrue("벽 옆에 뻗은 적이 있어야 시험이 된다", deep)
+        }
+    }
+
+    /** 끌려가 뻗은 자리 옆에 낳은 알이 캐릭터가 돌아올 제자리를 덮었다 (12-28 실기). */
+    @Test
+    fun `옆으로 끌려가 뻗어도 알이 제자리로 돌아온 캐릭터를 안 가린다`() {
+        for (x in listOf(20f, 200f, 380f, 470f, 540f, 640f, 760f, 900f, 1060f)) {
+            clean()
+            val m = buddyMascot(withNew = true)
+            m.onHatch = {}
+            val c = canvas()
+            frame(m, c)
+            assertTrue(m.dragStart())
+            var n = 0
+            while (!m.hasEgg && n++ < 600) {
+                if (m.phoneDebug().dragging) { m.dragTo(x, 1300f); if (n % 4 == 0) m.shake(1) }
+                frame(m, c)
+            }
+            assertTrue(m.hasEgg)
+            val body = m.bodyAt()[0]
+            steps(m, c, 20)                            // 다 굴러 나왔다
+            val seen = (-450..450).map { it / 10f }.filter { m.hitsEgg(540f, 1500f, 12f, 540f + it * 12f, 1500f + 3 * 12f) }
+            val at = (seen.first() + seen.last()) / 2
+            assertTrue("$x: 뻗은 자리 $body · 알 $at", kotlin.math.abs(at - body) >= 12.5f && kotlin.math.abs(at) >= 12.5f)
+            assertTrue("$x: 화면 안 $at", kotlin.math.abs(at) <= 40f)
+        }
     }
 
     @Test

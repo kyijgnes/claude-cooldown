@@ -403,6 +403,30 @@ class PlayStageTest {
         assertEquals(3, r.state.full)
     }
 
+    /** 배부를 때 몸에 놓은 것은 거절하고 비켜 섰다가, 돌아오며 그 앞을 덮어 물건이 안 보였다 (12-28 실기). */
+    @Test
+    fun `놀이가 끝나고 돌아온 캐릭터가 물건을 안 가린다`() {
+        for ((name, at) in listOf("하드" to 0f, "하드" to -3f, "하드" to 3f, "하드" to -7f, "하드" to 7f, "그루터기" to 0f, "덤불" to 2f)) {
+            clean()
+            val r = Rig()
+            if (name == "하드") for (i in 1..3) {
+                r.place("사과")
+                r.tap("사과")
+                r.until("$i 번째", 30.0) { r.state.full == i }
+                r.until("다 먹음") { r.look.act.isEmpty() }
+            }
+            r.place(name)
+            r.carry(name, at, -4f)
+            r.drop(at, -4f)
+            r.sec(1.0)
+            r.rest()
+            near("$name $at: 제자리", r.look.x, r.mascot.playHome)
+            val box = r.look.things[name] ?: continue          // 놀다가 없어지는 것도 있다
+            assertTrue("$name $at: 가려진다 ${r.text()}", abs(box.cx - r.look.x) >= (13f + box.w) / 2 - 0.6f)
+            assertTrue("$name $at: 칸 밖", box.l >= -36.6f && box.r <= 36.6f)
+        }
+    }
+
     /** 톡 하나로 되는 놀이 전부. 「화면」과 「홈」이 같다. */
     @Test
     fun `성질마다 톡으로 준 장면이 나온다`() {
