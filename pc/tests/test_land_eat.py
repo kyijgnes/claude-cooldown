@@ -154,8 +154,10 @@ def drop_on_gauge(b):
     b.put_down()
 
 
-def yums(b):
-    return [i for i in b.c.find_withtag("buddy_fx") if b.c.itemcget(i, "text") == "냠"]
+def texts(b):
+    """바와 떠 있는 창에 뜬 글자. 캐릭터에서는 글자가 안 떠오른다."""
+    return [c.itemcget(i, "text") for c in (b.c, b._carry and b._carry.canvas) if c
+            for i in c.find_all() if c.type(i) == "text"]
 
 
 # ------------------------------------------------------------------ 1. 쳐다보기는 몇 초 머문 뒤
@@ -371,8 +373,9 @@ def test_gauge_drop_plays_eat_picture(tkroot, tmp_path):
     b, clock = make(tkroot, root)
     drop_on_gauge(b)
     assert b.mode == "냠냠" and b.motion == "먹기" and os.sep + "먹기" + os.sep in b.clip.files[0]
-    got = seen(b, clock, EAT_SEC - 0.2)
-    assert got == ["먹기"] and not yums(b)                           # 먹는 동안 먹기 하나, 글자 없음
+    got, said = [], []
+    run(b, clock, EAT_SEC - 0.2, lambda: (got.append(b.motion), said.extend(texts(b))))
+    assert set(got) == {"먹기"} and not said                         # 먹는 동안 먹기 하나, 글자 없음
     got = seen(b, clock, 0.4 + carry.RUN_MAX)
     assert "뛰기" in got and b.mode == ""                             # 다 먹고 뛰어 돌아간다
 
@@ -389,5 +392,9 @@ def test_gauge_drop_without_eat_chews_stand(tkroot, base):
     b, clock = make(tkroot, base)
     drop_on_gauge(b)
     assert b.mode == "냠냠" and b.motion == "냠냠" and b.clip is None  # 먹기 칸이 비었을 때만 냠냠
-    run(b, clock, 0.2)
-    assert yums(b)
+    assert len(b.frames) > 4                                          # 서기 한 장을 쭈그렸다 폈다 씹는다
+    got, said = [], []
+    run(b, clock, EAT_SEC - 0.2, lambda: (got.append((b.motion, b.fi)), said.extend(texts(b))))
+    assert {m for m, _ in got} == {"냠냠"} and len({i for _, i in got}) > 4 and not said     # 씹는 동안 글자 없음
+    got = seen(b, clock, 0.4 + carry.RUN_MAX)
+    assert "뛰기" in got and b.mode == ""                             # 다 먹고 뛰어 돌아간다

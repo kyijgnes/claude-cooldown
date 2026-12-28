@@ -125,7 +125,9 @@ def screen_mid(b):
 
 
 def texts(b):
-    return [b.c.itemcget(i, "text") for i in b.c.find_withtag("buddy_fx")]
+    """바와 떠 있는 창에 뜬 글자. 캐릭터에서는 글자가 안 떠오른다."""
+    return [c.itemcget(i, "text") for c in (b.c, b._carry and b._carry.canvas) if c
+            for i in c.find_all() if c.type(i) == "text"]
 
 
 # ------------------------------------------------------------------ 팩 약속
@@ -225,10 +227,11 @@ def test_heart_on_middle_click(tkroot, base):
     assert b.motion == "서기"
     b.middle(*spot(b))
     assert b.motion == "하트" and b.busy
-    run(b, clock, 1.0)
-    assert not texts(b)                                  # 글자는 안 뜬다
-    run(b, clock, HEART_SEC)
-    assert not texts(b) and b.motion != "하트"
+    said = []
+    run(b, clock, 1.0, lambda: said.extend(texts(b)))
+    assert b.motion == "하트"
+    run(b, clock, HEART_SEC, lambda: said.extend(texts(b)))
+    assert not said and b.motion != "하트"               # 글자는 안 뜬다
 
 
 def test_heart_ignored_while_held_or_fainted(tkroot, base):
