@@ -249,6 +249,7 @@ class Buddy:
         self.on_morph = None  # 앱이 건다: 5초 꾹 누르거나 알이 깨지면 불러 바를 공룡 점프 판으로 (`open_dino`)
         self.mirror: tk.Canvas | None = None  # 알림 칸: 같은 그림을 겹쳐 그린다
         self.word_left = lambda: None  # 바가 건다: 늘 떠 있는 글자의 왼쪽 끝 x. 없으면 None (옷장 볼 때 비켜 선다)
+        self.slot_left = lambda: None  # 바가 건다: 알림까지 쳐서 글자 칸이 지금 쓰는 왼쪽 끝 x. 비었으면 None
         self.home_x = (self.x0 + self.x1) / 2
         self.x = self.home_x
         self.dir = 1 if self.right else -1
@@ -347,7 +348,7 @@ class Buddy:
         self.fun = None     # stage.Stage
         self._reels = None  # reels.Reels: 그림을 눌러 쥐고 상한을 둔다
         self._img = None    # 지금 보이는 그림 (창고가 버려도 화면에서 안 사라지게 쥔다)
-        self.keep = 0.0     # 바 안에 선 물건에게 내준 왼쪽 폭
+        self.keep = 0.0     # 바 안에 선 물건에게 내준 오른쪽 폭
         self.on_poke = None  # 앱이 건다: 바 옆에서 노는 캐릭터를 눌렀다 (바를 누른 것처럼 새로 고침)
 
     def open_play(self, inline: bool = False) -> None:
@@ -391,13 +392,30 @@ class Buddy:
 
     def _wide(self, k: float = 1.0) -> int:
         """눕거나 도는 그림의 폭 한도. 상자를 못 넘을 때는 보통 그림만큼 (바 밖에 나가 있으면 그대로)."""
-        return int(self.max_w * k * (1 if self._carry is None and (self.fenced or self.mode == "놀이") else WIDE_K))
+        if self._carry is not None or not (self._tight() or self.fenced):
+            return int(self.max_w * k * WIDE_K)
+        room = self.reach() - self.x0 - 2       # 테두리 1px 씩
+        return int(max(16, min(self.max_w * k, room)) if self._tight() else self.max_w * k)
+
+    def word_room(self) -> float:
+        """바 안에서 글자를 안 건드리고 쓸 수 있는 폭."""
+        word = self.word_left()
+        return min(self.x1, self.x1 if word is None else word) - self.x0
+
+    def _tight(self) -> bool:
+        """바 안에서 글자나 물건 앞까지만 쓰는 때: 놀이 중이거나 곁에 물건이 서 있다."""
+        return self._carry is None and (self.mode == "놀이" or self.keep > 0)
+
+    def reach(self) -> float:
+        """바 안에서 그림이 닿아도 되는 오른쪽 끝: 노는 동안은 글자 앞까지, 물건이 서 있으면 그 앞까지."""
+        words = (self.word_left(), self.slot_left()) if self._tight() else ()
+        return min(self.x1 - self.keep, *(w for w in words if w is not None), self.x1)
 
     def _fence(self) -> None:
         """그림이 상자를 못 넘을 때: 넘친 만큼 안으로 당긴다 (끝에 선 채 더 넓은 그림으로 바뀌었을 때).
         사용자가 상자 밖에 놓아 제자리로 뛰어오는 동안은 그대로 둔다."""
         lo, hi = self._bounds()
-        if not self.fenced or self._carry is not None or not self.x0 <= self.x <= self.x1 or lo > hi:
+        if not (self.fenced or self._tight()) or self._carry is not None or not self.x0 <= self.x <= self.x1 or lo > hi:
             return
         if self.mode == "복귀" and self._ret is not None and not self.x0 <= self._ret[0] <= self.x1:
             return
@@ -1922,8 +1940,7 @@ class Buddy:
 
     # -------------------------------------------------- 움직임
     def _bounds(self) -> tuple[float, float]:
-        lo, hi = self.x0 + self.w / 2, self.x1 - self.w / 2
-        return (min(hi, lo + self.keep) if self.keep else lo), hi
+        return self.x0 + self.w / 2, self.reach() - self.w / 2
 
     def _choose(self, now: float) -> None:
         lo, hi = self._bounds()

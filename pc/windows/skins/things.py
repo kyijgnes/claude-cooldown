@@ -784,7 +784,7 @@ class Things:
         live = [t for t in self.things if t not in but and t.fade_to > 0 and not t.source]
         if f.nook and not self.outside(name) and f.nook[1] - f.nook[0] >= w and not any(
                 t.zone == IN and t.mode != "듦" for t in live):
-            out.append((IN, f.nook[0] + w / 2))
+            out.append((IN, f.nook[1] - w / 2))
         if f.yard:
             closet = self.closet.room(f) + CLOSET_GAP if self.has_closet else 0
             if f.yard[1] - f.yard[0] - closet >= w:
@@ -938,10 +938,10 @@ class Things:
                 and touch(t.body.box, box)]
         return min(near, key=lambda t: abs(t.body.x - cx)).name if near else ""
 
-    def nook_right(self) -> float | None:
-        """바 안에 선 물건의 오른쪽 끝 (캐릭터가 그만큼 비켜 선다). 없으면 None."""
+    def nook_left(self) -> float | None:
+        """바 안에 선 물건의 왼쪽 끝 (캐릭터는 그 앞까지만 거닌다). 없으면 None."""
         f = self.field
-        return next((f.nook[0] + t.body.w for t in self.things if t.zone == IN and t.fade_to > 0
+        return next((f.nook[1] - t.body.w for t in self.things if t.zone == IN and t.fade_to > 0
                      and t.mode in ("섬", "쥠")), None) if f is not None and f.nook else None
 
     def closet_up(self) -> bool:
@@ -1079,7 +1079,7 @@ class Things:
         t.body.y = self._rest(t)
         lo, hi = span(zone, w) if t.zone == IN else self._yard(w)
         if t.zone == IN:
-            t.body.x = lo
+            t.body.x = hi
         elif not lo <= t.body.x <= hi:      # 옷장 몫이 생겼다: 겹치지 않게 안으로
             t.body.x = clear_x(t.body.x, w, lo, hi, self._stood((t,)))
 

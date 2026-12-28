@@ -492,6 +492,7 @@ class SlimSkin(Skin):
             if not self.compact:
                 self.claudi.mirror = self.slot
             self.claudi.word_left = self.word_left
+            self.claudi.slot_left = self.slot_left
         else:
             self.claudi = Claudi(self.c, (x1, 0, box_r, self.h))
         self.claudi.home(mascot_cx)
@@ -600,6 +601,8 @@ class SlimSkin(Skin):
         new = [s for s in self._slot_base if s not in self._slot_seen]  # 값이 달라진 것
         self._slot_seen = list(self._slot_base)
         if items == self._slot:
+            if not items:  # 처음부터 띄울 것이 없다: 「불러오는 중」을 걷는다
+                self._slot_clear()
             return  # 내용이 그대로면 돌던 자리를 지킨다
         # 알림이 새로 떴으면 순서를 기다리지 않고 그것부터 보여 준다
         fresh = self._slot_notice is not None and self._slot_notice not in self._slot
@@ -679,6 +682,20 @@ class SlimSkin(Skin):
             self.slot.coords(item, x + ox, y + oy)
             self.slot.itemconfigure(item, fill=bg, **cfg)
         self.slot.tag_raise(self.model)
+
+    def slot_left(self) -> float | None:
+        """알림·오류까지 쳐서 글자 칸이 지금 쓰는 왼쪽 끝(본체 x). 비었고 글자도 다 물러났으면 None."""
+        if self.compact:
+            return None
+        try:
+            if (not self._slot or self._slot_blank()) and not self.slot.itemcget(self.model, "text").strip():
+                return None
+            word = self.word_left()
+            if word is not None and self._slot and self._slot[min(self._slot_i, len(self._slot) - 1)] in self._slot_base:
+                return word
+            return self.c.coords(self._slot_win)[0] - self._slot_w
+        except (tk.TclError, IndexError):
+            return None
 
     def word_left(self) -> float | None:
         """모델별 글자가 서는 자리의 왼쪽 끝(본체 x). 가끔만 뜨는 바는 뜰 때의 자리. 띄울 글자가 없으면 None."""

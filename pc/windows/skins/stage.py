@@ -33,7 +33,6 @@ from . import things as th
 
 T = cp.TUNE
 YARD_W = 420            # 바 옆에서 쓰는 폭의 한도
-NOOK_W = 44             # 바 안에서 물건에게 내주는 폭의 한도
 CROSS_SEC = 0.22        # 쏙 내려가거나 솟아오르는 시간
 WAIT_SEC = 8.0          # 지금 못 받는 일은 이만큼 기다렸다 한다
 WALK, RUN, HURRY, SOAR = 75.0, 185.0, 150.0, 70.0   # px/초
@@ -86,11 +85,11 @@ class Stage:
         self.bar = None             # 시험이 갈아 끼운다: () → (바 네모, 모니터 네모)
         self.side = self._side      # 시험이 갈아 끼운다: (바 네모) → 바 옆 빈 자리
         self.room = taskroom.TaskRoom()
-        self.home0 = buddy.home_x
         self.things = th.Things(buddy.c, self.field, self.heard)
         self.things.clock = lambda: self.b.now()
         self.things.outside = lambda n: bool(self.play.props(n) & {cp.RIDE, cp.HIDE, cp.WETS})
         self._x = self._y = 0.0
+        self.reach = 0
         self.out = False            # 놀러 바 옆에 나가 있다 (끌려 나간 것은 아님)
         self.by_hand: set = set()   # 사용자가 집었던 물건 (놓이면 바 안에서도 가지러 간다)
         self.last = now = buddy.now()
@@ -163,9 +162,9 @@ class Stage:
         except (tk.TclError, TypeError, ValueError):
             return None
         nook = None
-        if not b.fenced:            # 바 안: 캐릭터 자리의 왼쪽 끝. 늘 떠 있는 글자는 안 가린다
-            word = b.word_left()
-            nook = bar[0] + b.x0, bar[0] + min(b.x0 + NOOK_W, b.x1 - b.height + 4, b.x1 if word is None else word)
+        if not b.fenced and b.word_left() is None and b.slot_left() is None:
+            # 바 안: 제자리에 선 캐릭터의 오른쪽, 글자 칸 자리. 모델 글자를 끈 바에만 있고 알림이 뜨면 비켜 준다
+            nook = bar[0] + b.home_x + b.height / 2, bar[0] + b.x1
         return th.field_of(bar, box, nook, self.side(bar))
 
     def _side(self, bar):
@@ -345,6 +344,8 @@ class Stage:
                 side = True
             elif act.kind == cp.MOUNT or act.spot == cp.FLOOR and act.kind == cp.GIVE:
                 side = t.zone == th.SIDE
+            if act.kind == cp.GIVE and t.body.w > self.b.word_room():
+                side = True         # 손에 쥐면 글자를 가릴 폭이다: 바 옆에서 논다
         if act.kind == cp.RAIN:
             side = True
         if act.kind == cp.GIVE and t is not None and not t.source and not act.chain:
@@ -387,6 +388,8 @@ class Stage:
             b.target = b._ret = b._walk_clip = b._hop_at = None
             b._push_next = b._then_home = b.held = False
             self.idle = 0.0
+            if b._carry is None:
+                b._refresh_frames()     # 넓은 그림이면 글자 앞까지로 줄인다
         self.reacting = False
 
     def stop(self) -> None:
@@ -1141,15 +1144,15 @@ class Stage:
         self._sprites(dt)
 
     def _make_way(self) -> None:
-        """바 안에 물건이 서면 캐릭터의 제자리를 그 오른쪽으로 옮기고, 없어지면 되돌린다."""
-        b, right = self.b, self.things.nook_right()
-        keep = 0.0 if right is None else right - (self.here()[0] - b.x) - b.x0
-        if keep == b.keep:
-            return
-        b.keep = keep
-        b.home_x = max(self.home0, min(b.x0 + keep + b.height * 0.42, b.x1 - b.height * 0.42)) if keep else self.home0
-        if keep and b.mode == "" and not b._interacting() and b.x < b._bounds()[0] - 1:
-            b._go_home()
+        """바 안에 물건이 서면 캐릭터는 그 앞까지만 거닌다. 제자리는 그대로다."""
+        b, left = self.b, self.things.nook_left()
+        keep = 0.0 if left is None else b.x1 - (left - (self.here()[0] - b.x))
+        same = abs(keep - b.keep) < 0.5
+        b.keep = b.keep if same else keep
+        reach = round(b.reach())
+        if b._carry is None and (not same or b._tight() and reach != self.reach):
+            b._refresh_frames()     # 물건이 섰거나 알림이 떴다: 그 앞까지로 줄인다
+        self.reach = reach
 
     def _rest_time(self) -> bool:
         b = self.b
@@ -1166,7 +1169,7 @@ class Stage:
         def at(name, dx):               # 손 자리. 바 안에서는 숫자와 글자를 안 가리는 데까지만
             wide = self.thing(name).body.w
             left = self.here()[0] - b.x if not self.up else 0
-            zone = f.yard if self.up else f.nook or (left + b.x0, left + b.x1)
+            zone = f.yard if self.up else (left + b.x0, left + b.reach())
             return th.clamp(x + dx, *th.span(zone, wide)) if zone else x
 
         held = self.state.held

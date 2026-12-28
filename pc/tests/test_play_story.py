@@ -62,7 +62,7 @@ class Rig:
         b.now = self.clock
         b._last = b._touched = self.clock.t
         b.pointer = lambda: (OX - 900, OY - 900)
-        b.home((box[0] + box[2]) / 2)
+        b.home(box[0] + 20 if box[0] == 368 else (box[0] + box[2]) / 2)     # 진짜 넓은 바의 제자리
         b.open_play(inline=True)
         self.f = f = b.fun
         if f is not None:
@@ -410,7 +410,7 @@ def test_spawns_only_after_ten_minutes_and_leaves(world):
     assert not r.f.things.names()
     r.until(lambda: r.f.things.names(), 60)
     name = r.f.things.names()[0]
-    assert r.f.thing(name).body.x < OX + r.b.home_x
+    assert r.f.thing(name).body.x > OX + r.b.home_x
     r.run(110)
     assert r.f.things.names()
     r.run(20)

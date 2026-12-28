@@ -239,7 +239,7 @@ def test_inside_the_bar_first_then_beside_then_not_at_all(rig):
     pic = Image.new("RGBA", (30, 40), "red")
     assert rig.t.spawn("하나", pic, 24, -4500, inside=True) and rig.t._get("하나").zone == th.IN
     assert rig.t.spawn("둘", pic, 24, -4500, inside=True) and rig.t._get("둘").zone == th.SIDE
-    assert rig.t.nook_right() == -4400 + 368 + 18
+    assert rig.t.nook_left() == -4400 + 368 + 40 - 18         # 오른쪽 끝에 붙어 선다
     rig.t.close_all()
     rig.gap = None                          # 작업표시줄이 꽉 찼다
     assert rig.t.spawn("하나", pic, 24, -4500) and rig.t._get("하나").zone == th.IN
@@ -417,7 +417,7 @@ def test_things_follow_the_bar(rig):
     t, side = rig.put(x=-4030), rig.put("나")
     rig.at = [-4350, -3100]
     rig.run(DT)
-    assert (t.body.x, t.body.y) == (-4350 + 368 + 9, -3052)
+    assert (t.body.x, t.body.y) == (-4350 + 368 + 40 - 9, -3052)
     assert side.body.y == -3052
 
 
