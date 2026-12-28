@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- 캐릭터 화면 (docs/모바일 캐릭터 설계.md 3·6절). 머리 줄은 코드(Ui.header)가 맨 위에 넣는다.
-     놀이터 · 놀이 칸 · 캐릭터 고르기·가져오기·빼기 · 스위치 둘. 놀이 칩·캐릭터 칩은 코드가 채운다. -->
+     놀이터 · 놀이 칸 · 캐릭터 고르기·가져오기·빼기 · 진동 스위치. 놀이 칩·캐릭터 칩은 코드가 채운다. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/root"
     android:layout_width="match_parent"
@@ -48,7 +48,7 @@
                 android:id="@+id/plays"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="vertical" />
+                android:orientation="horizontal" />
 
             <TextView
                 style="@style/Section"
@@ -112,6 +112,51 @@
                     android:visibility="gone" />
             </LinearLayout>
 
+            <!-- PC 가 올린 팩을 알아서 받기 (PackLinkActivity) -->
+            <LinearLayout
+                style="@style/Card"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp">
+
+                <LinearLayout
+                    android:id="@+id/pack_row"
+                    style="@style/Row"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:paddingVertical="10dp">
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            style="@style/Row.Title"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:minHeight="0dp"
+                            android:text="@string/pack_title" />
+
+                        <TextView
+                            android:id="@+id/pack_value"
+                            style="@style/Row.Value"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:minHeight="0dp"
+                            android:layout_marginTop="2dp" />
+                    </LinearLayout>
+
+                    <ImageView
+                        android:layout_width="24dp"
+                        android:layout_height="24dp"
+                        android:layout_marginStart="4dp"
+                        android:importantForAccessibility="no"
+                        android:src="@drawable/ic_chevron" />
+                </LinearLayout>
+            </LinearLayout>
+
             <TextView
                 style="@style/Section"
                 android:layout_width="wrap_content"
@@ -122,31 +167,6 @@
                 style="@style/Card"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content">
-
-                <LinearLayout
-                    style="@style/Row"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content">
-
-                    <TextView
-                        style="@style/Row.Title"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:labelFor="@+id/sw_motion"
-                        android:text="@string/buddy_motion" />
-
-                    <Switch
-                        android:id="@+id/sw_motion"
-                        android:layout_width="wrap_content"
-                        android:layout_height="48dp"
-                        android:contentDescription="@string/buddy_motion" />
-                </LinearLayout>
-
-                <View
-                    android:layout_width="match_parent"
-                    android:layout_height="1dp"
-                    android:background="@color/line" />
 
                 <LinearLayout
                     style="@style/Row"

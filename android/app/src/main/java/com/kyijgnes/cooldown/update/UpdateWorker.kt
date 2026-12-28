@@ -19,6 +19,7 @@ import java.util.concurrent.TimeUnit
 
 /**
  * 하루 한 번 새 버전을 묻고, 새로 나왔으면 **한 번만** 알린다(버전마다 한 번).
+ * 이어 둔 비공개 저장소가 있으면 캐릭터팩이 바뀌었는지도 같이 본다(`PackSync`).
  * 알림을 누르면 앱이 열리면서 곧장 받기를 시작한다(`ACTION`).
  */
 class UpdateWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) {
@@ -30,6 +31,7 @@ class UpdateWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params)
             notify(ctx, ver)
             NewVersion.markNotified(ctx, ver)
         }
+        if (!PackSync.run(ctx, manual = false) { isStopped }) PackWorker.start(ctx)   // 끊겼으면 와이파이에서 다시
         return Result.success()
     }
 

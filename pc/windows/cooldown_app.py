@@ -28,6 +28,11 @@ import cooldown_env  # noqa: E402
 #   `Can't find a usable init.tcl` 로 창이 아예 안 뜬다. 자세한 것은 `cooldown_env`.
 _ENV_HEALED = cooldown_env.heal_self()
 
+import cooldown_pack_sync  # noqa: E402  폰팩 자동 보내기
+
+if __name__ == "__main__" and (_code := cooldown_pack_sync.child_main(sys.argv)) is not None:
+    sys.exit(_code)  # 폰팩 굽기만 하러 뜬 것. 창도 뮤텍스도 안 건드리고 끝낸다
+
 import atexit  # noqa: E402
 import faulthandler  # noqa: E402
 import json  # noqa: E402
@@ -399,6 +404,8 @@ def load_state() -> dict:
         # 넓은 바에 캐릭터가 서 있을 때 모델별 글자(`Fable 10%`)를 띄우는 주기(초, 0 늘 · -1 안 띄움).
         # 5시간 한도가 없는 동안은 안 쓰고(늘 띄움) 값만 남겨 둔다
         "scoped_every": SCOPED_DEFAULT,
+        # 폰팩을 자동으로 올릴 내 비공개 저장소("계정/저장소"). 비어 있으면 안 올린다(기본)
+        "phone_pack_repo": "",
     }
     try:
         # ★ `utf-8-sig` 로 읽는다 — 손으로 고치다(메모장·파워셸 `Set-Content -Encoding utf8`)
@@ -1005,6 +1012,12 @@ class App:
         threading.Thread(target=self._leftover_watch, daemon=True).start()
         # 클로드 코드 새 버전 받기 — 까는 데 몇 분 걸리므로 제 스레드에서 돈다
         threading.Thread(target=self._cli_watch, daemon=True).start()
+        # 폰팩 자동 보내기 (저장소를 정해 켠 PC 만). 굽고 올리는 데 몇 분 걸리므로 제 스레드에서 돈다
+        self._pack_sync = cooldown_pack_sync.Sync(
+            repo=lambda: cooldown_pack_sync.clean_repo(self.state.get("phone_pack_repo")),
+            log=applog, alive=lambda: self.alive)
+        self._pack_sync_wake = threading.Event()
+        threading.Thread(target=self._pack_sync_watch, daemon=True).start()
 
         self.root.after(200, self._pump)
         self.root.after(STAY_TICK, self._stay_above)
@@ -1199,6 +1212,23 @@ class App:
         finally:
             if self.alive:
                 self.root.after(3000, self._pack_watch)
+
+    def _pack_sync_watch(self) -> None:
+        while self.alive:
+            try:
+                self._pack_sync.step()
+            except Exception as e:  # noqa: BLE001  못 봤으면 다음 차례에 다시
+                applog(f"폰팩 보기 오류: {type(e).__name__}")
+            self._pack_sync_wake.wait(cooldown_pack_sync.LOOK_EVERY)
+            self._pack_sync_wake.clear()
+
+    def set_phone_pack(self, repo: str) -> None:
+        """폰팩을 자동으로 올릴 저장소. 빈 문자열이면 끈다."""
+        self.state["phone_pack_repo"] = repo
+        save_state(self.state)
+        applog("폰팩 자동 보내기 " + ("켬" if repo else "끔"))
+        self._pack_sync.now()
+        self._pack_sync_wake.set()
 
     def restart(self) -> None:
         """앱 다시 시작 (메인 화면 > 앱 설정). 새로 하나 띄우고, 그쪽이 뮤텍스를 잡으면 이쪽이 끝난다.

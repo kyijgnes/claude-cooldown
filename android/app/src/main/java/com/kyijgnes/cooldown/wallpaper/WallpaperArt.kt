@@ -15,6 +15,9 @@ import com.kyijgnes.cooldown.Palette
 import com.kyijgnes.cooldown.R
 import com.kyijgnes.cooldown.Snapshot
 import com.kyijgnes.cooldown.WallpaperGrab
+import com.kyijgnes.cooldown.play.PlayArt
+import com.kyijgnes.cooldown.play.PlayStage
+import com.kyijgnes.cooldown.play.PlayStore
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -45,12 +48,15 @@ object WallpaperArt {
      * @param mascot 클로디를 그릴 상태 뭉치. 상태를 들고 있으므로 **그리는 쪽이 하나씩 갖고**
      *               넘겨 준다(이 파일은 상태를 안 갖는다). null 이면 안 그린다.
      * @param mark   캐릭터 옆 새로고침 표시(`PetRefresh`). null 이면 안 그린다.
+     * @param stage  홈에서 노는 무대(`WallpaperPlay`). null 이면 차림만 보인다(잠금화면·꾸미기 미리보기).
+     * @param tick   무대의 시계(`SystemClock.uptimeMillis`, 손가락의 `eventTime` 과 같은 것).
      * @param meter  미터기를 그릴지 — 공룡 점프 중에는 그 자리가 판이라 안 그린다(`boardTop`).
      */
     fun render(
         ctx: Context, c: Canvas, snap: Snapshot, now: Long,
         look: Look.Values = Look.read(ctx), mascot: Mascot? = null, locked: Boolean = true,
         meter: Boolean = true, mark: com.kyijgnes.cooldown.PetRefresh.Mark? = null,
+        stage: PlayStage? = null, tick: Long = android.os.SystemClock.uptimeMillis(),
     ) {
         val p = Palette(ctx)
         val w = c.width.toFloat()
@@ -73,13 +79,28 @@ object WallpaperArt {
             val cx = look.mascotX * w
             val cy = mascotCy(w, h, look, snap)
             val u = mascotCell(w)
+            if (stage == null) undress(ctx, now)
             com.kyijgnes.cooldown.BuddyPack.sync(ctx, mascot, now = now)   // 고른 캐릭터가 클로디 자리에
+            if (stage != null) {
+                if (stage.art.ink.let { it.bg != p.bg || it.title != p.title }) stage.art.ink = PlayArt.Ink(p.bg, p.track, p.label, p.title, p.red)
+                stage.field(PlayStage.fieldOf(cx, cy, u, w, h))
+                stage.shown()
+                stage.tick(tick)
+            }
             mascot.step(cx, cy, u, w, h)
+            stage?.drawBack(c)
             // 뒤 셋(초록·빨강·흰빛)은 완주 축하 폭죽에만 쓴다
             mascot.draw(c, cx, cy, u, p.coral, p.bg, p.amber, p.label,
                 p.green, p.red, p.title)
+            stage?.drawFront(c)
             com.kyijgnes.cooldown.PetRefresh.drawBeside(c, mark, mascot, cx, cy, u, p, now)
         }
+    }
+
+    /** 무대가 없는 곳(잠금화면·미리보기·위젯)이 그리기 전에: 벗을 때가 지난 차림을 벗겨 적는다. */
+    fun undress(ctx: Context, now: Long) {
+        val ch = com.kyijgnes.cooldown.BuddyPack.current(ctx) ?: return
+        if (ch.play != null) PlayStage.stripOverdue(PlayStore(ctx, ch.name), now)
     }
 
     // ---------------------------------------------------------------- 배경

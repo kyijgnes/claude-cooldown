@@ -4,8 +4,6 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
-import android.hardware.Sensor
-import android.hardware.SensorManager
 import android.view.MotionEvent
 import android.view.View
 import android.widget.Button
@@ -13,7 +11,6 @@ import android.widget.LinearLayout
 import android.widget.Switch
 import android.widget.TextView
 import com.kyijgnes.cooldown.sense.Haptic
-import com.kyijgnes.cooldown.sense.PhoneSense
 import com.kyijgnes.cooldown.wallpaper.Mascot
 import org.json.JSONArray
 import org.json.JSONObject
@@ -30,7 +27,6 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import org.robolectric.shadows.ShadowSensor
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -40,8 +36,8 @@ import java.util.zip.ZipOutputStream
 /**
  * 캐릭터 화면(`BuddyActivity`)·놀이터(`BuddyStageView`)·손가락 판정(`StageTouch`) 시험 (캐C, 2026-12-02).
  *
- * - 놀이터의 두 번 톡·끌기·던지기·쓸기·기울이기·흔들기가 엔진(`Mascot`)으로 가고, 놀이 칸 칩이 채워진다.
- * - 고르기·가져오기·빼기가 예전 설정 칸과 같은 결과를 낸다. 센서는 보일 때만 걸린다.
+ * - 놀이터의 두 번 톡·끌기·던지기·쓸기·끌며 흔들기가 엔진(`Mascot`)으로 가고, 놀이 칸 칩이 채워진다.
+ * - 고르기·가져오기·빼기가 예전 설정 칸과 같은 결과를 낸다.
  * - 미리보기 `build/미리보기/캐릭터화면_{밝게,어둡게}.png`.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -58,11 +54,6 @@ class BuddyStageTest {
         BuddyPack.setActive(ctx, null)
         ctx.getSharedPreferences("buddy", 0).edit().clear().apply()
         ctx.getSharedPreferences("sense", 0).edit().clear().apply()
-        // Robolectric 의 센서 관리자는 비어 있다 — 가속도계 하나를 넣어 둔다 (PhoneSense 는 앱 Context 로 찾는다)
-        val sm = ctx.getSystemService(SensorManager::class.java)
-        if (sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) == null) {
-            shadowOf(sm).addSensor(ShadowSensor.newInstance(Sensor.TYPE_ACCELEROMETER))
-        }
     }
 
     // ---------------------------------------------------------------- 손가락 판정 (Mascot 하나로)
@@ -233,22 +224,54 @@ class BuddyStageTest {
         assertTrue(chip(a, "끌기").isSelected)
         assertTrue(chip(a, "던지기").isSelected)
 
-        // 몸: 기울기 30° 와 흔들기 → 엔진 → 칩
-        s.stepForPreview(120)
-        val g = 9.8f
-        val rad = Math.toRadians(30.0)
-        repeat(40) { i -> s.sense.feed((-g * Math.sin(rad)).toFloat(), (g * Math.cos(rad)).toFloat(), 0f, 10_000L + i * 20) }
-        assertTrue(chip(a, "기울이기").isSelected)
-        s.sense.feed(0f, g, 0f, 20_000L)
-        var t = 20_020L
-        repeat(20) { k -> val sgn = if (k % 2 == 0) 1 else -1; s.sense.feed(sgn * 25f, g, 0f, t); t += 40 }
-        assertTrue(chip(a, "흔들기").isSelected)
-
         // 앱을 다시 켜도 남는다
         c.pause().stop().destroy()
         val again = open().get()
-        for (p in listOf("톡", "두 번 톡", "끌기", "던지기", "기울이기", "흔들기")) assertTrue(p, chip(again, p).isSelected)
-        assertFalse(chip(again, "거꾸로").isSelected)
+        for (p in listOf("톡", "두 번 톡", "끌기", "던지기")) assertTrue(p, chip(again, p).isSelected)
+        assertFalse(chip(again, "쓸기").isSelected)
+    }
+
+    /** 진짜 손가락 입력만으로 어질 → 헤롱 → 기절 → 알 → 공룡 판까지 간다. */
+    @Test
+    fun `놀이터에서 끌며 흔들면 어질 헤롱 기절 하고 알이 나온다`() {
+        val a = open().get()
+        layout(a)
+        val s = stage(a)
+        s.stepForPreview(2)
+        val seen = ArrayList<String>()
+        fun note() = s.mascot.motion().let { if (seen.lastOrNull() != it) seen.add(it) }
+        val x = s.cx(); val y = s.cy()
+        var ms = 1000L
+        touch(s, MotionEvent.ACTION_DOWN, x, y, ms)
+        repeat(6) { ms += 16; touch(s, MotionEvent.ACTION_MOVE, x, y - 30f * (it + 1), ms) }
+        val began = ms
+        var fell = 0L
+        // 좌우로 폭 2.4cm 쯤, 초에 3.5번 오가게 (60Hz 입력 · 30fps 걸음)
+        for (i in 0 until 900) {
+            ms += 16
+            val dx = 190f * Math.sin(2 * Math.PI * 3.5 * (ms - began) / 1000.0).toFloat()
+            touch(s, MotionEvent.ACTION_MOVE, x + dx, y - 180f, ms)
+            if (i % 2 == 0) { s.stepForPreview(1); note() }
+            if (s.mascot.debug().fainted) { fell = ms - began; break }
+        }
+        touch(s, MotionEvent.ACTION_UP, x, y - 180f, ms + 16)
+        assertEquals("$seen", listOf("끌림", "어질", "헤롱", "기절"), seen)
+        assertTrue("작정하고 흔들어야 기절한다: ${fell}ms", fell in 4000L..9000L)
+        s.stepForPreview(60)
+        assertTrue(s.mascot.hasEgg)
+        assertFalse("흔들다 놓은 것은 던지기가 아니다", chip(a, "던지기").isSelected)
+    }
+
+    @Test
+    fun `글자를 키운 폰에서도 칩 이름이 한 줄이다`() {
+        RuntimeEnvironment.setFontScale(1.3f)
+        val a = open().get()
+        layout(a)
+        for (p in BuddyPack.PLAYS) {
+            val v = chip(a, p)
+            assertEquals(p, 1, v.lineCount)
+            assertTrue("$p 안 잘림", v.layout.getLineWidth(0) <= v.width - v.paddingLeft - v.paddingRight)
+        }
     }
 
     @Test
@@ -256,32 +279,11 @@ class BuddyStageTest {
         val a = open().get()
         layout(a)
         stage(a).stepForPreview(2)
-        chip(a, "흔들기").performClick()
+        chip(a, "던지기").performClick()
         stage(a).stepForPreview(5)
-        assertTrue(stage(a).mascot.phoneDebug().dizzy > 0f)
-        assertFalse(chip(a, "흔들기").isSelected)
+        assertTrue(stage(a).mascot.phoneDebug().flying)
+        assertFalse(chip(a, "던지기").isSelected)
         assertTrue(BuddyPack.played(a).isEmpty())
-    }
-
-    @Test
-    fun `센서는 보일 때만 걸고 스위치를 끄면 바로 푼다`() {
-        val c = open()
-        val a = c.get()
-        val s = stage(a)
-        assertTrue(s.sense.running)
-        c.pause()
-        assertFalse(s.sense.running)
-        c.resume()
-        assertTrue(s.sense.running)
-        a.findViewById<Switch>(R.id.sw_motion).isChecked = false
-        assertFalse(s.sense.running)
-        assertFalse(PhoneSense.enabled(a))
-        c.pause(); c.resume()
-        assertFalse(s.sense.running)
-        a.findViewById<Switch>(R.id.sw_motion).isChecked = true
-        assertTrue(s.sense.running)
-        c.pause().stop().destroy()
-        assertFalse(s.sense.running)
     }
 
     @Test
@@ -289,7 +291,6 @@ class BuddyStageTest {
         val a = open().get()
         val sw = a.findViewById<Switch>(R.id.sw_haptic)
         assertFalse(sw.isChecked)
-        assertTrue(a.findViewById<Switch>(R.id.sw_motion).isChecked)
         sw.isChecked = true
         assertTrue(Haptic.enabled(a))
         sw.isChecked = false
@@ -306,7 +307,7 @@ class BuddyStageTest {
         return ByteArrayOutputStream().also { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
     }
 
-    private fun pack(name: String): ByteArray {
+    private fun pack(vararg names: String): ByteArray {
         val files = ArrayList<Pair<String, ByteArray>>()
         val table = JSONObject()
         listOf("서기" to Color.BLUE, "걷기" to Color.GREEN, "놀람" to Color.YELLOW).forEachIndexed { k, (m, col) ->
@@ -315,8 +316,8 @@ class BuddyStageTest {
             table.put(m, JSONArray().put(JSONObject().put("그림", pic).put("폭", 40).put("높이", 60).put("열", 4)
                 .put("ms", JSONArray(List(3) { 200 })).put("되감기", 0)))
         }
-        val manifest = JSONObject().put("형식", 1).put("캐릭터", JSONArray().put(
-            JSONObject().put("이름", name).put("폴더", "c0").put("보는 쪽", "오른쪽").put("동작", table)))
+        val manifest = JSONObject().put("형식", 1).put("캐릭터", JSONArray(names.map {
+            JSONObject().put("이름", it).put("폴더", "c0").put("보는 쪽", "오른쪽").put("동작", table) }))
         val bytes = ByteArrayOutputStream()
         ZipOutputStream(bytes).use { z ->
             z.putNextEntry(ZipEntry("폰팩.json")); z.write(manifest.toString().toByteArray()); z.closeEntry()
@@ -340,17 +341,19 @@ class BuddyStageTest {
 
     @Test
     fun `고르기 빼기가 예전 설정 칸과 같은 결과를 낸다`() {
-        BuddyPack.importStream(ctx, ByteArrayInputStream(pack("시험떡")))
         val c = open()
         val a = c.get()
         val remove = a.findViewById<Button>(R.id.buddy_remove)
-        // 처음엔 클로디, 빼기 못 누름
+        // 가져온 캐릭터가 없으면 클로디, 빼기 못 누름
         assertTrue(pickChip(a, BuddyPack.CLAUDI) != null)
         assertFalse(remove.isEnabled)
         assertEquals("고른 캐릭터 빼기", remove.text.toString())
         // 옛 팩(새 동작 없음)이 아니라 클로디라 그 줄은 없다
         assertEquals(View.GONE, a.findViewById<TextView>(R.id.buddy_lacks).visibility)
 
+        BuddyPack.importStream(ctx, ByteArrayInputStream(pack("시험떡")))
+        c.pause().resume()
+        assertTrue("가져온 캐릭터가 있으면 고르는 칸에 클로디가 없다", pickChip(a, BuddyPack.CLAUDI) == null)
         pickChip(a, "시험떡")!!.performClick()
         assertEquals("시험떡", BuddyPack.active(a))
         assertTrue(remove.isEnabled)
@@ -369,6 +372,40 @@ class BuddyStageTest {
         assertEquals("「시험떡」 뺌", note.text.toString())
         assertFalse(remove.isEnabled)
         assertTrue(pickChip(a, "시험떡") == null)
+        assertTrue("마지막 팩을 빼면 클로디로", pickChip(a, BuddyPack.CLAUDI)!!.currentTextColor == a.getColor(R.color.bg))
+        stage(a).draw(Canvas(Bitmap.createBitmap(1080, 900, Bitmap.Config.ARGB_8888)))
+        assertTrue(stage(a).mascot.buddy == null)
+    }
+
+    /** 파일 고르는 화면에서 그 팩을 고르고 돌아온 것처럼 가져온다. 안내 줄을 준다. */
+    private fun bring(a: BuddyActivity, key: String, bytes: ByteArray): String {
+        a.findViewById<Button>(R.id.buddy_import).performClick()
+        val started = shadowOf(a).nextStartedActivityForResult
+        val uri = android.net.Uri.parse("content://시험/$key.zip")
+        shadowOf(a.contentResolver).registerInputStream(uri, ByteArrayInputStream(bytes))
+        shadowOf(a).receiveResult(started.intent, android.app.Activity.RESULT_OK, android.content.Intent().setData(uri))
+        val note = a.findViewById<TextView>(R.id.buddy_note)
+        val until = System.currentTimeMillis() + 10_000
+        while (note.text.toString() == "가져오는 중" && System.currentTimeMillis() < until) {
+            Thread.sleep(50)
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+        }
+        return note.text.toString()
+    }
+
+    @Test
+    fun `팩을 가져오면 바로 그 캐릭터가 서고 서 있던 캐릭터가 든 팩이면 그대로다`() {
+        val a = open().get()
+        assertEquals("「하늘이」 가져옴", bring(a, "하나", pack("하늘이")))
+        assertEquals("하늘이", BuddyPack.active(a))
+        assertEquals("「나무」 가져옴", bring(a, "둘", pack("나무")))
+        assertEquals("새로 가져온 캐릭터로 바뀐다", "나무", BuddyPack.active(a))
+        assertEquals("「가을」 등 2명 가져옴", bring(a, "셋", pack("가을", "나무")))
+        assertEquals("같은 캐릭터를 새로 구운 팩이면 안 바뀐다", "나무", BuddyPack.active(a))
+        assertTrue(pickChip(a, "가을") != null)
+        a.findViewById<Button>(R.id.buddy_remove).performClick()
+        assertEquals("하나를 빼면 남은 첫 캐릭터", "가을", BuddyPack.active(a))
+        assertTrue(pickChip(a, BuddyPack.CLAUDI) == null)
     }
 
     @Test
@@ -390,9 +427,9 @@ class BuddyStageTest {
             Thread.sleep(50)
             shadowOf(android.os.Looper.getMainLooper()).idle()
         }
-        assertEquals("「곰돌」 가져옴 · 위에서 고르기", note.text.toString())
+        assertEquals("「곰돌」 가져옴", note.text.toString())
         assertTrue(pickChip(a, "곰돌") != null)
-        assertEquals(null, BuddyPack.active(a))   // 가져오기는 고르기를 안 바꾼다
+        assertEquals("곰돌", BuddyPack.active(a))   // 가져온 캐릭터가 있으면 클로디는 안 선다 (12-28)
 
         // 이상한 파일은 빨간 줄
         val bad = android.net.Uri.parse("content://시험/아님.zip")
@@ -411,7 +448,7 @@ class BuddyStageTest {
 
     private fun preview(name: String) {
         val a = open().get()
-        BuddyPack.markPlayed(a, "톡"); BuddyPack.markPlayed(a, "기울이기"); BuddyPack.markPlayed(a, "끌기")
+        BuddyPack.markPlayed(a, "톡"); BuddyPack.markPlayed(a, "두 번 톡"); BuddyPack.markPlayed(a, "끌기")
         a.showPlays()
         layout(a, 1080, 2340)
         stage(a).stepForPreview(20)

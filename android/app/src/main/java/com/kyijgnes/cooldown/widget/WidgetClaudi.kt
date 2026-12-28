@@ -10,9 +10,12 @@ import android.graphics.Canvas
 import com.kyijgnes.cooldown.Palette
 import com.kyijgnes.cooldown.dino.DinoOverlayActivity
 import com.kyijgnes.cooldown.dino.DinoSpec
+import com.kyijgnes.cooldown.play.PlayStore
 import com.kyijgnes.cooldown.sense.PhoneSense
 import com.kyijgnes.cooldown.wallpaper.Mascot
 import com.kyijgnes.cooldown.wallpaper.MascotSprite
+import com.kyijgnes.cooldown.wallpaper.WallpaperArt
+import kotlin.concurrent.thread
 
 /**
  * 넓은 홈 위젯 오른쪽 끝에 사는 클로디 — **배경화면 대신 위젯을 두는 사람도 공룡 점프를 하게**(2026-09-26).
@@ -109,6 +112,17 @@ object WidgetClaudi {
         for (id in ids(ctx)) w.draw(ctx, mgr, id)
     }
 
+    private var worn = -1L
+
+    /** 홈이나 앱에서 갈아입었으면 위젯도 따라 입는다. 차림이 바뀐 때만 한 번 다시 그린다(매 프레임 불러도 된다). */
+    fun follow(ctx: Context) {
+        val stamp = PlayStore(ctx, "").stamp()
+        if (stamp == worn) return
+        worn = stamp
+        val app = ctx.applicationContext
+        thread(isDaemon = true, name = "위젯 차림") { synchronized(this) { redraw(app) } }     // 그리는 중인 배경화면이 안 멈추게
+    }
+
     private fun ids(ctx: Context): IntArray = try {
         AppWidgetManager.getInstance(ctx).getAppWidgetIds(ComponentName(ctx, WideWidget::class.java))
     } catch (e: Exception) {
@@ -147,7 +161,8 @@ object WidgetClaudi {
         if (s.stage == "away") return bmp     // 판 속에 들어가 있다
         val p = Palette(ctx)
         val m = Mascot()
-        com.kyijgnes.cooldown.BuddyPack.sync(ctx, m)   // 고른 캐릭터가 있으면 그 그림 한 장
+        WallpaperArt.undress(ctx, now)
+        com.kyijgnes.cooldown.BuddyPack.sync(ctx, m)   // 고른 캐릭터가 있으면 입은 차림 그대로 그 그림 한 장
         // 캐릭터는 클로디보다 키가 커서(13칸) 칸을 조금 작게 잡는다
         val u = minOf(wPx / (if (m.buddy != null) 26f else 23f), hPx / (if (m.buddy != null) 15f else 14f))
         val egg = s.stage == "egg"
@@ -163,6 +178,7 @@ object WidgetClaudi {
             }
         }
         m.draw(Canvas(bmp), cx, cy, u, p.coral, p.bg, p.amber, p.label, p.green, p.red, p.title)
+        m.buddy?.close()               // 한 장 그리고 버리는 캐릭터라 펼친 그림을 안 남긴다
         return bmp
     }
 }

@@ -76,6 +76,8 @@ HIDDEN = [
     "cooldown_newver",  # 쿨다운 자기 새 버전 알림
     "cooldown_selfupdate",  # 쿨다운 자기 새 버전 받아 옆에 풀고 바꿔 켜기
     "cooldown_job",  # 세션에서 띄워지면 클로드 데스크톱 job 밖으로 다시 뜨기
+    "cooldown_pack_export",  # 폰팩 굽기 (쓸 때 import 하므로 명시)
+    "cooldown_pack_sync",  # 폰팩을 내 비공개 저장소에 자동으로 올리기
     "cooldown_dino",  # 공룡 점프 규칙·그림표 (클로디를 아주 오래 꾹)
     "cooldown_dino_view",  # 공룡 점프 판 그리기
     "cooldown_main",  # 메인 화면(사용량 세부 + 모든 설정). 앱이 import 하지만 명시해 확실히

@@ -4,8 +4,6 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import com.kyijgnes.cooldown.sense.Haptic
-import com.kyijgnes.cooldown.sense.PhoneSense
-import com.kyijgnes.cooldown.sense.Tilt
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max
@@ -33,11 +31,15 @@ import kotlin.math.sin
  *  - **마구 두드리면 기절**한다(X_X + 별). 박자를 맞히면 덜 지친다.
  *  - **오래 안 건드리면 딴짓**을 한다 — 노트북 두드리기·낮잠·공 놀이·자리 비움.
  *
- * **폰 몸짓(2026-12-02, `docs/모바일 캐릭터 설계.md`)** — 클로디·캐릭터가 같이 받는 입력 문:
- *  `tilt(gx,gy,gz)` 기우뚱·미끄러짐·허우적 · `shake(세기)` 어질 → 헤롱 → 기절(→ 알) · `doubleTap()` 깡충 ·
- *  `dragStart()`/`dragTo(x,y)`/`dragEnd(vx,vy)` 끌림·던지기(날아감 → 헉헉/꽈당) · `rub()` 간지럼 ·
+ * **손가락 놀이와 그 밖의 입력(2026-12-02, `docs/모바일 캐릭터 설계.md`)** — 클로디·캐릭터가 같이 받는 입력 문:
+ *  `doubleTap()` 깡충 · `dragStart()`/`dragTo(x,y)`/`dragEnd(vx,vy)` 끌림·던지기(날아감 → 헉헉/꽈당) ·
+ *  `shake(횟수)` 끌며 흔들기(어질 → 헤롱 → 기절 → 알) · `rub()` 간지럼 ·
  *  `greet()` 인사 · `feed()` 먹기 · `demo(놀이)` 칩 보여 주기. 진동은 `onHaptic`, 해 본 놀이는 `onPlay` 로 밖에 알린다.
  *  아무도 안 부르면 예전과 똑같이 움직인다.
+ *
+ * **놀이 무대(`play/PlayStage.kt`, 12-28)**: 놀이가 있는 캐릭터에만 무대가 붙는다. 여기는 문만 있고 판단은 전부 무대가 한다:
+ *  눌림·꾹·집힘·놓임·흔들림을 `onPlay…` 로 먼저 묻고, 무대는 `playHold`·`playShow`·`playAt` 으로 그림과 자리를 정한다.
+ *  무대가 없으면 이 줄들은 하나도 안 돈다(자리 난수 차례도 그대로).
  *
  * ★ **터치는 배경화면이 직접 받는다** — 런처가 흘려 준 좌표가 클로디 위면 반응.
  *   아이콘·위젯 위를 누르면 그쪽이 먹으므로 우리에게는 안 온다.
@@ -60,7 +62,7 @@ class Mascot {
     // 심심할 때 하는 잔동작 — 한 번에 하나씩, 사이사이 쉰다
     private var blink = 0
     private var look = 0
-    private var headTilt = 0         // 고개 갸웃 (폰 기울기 `tilt()` 와 다르다)
+    private var headTilt = 0         // 고개 갸웃
     private var stretch = 0
     private var wave = 0
     private var lookDir = 1
@@ -172,21 +174,16 @@ class Mascot {
     private var celebrated = ""      // 축하한 풀림 (한 번만)
     private var stillAt = -1f        // 홈 위젯 한 장: 그 동작 장면의 이 몫에서 멈춘 그림 (-1 = 움직임)
 
-    // -------------------------------------------------- 폰 몸짓 (2026-12-02, `docs/모바일 캐릭터 설계.md` 3절)
+    // -------------------------------------------------- 손가락 놀이 · 인사 · 먹기 (2026-12-02, `docs/모바일 캐릭터 설계.md` 3절)
     // 클로디·캐릭터 공통. 입력을 아무도 안 넣으면 전부 0 이라 예전과 똑같이 움직인다 (자리 난수도 안 쓴다).
     /** 진동 요청 — 내는 것은 그리는 쪽(`sense.Haptic`). 없으면 안 낸다. 잠금화면·위젯은 걸지 않는다. */
     var onHaptic: ((Haptic.Kind) -> Unit)? = null
     /** 놀이를 했다 — 놀이 칸 칩 이름(`PLAYS`)으로 알린다. 캐릭터 화면이 `BuddyPack.markPlayed` 로 남긴다. */
     var onPlay: ((String) -> Unit)? = null
-    private var tiltNow = Tilt.FLAT     // 마지막으로 받은 기울기
-    private var leanNow = 0f            // 기우뚱 (-1~1, 양수면 머리가 오른쪽으로)
-    private var posX = 0f               // 제자리에서 밀려난 가로 (칸) — 미끄러짐·끌기·던지기
+    private var posX = 0f               // 제자리에서 밀려난 가로 (칸) — 끌기·던지기
     private var posY = 0f               // 발이 바닥에서 뜬 높이 (칸, 음수가 위) — 끌기·던지기
     private var velX = 0f               // 칸/프레임
     private var velY = 0f
-    private var sliding = false         // 기울여 미끄러지는 중
-    private var upsideF = 0             // 거꾸로 든 채 흐른 프레임
-    private var flail = false           // 거꾸로 들려 허우적
     private var dragging = false        // 손가락에 매달려 끌리는 중
     private var flying = false          // 놓여서 날거나 떨어지는 중
     private var thrown = false          // 던진 것 (느리게 놓은 것은 아니다)
@@ -195,13 +192,31 @@ class Mascot {
     private var pant = 0                // 헉헉 남은 프레임
     private var tickle = 0              // 간지럼 남은 프레임
     private var eat = 0                 // 먹기 남은 프레임
-    private var woke = 0                // 자다가 흔들려 깬 남은 프레임
-    private var dizzy = 0f              // 흔들기 누적 (0 ~ 3, 3 이면 기절)
+    private var woke = 0                // 자다가 쓸려 깬 남은 프레임
+    private var dizzy = 0f              // 끌며 흔든 것이 쌓인 양 (`FAINT_DIZZY` 면 기절)
+    private var dizzyStage = 0          // 0 없음 · 1 어질 · 2 헤롱
     private var heavyCool = 0           // 묵직한 진동은 1초에 한 번까지
-    private var demoTilt = 0            // 놀이 칸 보여 주기: 이 프레임 동안 기운 것으로 친다
     private var demoDrag = 0            // 놀이 칸 보여 주기: 이 프레임 동안 들려 있다
     private var demoing = false         // 보여 주기 중에는 놀이 기록을 안 남긴다
     private var eggX0 = 0f              // 알이 놓인 몸 자리 (칸, 낳을 때 잰다)
+    private var eggFar = 0f             // 그 몸 자리에서 알까지 (칸)
+    private var tuck = 0f               // 벽 옆에서 넓은 그림이 안 잘리게 안으로 당긴 만큼 (칸)
+
+    // -------------------------------------------------- 놀이 무대의 문 (2026-12-28, `docs/모바일 놀기 설계.md` 8.3)
+    /** 캐릭터를 눌렀다. 장면이 받았으면 참(원래 톡 반응이 안 나온다). */
+    var onPlayTap: (() -> Boolean)? = null
+    /** 누른 채 1.2초 지났다. */
+    var onPlayHold: (() -> Unit)? = null
+    /** 끌기 시작했다. */
+    var onPlayGrab: (() -> Unit)? = null
+    /** 끌던 것을 놓았다: 발 자리(칸, 몸 한가운데 기준)와 빠르기(칸/초, 던진 것이 아니면 0). 놀이가 받았으면 참. */
+    var onPlayPut: ((Float, Float, Float, Float) -> Boolean)? = null
+    /** 끌며 흔들어 한 단계 올랐다 (어질 · 헤롱). */
+    var onPlayShake: (() -> Unit)? = null
+    private var playing = false         // 무대가 그림과 자리를 쥐고 있다
+    private var playGone = false        // 물건 속에 숨어 안 보인다
+    private var playTook = false        // 지금 누르고 있는 것은 놀이가 받았다
+    private var playHeld = 0            // 누른 채 흐른 프레임
 
     /** 반짝이 한 알. 색은 **번호로만** 들고 있다 — 팔레트는 그리는 쪽에만 있다. */
     private class Spark(
@@ -228,11 +243,12 @@ class Mascot {
         }
         t++
         stepPhysics()
-        if (faint == 0 && !dino) idleStep()
+        if (faint == 0 && !dino && !playing) idleStep()
         stepEgg()
         if (buddy != null) stepBuddy()
         if (u > 0f) { stepCx = cx; stepCy = cy; stepU = u }
         stepPhone()
+        stepTuck()
     }
 
     private var stepCx = 0f
@@ -271,15 +287,14 @@ class Mascot {
             faint > 0 -> "기절"
             away > 0 -> if (sinkAmount() <= 0f && wave > 0) "인사" else if (rushing) "뛰기" else "자리비움"
             running > 0 -> "뛰기"
+            (dragging || flying) && dizzyStage > 0 -> if (dizzyStage == 2) "헤롱" else "어질"
             dragging || demoDrag > 0 -> "끌림"
             flying -> if (thrown) "날아감" else "점프"
-            flail || sliding -> "허우적"
             thud > 0 -> "꽈당"
             pressed -> "눌림"
             party -> "축하"
             wokeNap || woke > 0 -> "깸"
-            dizzy >= HERONG_AT -> "헤롱"
-            dizzy >= EOJIL_AT -> "어질"
+            dizzyStage > 0 -> if (dizzyStage == 2) "헤롱" else "어질"
             pant > 0 -> "헉헉"
             tickle > 0 -> "간지럼"
             eat > 0 -> "먹기"
@@ -287,7 +302,7 @@ class Mascot {
                 if (trick > 0 || combo > 0) "깡충" else TAP_STAGES[stage]
             exit > 0 -> "서기"
             act.isNotEmpty() -> "딴짓"
-            abs(posX) > 0.01f -> "걷기"                 // 밀려난 자리에서 제자리로 걸어 돌아온다
+            abs(posX) > 0.01f && !playing -> "걷기"                 // 밀려난 자리에서 제자리로 걸어 돌아온다
             mood == "잠" -> "잠"
             abs(walkTo - walkX) > WALK_SPEED -> "걷기"
             wave > 0 -> "인사"
@@ -302,6 +317,80 @@ class Mascot {
     /** 클로디·캐릭터 공통의 지금 동작 이름 (`buddyMotion` 과 같다. 클로디도 같은 이름으로 시험한다). */
     fun motion(): String = buddyMotion()
 
+    // -------------------------------------------------- 놀이 무대가 부르는 것
+    /** 놀이가 끼면 안 되는 때: 공룡과 알 · 기절 · 축하 · 자리 비움. 무대는 이때 물건을 거둔다. */
+    fun playOff(): Boolean = dino || faint > 0 || party || away > 0 || hasEgg
+
+    /** 지금 놀이를 받을 수 있나. */
+    fun playFree(): Boolean = !playOff() && !dragging && !flying && demoDrag == 0 && running == 0 && !rushing
+
+    /** 원래 반응(톡·쓸기·꾹·먹기…)이 아직 보이는 중인가. 그림이 끝까지 돌 때까지다(1모션). */
+    fun playBusy(): Boolean {
+        val b = buddy ?: return false
+        return surprise > 0 || trick > 0 || pressed || tickle > 0 || eat > 0 || woke > 0 || wokeNap || pant > 0 || thud > 0 ||
+            dizzyStage > 0 || abs(vy) + abs(yoff) > 0.6f && touchedLately() || b.playing == null && b.showing in Buddy.STEADY
+    }
+
+    /** 무대가 캐릭터를 쥔다: 거닐기·딴짓·인사를 쉬고 그림과 자리를 무대가 정한다. 놓으면 제자리로 걸어 돌아온다. */
+    fun playHold(on: Boolean) {
+        if (on == playing) return
+        playing = on
+        quiet = 0
+        if (on) {
+            endAct()
+            walkTo = walkX
+            posX += tuck; tuck = 0f            // 보이던 자리에서 이어받는다
+            blink = 0; look = 0; headTilt = 0; stretch = 0; wave = 0
+        } else {
+            playGone = false
+            buddy?.endPlay()
+        }
+    }
+
+    /**
+     * 장면 하나를 처음부터 튼다. `dir` 은 보는 쪽(0 이면 그대로). 아직 안 펼쳐졌으면 거짓이고 지금 그림이 그대로 돈다.
+     * `clip` 이 null 이면 장면을 접고 원래 그림으로 돌린다.
+     */
+    fun playShow(clip: Buddy.Clip?, pace: Float = 1f, dir: Int = 0): Boolean {
+        val b = buddy ?: return false
+        if (dir != 0) faceDir = dir
+        if (clip == null) {
+            b.endPlay()
+            return true
+        }
+        if (!b.play(clip, t, pace)) return false
+        surprise = 0; trick = 0; tickle = 0; eat = 0; woke = 0; pant = 0; thud = 0      // 남은 원래 반응은 여기서 끝
+        dizzy = 0f; dizzyStage = 0
+        wokeNap = false; pressed = false
+        press = 0f; vy = 0f; yoff = 0f
+        return true
+    }
+
+    /** 발을 (x, y) 에 둔다 (칸, 몸 한가운데 기준. 바닥은 `MascotSprite.ROWS / 2`). `dir` 은 보는 쪽(0 이면 그대로). */
+    fun playAt(x: Float, y: Float, dir: Int = 0) {
+        posX = x - walkX - runx
+        posY = min(0f, y - MascotSprite.ROWS / 2f)
+        if (dir != 0) faceDir = dir
+    }
+
+    /** 물건 속에 숨었다: 캐릭터를 안 그린다. */
+    fun playHide(on: Boolean) { playGone = on }
+
+    /** 이 차림을 입힌다: 원래 동작도 그 차림의 표에서 찾는다. */
+    fun wear(outfit: String, stage: String = "") = buddy?.wear(outfit, stage)
+
+    /** 보는 쪽 (-1 왼쪽 / 1 오른쪽). */
+    val facing: Int get() = faceDir
+
+    /** 무대가 놓아주면 설 자리 (칸). */
+    val playHome: Float get() = walkX
+
+    /** 거닐 차례가 온 횟수 (기분이 「여유」면 거니는 대신 손을 흔들지만 그것도 센다). 무대가 이때 가끔 옷장을 꺼낸다. */
+    var strolls = 0
+        private set
+
+    /** 마지막으로 걸은 자리: 몸 한가운데 `x`·`y` 와 칸 크기 (px). 아직 안 걸었으면 칸이 0. */
+    fun playSpot(): FloatArray = floatArrayOf(stepCx, stepCy, stepU)
 
     /** 용수철 한 걸음. 눌림으로 생긴 속도를 제자리(0)로 부드럽게 당긴다. */
     private fun stepPhysics() {
@@ -319,8 +408,10 @@ class Mascot {
             return
         }
 
+        if (touching && onPlayHold != null && ++playHeld == PLAY_HOLD) onPlayHold?.invoke()
+
         // 얹은 채로 HOLD_FRAMES 를 넘기면 '꾹 누름' — 그전까지는 그냥 콕 찌른 것이다
-        if (touching && !pressed) {
+        if (touching && !pressed && !playTook) {
             holdF++
             if (holdF >= HOLD_FRAMES) pressed = true
         }
@@ -445,6 +536,7 @@ class Mascot {
     /** 잔동작 하나 고르기. 깜빡·손 흔들기는 자주. */
     private fun beginGesture() {
         var pick = rndInt(0, 9)
+        if (buddy != null && (pick == 4 || pick == 5) && mood != "잠") strolls++
         // 사용량 기분(캐릭터만): 여유면 거닐 차례에 손을 흔들고, 보통이면 기지개·반짝이 차례에도 거닌다
         if (buddy != null && mood == "여유" && (pick == 4 || pick == 5)) pick = 2
         else if (buddy != null && mood == "보통" && (pick == 6 || pick == 7)) pick = 4
@@ -522,7 +614,16 @@ class Mascot {
      * ★ 홈 화면에서는 런처가 떼기(UP)를 채 갈 수 있어, 반응을 여기서 내야 놀 수 있다.
      */
     fun press() {
+        playHeld = 0
+        playTook = playFree() && onPlayTap?.invoke() == true
         quiet = 0
+        if (playTook) {                                    // 장면이 받았다: 원래 반응은 안 나온다
+            touching = true
+            holdF = 0
+            played("톡")
+            haptic(Haptic.Kind.TICK)
+            return
+        }
         pokeSeq++
         if (act == "nap" && buddy != null) wokeNap = true   // 자다가 눌렸다 (캐릭터는 깸)
         walkTo = walkX                                     // 거닐던 캐릭터는 그 자리에 선다
@@ -597,11 +698,11 @@ class Mascot {
         if (clicks >= FAINT_AT) knockOut()     // 과부하 — 뻗는다
     }
 
-    /** 뻗는다 — 마구 두드리거나 흔들기 3단계. 1초 뒤 알이 굴러 나온다(판을 열 곳이 있을 때). */
+    /** 뻗는다 — 마구 두드리거나 끌며 오래 흔들었다. 1초 뒤 알이 굴러 나온다(판을 열 곳이 있을 때). */
     private fun knockOut() {
         faint = FAINT_FRAMES
         clicks = 0f
-        dizzy = 0f
+        dizzy = 0f; dizzyStage = 0
         surprise = 0
         pressed = false
         press = 0f
@@ -617,6 +718,7 @@ class Mascot {
      */
     fun release() {
         touching = false
+        playTook = false
         holdF = 0
         if (!pressed) return
         pressed = false
@@ -634,51 +736,42 @@ class Mascot {
     /** 끌기 등으로 반응을 물릴 때 — 눌린 것은 그냥 펴진다(튕기지 않는다). */
     fun cancel() {
         touching = false
+        playTook = false
         holdF = 0
         pressed = false
         press = 0f
     }
 
-    // -------------------------------------------------- 폰 몸짓 (2026-12-02)
+    // -------------------------------------------------- 손가락 놀이 · 인사 · 먹기 (2026-12-02)
     /**
-     * 기울기 — 가속도계 중력 값(m/s²) 그대로(`PhoneSense.Listener.onTilt`). 단계는 `Tilt.of` 가 낸다:
-     * 8° 아래 무반응 · 8~25° **기우뚱**(서서 버팀) · 25° 넘으면 **미끄러짐**(벽에 쿵 = 꽈당) ·
-     * 거꾸로 1초 넘게 들면 **허우적**(바로 하면 헉헉). 눕힌 폰은 무반응. 자는 중엔 기우뚱만.
+     * 손에 매달린 채 세게 흔들렸다 — `turns` 는 방향을 바꾼 횟수(`sense.ShakeTurns`). 쌓이면 **어질 → 헤롱 → 기절**
+     * (→ 공룡알)이고 문턱은 PC 와 같다. 기절하면 손에서 떨어져 뻗는다. 끌리는 중이 아니면 안 받는다.
      */
-    fun tilt(gx: Float, gy: Float, gz: Float) {
-        val next = Tilt.of(gx, gy, gz)
-        val was = tiltNow.level
-        tiltNow = next
-        val leaning = next.level == Tilt.Level.LEAN || next.level == Tilt.Level.SLIDE
-        if (leaning && was != Tilt.Level.LEAN && was != Tilt.Level.SLIDE) played("기울이기")
+    fun shake(turns: Int) {
+        if (!dragging || turns <= 0) return
+        quiet = 0
+        dizzy = min(dizzy + turns, FAINT_DIZZY)
+        val was = dizzyStage
+        stepDizzy()
+        if (dizzyStage > was) onPlayShake?.invoke()
+        if (dizzy < FAINT_DIZZY) return
+        dragging = false
+        flying = true
+        thrown = false
+        velX = 0f; velY = 0f
+        knockOut()
     }
 
-    /**
-     * 흔들기 한 번(`PhoneSense.Listener.onShake`, 세기 1~2.5). 쌓이면 **어질 → 헤롱 → 기절**(→ 공룡알),
-     * 멈추면 3초에 걸쳐 식는다. 자는 중이면 **깸**. 축하·판 속·자리 비움·끌리는 중엔 안 받는다.
-     * `allowFaint` 가 거짓이면(잠금화면) 헤롱까지만 간다.
-     */
-    fun shake(strength: Float, allowFaint: Boolean = true) {
-        if (dino || party || away > 0 || hatch > 0 || dragging || flying) return
-        played("흔들기")
-        quiet = 0
-        if (faint > 0) return
-        if (mood == "잠" || act == "nap") {    // 자다가 흔들렸다 — 깜짝 깼다가 다시 잔다
-            woke = WAKE_FRAMES
-            if (act == "nap" && buddy != null) wokeNap = true
-            endAct()
-            surprise = SURPRISE_FRAMES
-            return
-        }
-        endAct()
-        walkTo = walkX
-        val cap = if (allowFaint) FAINT_DIZZY else HERONG_AT + 0.5f
-        dizzy = min(dizzy + SHAKE_GAIN * strength.coerceIn(1f, 2.5f), cap)
-        if (allowFaint && dizzy >= FAINT_DIZZY) knockOut()
+    /** 흔들린 단계(0 없음 · 1 어질 · 2 헤롱). 내려올 때는 문턱보다 더 식어야 한 단계 내린다(그림이 깜빡이지 않게). */
+    private fun stepDizzy() {
+        val up = if (dizzy >= HERONG_AT) 2 else if (dizzy >= EOJIL_AT) 1 else 0
+        if (up > dizzyStage) dizzyStage = up
+        while (dizzyStage > 0 && dizzy < (if (dizzyStage == 2) HERONG_AT else EOJIL_AT) - DIZZY_HYST) dizzyStage--
     }
 
     /** 두 번 톡 — 깡충(앞구르기 한 바퀴). 두 번째 `press` 뒤에 부른다. */
     fun doubleTap() {
+        if (playTook) return                   // 둘째 톡도 놀이가 받았다 (빠르게 파먹기)
         if (dino || faint > 0 || party || away > 0 || dragging || flying) return
         played("두 번 톡")
         quiet = 0
@@ -702,9 +795,9 @@ class Mascot {
         walkTo = walkX
         dragging = true
         flying = false
-        sliding = false
         velX = 0f; velY = 0f
         vy = 0f; yoff = 0f
+        onPlayGrab?.invoke()
         return true
     }
 
@@ -721,6 +814,7 @@ class Mascot {
     /**
      * 놓는다 — 놓는 순간의 손 빠르기(px/초). 빠르면 **던지기**(날아감 → 벽·바닥에 튕김 → 살살 닿으면 헉헉,
      * 세게 닿으면 꽈당), 느리면 그 자리에서 떨어져 통통 튄 뒤 제자리로 걸어간다.
+     * 흔들려 어지러운 채 놓으면 빨라도 그냥 떨어진다(PC 와 같음).
      */
     fun dragEnd(vx: Float, vy: Float) {
         if (!dragging) return
@@ -728,9 +822,14 @@ class Mascot {
         val u = if (stepU > 0f) stepU else 1f
         velX = (vx / u / FPS).coerceIn(-FLY_MAX, FLY_MAX)
         velY = (vy / u / FPS).coerceIn(-FLY_MAX, FLY_MAX)
-        thrown = kotlin.math.hypot(velX, velY) >= FLING_MIN
+        thrown = kotlin.math.hypot(velX, velY) >= FLING_MIN && dizzyStage == 0
         if (!thrown) { velX = 0f; velY = 0f }
         if (thrown) played("던지기")
+        if (onPlayPut?.invoke(bodyAt()[0], MascotSprite.ROWS / 2f + posY, velX * FPS, velY * FPS) == true) {
+            velX = 0f; velY = 0f
+            thrown = false
+            return
+        }
         flyHard = false
         flying = true
     }
@@ -749,7 +848,7 @@ class Mascot {
 
     /** 화면 켜짐(오랜만에 보임) — 인사 한 번. 부르는 쪽은 보통 `rest()` 뒤에 부른다. 자는 중엔 그대로 잔다. */
     fun greet() {
-        if (dino || faint > 0 || party || away > 0 || mood == "잠") return
+        if (dino || faint > 0 || party || away > 0 || mood == "잠" || playing) return
         quiet = 0
         walkTo = walkX
         wave = GREET_FRAMES
@@ -767,7 +866,6 @@ class Mascot {
 
     /**
      * 놀이 칸 칩을 눌렀다 — 그 놀이를 한 번 보여 준다(그림 미리 보기). 이름은 `PLAYS`. 놀이 기록은 안 남긴다.
-     * 흔들기는 헤롱까지만(기절·알은 안 나온다).
      */
     fun demo(play: String) {
         demoing = true
@@ -785,9 +883,6 @@ class Mascot {
                     velX = side * 1.2f; velY = -2.4f
                     thrown = true; flyHard = false; flying = true
                 }
-                "기울이기" -> demoTilt = DEMO_FRAMES
-                "흔들기" -> if (canMove()) { endAct(); dizzy = HERONG_AT + 0.4f }
-                "거꾸로" -> if (canMove()) { endAct(); flail = true; demoFlail = DEMO_FRAMES }
                 "먹기" -> feed()
             }
         } finally {
@@ -795,14 +890,13 @@ class Mascot {
         }
     }
 
-    private var demoFlail = 0           // 놀이 칸 보여 주기: 허우적 남은 프레임
-    private var demoQuiet = 0           // 보여 주기가 흘러가는 동안(쿵·꽈당 포함)은 진동을 안 낸다
+    private var demoQuiet = 0           // 보여 주기가 흘러가는 동안(꽈당 포함)은 진동을 안 낸다
 
     private fun canMove() = !dino && faint == 0 && !party && away == 0 && !dragging && !flying
 
-    /** 폰 몸짓이 몸을 쓰고 있다 — 잔동작·딴짓을 겹치지 않는다. */
-    private fun phoneBusy() = dragging || flying || sliding || flail || thud > 0 || pant > 0 || tickle > 0 ||
-        eat > 0 || woke > 0 || dizzy >= EOJIL_AT || demoDrag > 0 || abs(posX) > 0.01f
+    /** 손가락 놀이·먹기가 몸을 쓰고 있다 — 잔동작·딴짓을 겹치지 않는다. */
+    private fun phoneBusy() = dragging || flying || thud > 0 || pant > 0 || tickle > 0 ||
+        eat > 0 || woke > 0 || dizzyStage > 0 || demoDrag > 0 || abs(posX) > 0.01f
 
     private fun played(name: String) {
         if (!demoing) onPlay?.invoke(name)
@@ -838,7 +932,7 @@ class Mascot {
         posY = posY.coerceIn(ceilY(), 0f)
     }
 
-    /** 폰 몸짓 한 걸음 — 기울기·미끄러짐·날기·되돌아오기·타이머. 입력이 없으면 아무것도 안 바뀐다. */
+    /** 손가락 놀이 한 걸음 — 날기·되돌아오기·타이머. 입력이 없으면 아무것도 안 바뀐다. */
     private fun stepPhone() {
         if (heavyCool > 0) heavyCool--
         if (demoQuiet > 0) demoQuiet--
@@ -848,44 +942,19 @@ class Mascot {
         if (eat > 0) eat--
         if (woke > 0) woke--
         if (demoDrag > 0 && --demoDrag == 0) { flying = true; thrown = false; velX = 0f; velY = 0f }
-        if (dizzy > 0f) dizzy = max(0f, dizzy - DIZZY_DECAY)
+        if (dizzy > 0f) {                      // 매달려 있는 동안은 PC 처럼 천천히, 놓으면 3초 안에 식는다
+            dizzy = max(0f, dizzy - if (dragging) DIZZY_HELD_DECAY else DIZZY_DECAY)
+            stepDizzy()
+        }
         if (dino) return
-
-        // 기울기 → 기우뚱 정도
-        val tl = if (demoTilt > 0) { demoTilt--; Tilt(Tilt.Level.LEAN, 1, 18f) } else tiltNow
-        val target = when (tl.level) {
-            Tilt.Level.LEAN, Tilt.Level.SLIDE ->
-                -tl.side * ((tl.deg - PhoneSense.LEAN_DEG) / (PhoneSense.SLIDE_DEG - PhoneSense.LEAN_DEG)).coerceIn(0.25f, 1f)
-            else -> 0f
-        }
-        val holding = dragging || flying || faint > 0 || away > 0 || party
-        leanNow += ((if (holding) 0f else target) - leanNow) * LEAN_EASE
-
-        // 거꾸로 1초 넘게 → 허우적, 바로 하면 헉헉 한 번
-        if (tl.level == Tilt.Level.UPSIDE && !holding && mood != "잠") {
-            upsideF++
-            if (upsideF >= UPSIDE_FRAMES && !flail) {
-                flail = true
-                played("거꾸로")
-                endAct()
-            }
-        } else {
-            upsideF = 0
-            if (flail && (demoFlail == 0 || --demoFlail == 0)) {   // 바로 했다 — 헉헉 한 번
-                flail = false
-                pant = PANT_FRAMES
-            }
-        }
 
         when {
             dragging -> Unit                   // 손끝이 자리를 정한다
             flying -> stepFly()
-            faint > 0 || away > 0 || party || hatch > 0 -> { sliding = false; velX = 0f }
-            tl.level == Tilt.Level.SLIDE && mood != "잠" && !pressed -> stepSlide(tl.side)
-            else -> {                          // 바로 섰다 — 제자리로 걸어 돌아온다
-                sliding = false
+            faint > 0 || away > 0 || party || hatch > 0 || playing -> velX = 0f
+            else -> {                          // 제자리로 걸어 돌아온다 (어지러우면 다 깬 뒤에)
                 velX = 0f
-                if (abs(posX) > 0.01f && thud == 0 && pant == 0) {
+                if (abs(posX) > 0.01f && thud == 0 && pant == 0 && dizzyStage == 0) {
                     val d = -posX
                     posX += d.coerceIn(-RETURN_SPEED, RETURN_SPEED)
                     if (buddy != null) faceDir = if (d > 0) 1 else -1
@@ -894,24 +963,19 @@ class Mascot {
         }
     }
 
-    /** 미끄러짐 — 낮은 쪽으로 주르륵, 놀이 범위 끝에 세게 닿으면 쿵(꽈당·묵직한 진동). */
-    private fun stepSlide(side: Int) {
-        if (thud > 0) return                   // 쿵 하고 뻗어 있는 동안은 안 밀린다
-        endAct()
-        val fast = if (mood == "허둥") SLIDE_RUSH else 1f
-        velX = (velX + side * SLIDE_ACC * fast).coerceIn(-SLIDE_MAX * fast, SLIDE_MAX * fast)
-        val r = rangeX()
-        val next = posX + velX
-        if (next <= r[0] || next >= r[1]) {
-            posX = next.coerceIn(r[0], r[1])
-            if (abs(velX) >= BUMP_V) bump()
-            velX = 0f
-            sliding = false
-        } else {
-            posX = next
-            sliding = true
+    /**
+     * 벽 옆에 눕거나 쉬는 그림은 선 그림보다 넓어 칸 밖으로 잘린다. 밀려나 있는 동안 그림 폭만큼 안으로 당긴다.
+     * 손에 들렸거나 나는 중 · 자리를 비우는 중 · 무대가 쥔 동안은 자리를 그쪽이 정한다.
+     */
+    private fun stepTuck() {
+        val b = buddy
+        var to = 0f
+        if (b != null && posX != 0f && !dino && !playing && !dragging && !flying && running == 0 && !rushing && away == 0) {
+            val half = min(b.widthAt(BUDDY_H), edgeR - edgeL) / 2f
+            val x = walkX + posX
+            to = x.coerceIn(edgeL + half, max(edgeL + half, edgeR - half)) - x
         }
-        if (buddy != null && sliding) faceDir = side
+        tuck += (to - tuck).coerceIn(-TUCK_SPEED, TUCK_SPEED)
     }
 
     /** 날기·떨어지기 — 벽·천장·바닥에 튕기며 느려지고, 바닥에 자리 잡으면 끝(헉헉 또는 꽈당). */
@@ -955,32 +1019,38 @@ class Mascot {
         }
     }
 
-    private fun bump() {
-        thud = THUD_FRAMES
-        haptic(Haptic.Kind.HEAVY)
-    }
-
     private fun resetPhone() {
-        leanNow = 0f
-        posX = 0f; posY = 0f; velX = 0f; velY = 0f
-        sliding = false; upsideF = 0; flail = false
+        posX = 0f; posY = 0f; velX = 0f; velY = 0f; tuck = 0f
         dragging = false; flying = false; thrown = false; flyHard = false
         thud = 0; pant = 0; tickle = 0; eat = 0; woke = 0
-        dizzy = 0f; demoTilt = 0; demoDrag = 0; demoFlail = 0; demoQuiet = 0
+        dizzy = 0f; dizzyStage = 0; demoDrag = 0; demoQuiet = 0
     }
 
-    /** 시험 — 폰 몸짓 상태 들여다보기 (화면에는 안 쓴다). */
-    fun phoneDebug() = PhoneDebug(posX, posY, leanNow, dizzy, sliding, dragging, flying)
+    /** 시험 — 손가락 놀이 상태 들여다보기 (화면에는 안 쓴다). */
+    fun phoneDebug() = PhoneDebug(posX, posY, dizzy, dragging, flying)
 
-    data class PhoneDebug(val x: Float, val y: Float, val lean: Float, val dizzy: Float,
-                          val sliding: Boolean, val dragging: Boolean, val flying: Boolean)
+    data class PhoneDebug(val x: Float, val y: Float, val dizzy: Float,
+                          val dragging: Boolean, val flying: Boolean)
 
     // -------------------------------------------------- 공룡알
     /** 기절에서 깨어났다 — 넓은 쪽으로 알이 굴러 나온다. */
     private fun layEgg() {
-        eggX0 = (if (buddy != null) walkX else 0f) + posX
+        val home = if (buddy != null) walkX else 0f
+        val gap = if (buddy != null) EGG_GAP + 2f else EGG_GAP
+        eggX0 = home + posX + tuck
         eggSide = if (edgeR >= -edgeL) 1 else -1
         if (EGG_GAP + 5f > (if (eggSide > 0) edgeR else -edgeL)) eggSide = -eggSide
+        eggFar = gap
+        // 밀려난 자리에서 뻗었으면 곧 제자리로 돌아간다: 지금 몸과 돌아갈 몸을 다 비켜 가장 가까운 데에 놓는다
+        if (abs(eggX0 - home) > 0.5f) {
+            val spots = listOf(eggX0 + eggSide * gap, eggX0 - eggSide * gap, home + eggSide * gap, home - eggSide * gap)
+            val fits = spots.filter { it - 5f >= edgeL && it + 5f <= edgeR && abs(it - home) >= gap - 0.01f }
+            val at = fits.filter { abs(it - eggX0) >= gap - 0.01f }.minByOrNull { abs(it - eggX0) } ?: fits.firstOrNull()
+            if (at != null) {
+                eggSide = if (at >= eggX0) 1 else -1
+                eggFar = abs(at - eggX0)
+            }
+        }
         egg = EGG_LIFE
         eggAge = 0
         eggHits = 0
@@ -1014,16 +1084,16 @@ class Mascot {
     /** 알 한가운데 (몸 한가운데 기준 칸) — 굴러 나오는 동안은 포물선, 그 뒤엔 클로디 옆 땅 위. */
     private fun eggAt(): FloatArray {
         val restY = MascotSprite.ROWS / 2f - com.kyijgnes.cooldown.dino.DinoSpec.EGG.size / 2f
-        // 캐릭터는 클로디보다 넓고 거닐므로 그 자리에서 조금 더 떨어져 나온다
+        // 캐릭터는 클로디보다 넓고 거닐므로 그 자리에서 조금 더 떨어져 나온다 (`layEgg`)
         val x0 = eggX0
-        val gap = if (buddy != null) EGG_GAP + 2f else EGG_GAP
+        val gap = eggFar
         if (eggAge >= EGG_POP) return floatArrayOf(x0 + eggSide * gap, restY)
         val k = eggAge / EGG_POP.toFloat()
         return floatArrayOf(x0 + eggSide * gap * k, restY * k - 7f * 4f * k * (1f - k))
     }
 
     /** 지금 몸이 제자리에서 밀려난 만큼 (칸, 가로·세로). 곁에 다는 표시(`PetRefresh`)가 따라다닌다. */
-    fun bodyAt(): FloatArray = floatArrayOf(posX + if (buddy != null) walkX else 0f, posY)
+    fun bodyAt(): FloatArray = floatArrayOf(posX + tuck + if (buddy != null) walkX else 0f, posY)
 
     /** 누른 자리가 알 위인가 (넉넉히). */
     fun hitsEgg(cx: Float, cy: Float, u: Float, x: Float, y: Float): Boolean {
@@ -1097,6 +1167,7 @@ class Mascot {
         shot = 0
         popDrop = 0
         zzz.clear()
+        playHold(false)
         resetPhone()
     }
 
@@ -1249,9 +1320,9 @@ class Mascot {
         val b = buddy
         if (b != null) {                       // 캐릭터: 그려지는 네모 (거니는 자리까지)
             val h = BUDDY_H * u
-            val halfW = max(b.widthAt(h) / 2f, 3f * u)
+            val halfW = max(b.widthAt(h) / b.size / 2f, 3f * u)   // 큰 모자는 빼고 몸만
             val foot = cy + (MascotSprite.ROWS / 2f + yoff + posY) * u
-            return abs(x - (cx + (walkX + runx + posX) * u)) <= halfW + u && y in foot - h - u..foot + u
+            return abs(x - (cx + (walkX + runx + posX + tuck) * u)) <= halfW + u && y in foot - h - u..foot + u
         }
         val halfW = (MascotSprite.COLS / 2f + 2f) * u
         val halfH = MascotSprite.ROWS / 2f * u
@@ -1347,7 +1418,6 @@ class Mascot {
 
         var px = cx + (runx + posX) * u                    // 달려오는 중이면 왼쪽에서 · 밀려난 자리
         var py = cy + (sin(t * 0.089f) * 0.55f + yoff + posY) * u  // 잔잔한 통통 + 용수철 · 들린 높이
-        lean += leanNow * CLAUDI_LEAN                      // 기우뚱 — 계단식으로 비스듬히 버틴다
         py += sink * (edgeB + MascotSprite.ROWS) * u        // 자리 비우러 내려가는 중
         val speed = abs(vy) + abs(yoff)                    // 출렁이는 중이면 신났다
 
@@ -1373,27 +1443,21 @@ class Mascot {
             armL = if (step) -1 else 0
             armR = if (step) 0 else -1
             legs = if (step) MascotSprite.LEGS else MascotSprite.LEGS_RUN
-        } else if (dragging || flying || demoDrag > 0) {   // 끌림·날아감 — 뛰어오른 자세
+        } else if ((dragging || flying) && dizzyStage == 0 || demoDrag > 0) {   // 끌림·날아감 — 뛰어오른 자세
             expr = "surprise"; armL = -1; armR = -1
             legs = MascotSprite.LEGS_RUN
             syk *= 1.08f; sxk *= 0.95f
-        } else if (flail || sliding) {         // 허우적 — 두 팔을 번갈아 휘젓는다
-            val up = (t / 3) % 2 == 0
-            expr = "surprise"
-            armL = if (up) -1 else 0
-            armR = if (up) 0 else -1
-            legs = if ((t / RUN_BEAT) % 2 == 0) MascotSprite.LEGS else MascotSprite.LEGS_RUN
         } else if (thud > 0) {                 // 꽈당 — 납작 눌렸다 펴진다
             val k = thud / THUD_FRAMES.toFloat()
             expr = "blink"; armL = 1; armR = 1
             syk *= 1f - 0.42f * k
             sxk *= 1f + 0.32f * k
             py += 1.7f * k * u
-        } else if (woke > 0) {                 // 자다가 흔들려 깼다
+        } else if (woke > 0) {                 // 자다가 쓸려 깼다
             expr = "surprise"; armL = -1; armR = -1
-        } else if (dizzy >= EOJIL_AT) {        // 어질·헤롱 — 기절의 별 돌기를 약하게, 몸을 휘청
+        } else if (dizzyStage > 0) {           // 어질·헤롱 — 기절의 별 돌기를 약하게, 몸을 휘청
             val k = min(1f, dizzy / FAINT_DIZZY)
-            expr = if (dizzy >= HERONG_AT) "faint" else "surprise"
+            expr = if (dizzyStage == 2) "faint" else "surprise"
             armL = 0; armR = 0
             lean += sin(t * 0.17f) * 0.28f * k
         } else if (pant > 0) {                 // 헉헉 — 팔을 늘어뜨리고 가쁘게 숨쉰다
@@ -1502,8 +1566,8 @@ class Mascot {
         }
 
         drawSprite(c, px, py, u * sxk, u * syk, lean, expr, armL, armR, legs, body, hole, extra, eyeDx)
-        if (dizzy >= EOJIL_AT) {               // 머리 위 별 — 어질은 하나, 헤롱은 둘
-            drawDizzy(c, px, py - MascotSprite.ROWS / 2f * u - u, u, inks[INK_STAR], if (dizzy >= HERONG_AT) 2 else 1)
+        if (dizzyStage > 0) {                  // 머리 위 별 — 어질은 하나, 헤롱은 둘
+            drawDizzy(c, px, py - MascotSprite.ROWS / 2f * u - u, u, inks[INK_STAR], dizzyStage)
         }
         if (lap != null) drawLaptop(c, lap[0], lap[1], u, inks[INK_PROP])
         if (popper != null) drawPopper(c, popper[0], popper[1], u, inks)
@@ -1532,11 +1596,12 @@ class Mascot {
         }
         val h = BUDDY_H * u
         val sink = sinkAmount()
-        val fx = cx + (walkX + runx + posX) * u
+        val fx = cx + (walkX + runx + posX + tuck) * u
         val fy = cy + (MascotSprite.ROWS / 2f + yoff + posY) * u + sink * (edgeB + BUDDY_H) * u
         val want = buddyMotion()
-        if (sink < 1f) {
-            if (stillAt >= 0f) Buddy.still(b.character, want, c, fx, fy, h, stillAt)
+        if (sink < 1f && !playGone) {
+            if (stillAt >= 0f) Buddy.still(b.character, want, c, fx, fy, h, stillAt, b.outfit, b.stage,
+                room = if (b.outfit.isEmpty()) Float.MAX_VALUE else fy)          // 큰 모자는 그림 위 끝을 안 넘게
             else {
                 b.update(want, pokeSeq, t)
                 // 그림이 없는 옛 팩이면 빌린 그림을 눌러서라도 티를 낸다 (먹기 = 씹기, 꽈당 = 납작)
@@ -1546,8 +1611,8 @@ class Mascot {
                     want == "꽈당" && "꽈당" !in own -> 0.6f * thud / THUD_FRAMES.toFloat()
                     else -> 0f
                 }
-                var lean = leanNow * BUDDY_LEAN
-                if (dizzy >= EOJIL_AT && "어질" !in own) lean += sin(t * 0.17f) * 0.15f * min(1f, dizzy / FAINT_DIZZY)
+                // 어질 그림이 없는 옛 팩은 빌린 그림을 휘청이게 한다
+                val lean = if (dizzyStage > 0 && "어질" !in own) sin(t * 0.17f) * 0.15f * min(1f, dizzy / FAINT_DIZZY) else 0f
                 b.draw(c, fx, fy, h, faceDir, t, lean = lean, squash = squash)
             }
         }
@@ -1886,17 +1951,10 @@ class Mascot {
         const val PI = Math.PI.toFloat()
         const val TAU = (Math.PI * 2).toFloat()
 
-        // ── 폰 몸짓 (2026-12-02, 문턱 각도·흔들기 세기는 `PhoneSense` 한 곳에) ──
+        // ── 손가락 놀이 · 인사 · 먹기 (2026-12-02, 흔든 폭과 빠르기 문턱은 `sense.ShakeTurns` 에) ──
         const val FPS = 30f
-        const val LEAN_EASE = 0.15f      // 기우뚱이 따라가는 빠르기
-        const val CLAUDI_LEAN = 0.22f    // 클로디 기우뚱 (계단식 밀기, 줄마다)
-        const val BUDDY_LEAN = 0.18f     // 캐릭터 기우뚱 (키 1 에 대한 머리 밀림)
-        const val SLIDE_ACC = 0.025f     // 미끄러짐 가속 (칸/프레임²)
-        const val SLIDE_MAX = 0.55f      // 미끄러짐 최고 빠르기 (칸/프레임)
-        const val SLIDE_RUSH = 1.6f      // 허둥일 땐 이만큼 더 빨리
-        const val BUMP_V = 0.25f         // 이 빠르기 넘게 벽에 닿으면 쿵
+        const val TUCK_SPEED = 1.5f      // 벽 옆의 넓은 그림을 안으로 당기는 빠르기 (칸/걸음)
         const val RETURN_SPEED = 0.15f   // 밀려난 자리에서 제자리로 걸어 돌아오는 빠르기
-        const val UPSIDE_FRAMES = 30     // 거꾸로 이만큼(1초) 넘게 들면 허우적
         const val FINGER_GAP = 1f        // 끌 때 발이 손끝보다 이만큼(칸) 위 (손가락에 안 가리게)
         const val FLING_MIN = 0.8f       // 놓는 빠르기가 이만큼(칸/프레임) 넘으면 던진 것
         const val FLY_MAX = 6f
@@ -1911,18 +1969,22 @@ class Mascot {
         const val PANT_FRAMES = 60       // 헉헉
         const val TICKLE_FRAMES = 60     // 간지럼
         const val EAT_FRAMES = 90        // 먹기
-        const val WAKE_FRAMES = 40       // 자다 흔들려 깸
+        const val WAKE_FRAMES = 40       // 자다 쓸려 깸
         const val GREET_FRAMES = 32      // 인사
         const val HOP_TRICK = 18         // 두 번 톡 깡충 (앞구르기 한 바퀴)
         const val HEAVY_COOL = 30        // 묵직한 진동은 1초에 한 번까지
-        const val SHAKE_GAIN = 0.35f     // 흔들기 한 번에 쌓이는 양 (세기 배수)
-        const val DIZZY_DECAY = 3f / 90f // 3초에 걸쳐 식는다
-        const val EOJIL_AT = 0.4f        // 어질
-        const val HERONG_AT = 1.8f       // 헤롱
-        const val FAINT_DIZZY = 3f       // 기절
+        // 끌며 흔들기 — PC `skins/base.py` 의 `SHAKE_STAGES`·`SHAKE_DECAY`·`SHAKE_HYST` 와 같다 (방향 한 번 바꿈 = 1)
+        const val EOJIL_AT = 9f          // 어질
+        const val HERONG_AT = 20f        // 헤롱
+        const val FAINT_DIZZY = 32f      // 기절
+        const val DIZZY_HYST = 3f        // 내려올 때는 이만큼 더 식어야 한 단계 내린다
+        const val DIZZY_HELD_DECAY = 1.5f / FPS         // 매달린 동안 식는 빠르기 (초에 1.5)
+        const val DIZZY_DECAY = FAINT_DIZZY / 3f / FPS  // 놓은 뒤 — 가장 어지러워도 3초면 깬다
         const val DEMO_FRAMES = 45       // 놀이 칸 보여 주기 길이
         const val DEMO_LIFT = 3f
         const val DEMO_QUIET = 150       // 보여 주기 뒤 이만큼(5초)은 진동 없음
+
+        const val PLAY_HOLD = 36         // 차림을 벗기는 꾹 (1.2초, PC `TUNE.STRIP_HOLD`)
 
         // 캐릭터팩 캐릭터 (`buddy`)
         const val BUDDY_H = 13f          // 캐릭터 키 (칸). 클로디(10칸)보다 조금 크게 — 그림이 잘 보이게

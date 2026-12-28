@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- 쿨다운 새 버전을 묻고 받을 때만 쓴다 (update/). 사용량은 폰 안에서 읽는다 -->
+    <!-- 쿨다운 새 버전과 이어 둔 저장소의 캐릭터팩을 받을 때만 쓴다 (update/). 사용량은 폰 안에서 읽는다 -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -84,6 +84,14 @@
             android:exported="false"
             android:label="캐릭터"
             android:parentActivityName=".MainActivity" />
+
+        <!-- PC 에서 자동으로 받기 (내 비공개 저장소) -->
+        <activity
+            android:name=".PackLinkActivity"
+            android:exported="false"
+            android:label="@string/pack_title"
+            android:parentActivityName=".BuddyActivity"
+            android:windowSoftInputMode="adjustResize" />
 
         <!-- 홈 위젯에서 공룡알을 깨면 뜨는 공룡 점프 — 투명해서 판만 위젯 줄에 보인다.
              최근 앱 목록에 안 남고 앱 본체와 다른 작업으로 뜬다(누르면 앱이 딸려 오지 않게). -->
