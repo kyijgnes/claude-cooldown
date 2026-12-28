@@ -594,6 +594,7 @@ class Thing:
         self.zone = SIDE        # 서 있거나 가고 있는 자리 (IN · SIDE)
         self.loose = False      # 캐릭터에게 놓아 준 것: 임자가 없으면 바닥에 닿은 뒤 빈자리로 간다
         self.aloft = False      # 바닥이 아니라 바 윗변에 붙어 뜬다 (비구름)
+        self.cell = None        # 꺼낸 서랍 칸 (그때의 `Closet.goods`, 그 줄)
         self.lift = 0.0         # 뜬 것이 바 윗변보다 더 올라간 px (비를 뿌리는 구름)
         self.shift = 0          # 그림만 옆으로 비키는 px (흔들림)
         self.home = None        # 돌아감: (시작 때, 시작 점, 끝 점)
@@ -784,6 +785,21 @@ class Closet:
                 return self.at_open[0] + (s[0] + s[2]) / 2, self.at_open[1] + s[3]
         return None
 
+    def cell_xy(self, cell):
+        """서랍 칸의 발 가운데 (화면). 큰 장이 안 열렸으면 None."""
+        s = cell[1][2]
+        return None if self.at_open is None else (self.at_open[0] + (s[0] + s[2]) / 2, self.at_open[1] + s[3])
+
+    def take_back(self, cell) -> None:
+        """안 쓴 물건이 서랍 칸으로 돌아왔다. 그사이 서랍을 다시 열었으면 새로 채운다."""
+        self.look = None
+        if cell is None or not self.pulled:
+            return
+        if cell[0] is self.goods:
+            self.goods.append(cell[1])
+        else:
+            self.pull(True)
+
     def tick(self, now: float, dt: float, field: Field) -> None:
         st = self.state
         was = st.on
@@ -945,6 +961,7 @@ class Things:
         self.pressed = mouse_down       # 시험이 갈아 끼운다
         self.pointer = canvas.winfo_pointerxy   # 커서 자리. 엔진과 시험이 갈아 끼운다
         self.clock: Callable[[], float] | None = None  # 손 빠르기를 잴 시계 (없으면 마지막 틱 때)
+        self.wanted: Callable[[str], bool] = lambda _name: False   # 캐릭터가 곧 쓸 물건 (장면이 막 시작하려 한다)
         self.outside: Callable[[str], bool] = lambda _name: False  # 바 안에는 못 서는 물건 (캐릭터가 타거나 숨는 것)
 
     # ------------------------------------------------ 엔진이 부르는 것
@@ -1062,7 +1079,7 @@ class Things:
         if t is None:
             return
         t.aloft = True
-        if t.mode not in ("듦", "낢"):
+        if t.mode not in ("듦", "낢", "돌아감"):
             t.mode, t.fresh = "뜸", False
             t.body.stand(t.body.x if x is None else x, self._rest(t))
             t.show()
@@ -1254,8 +1271,13 @@ class Things:
 
         t.mode, t.clear, t.thrown = "낢", False, False
         sec = launch(b, self.field, spot, vx, vy, self._rest(t))
-        if got[0] is None:
-            t.fade_to = 0.0
+        if got[0] is None:              # 설 데가 없다: 서랍이 열려 있으면 제자리로, 아니면 옅어진다
+            if self.wanted(t.name):     # 곧 집어 갈 것이다: 발치에 둔다
+                t.loose = True
+            elif t.fade_to > 0 and t.cell is not None and self.closet.pulled and self.closet.at_open is not None:
+                self._go_home(t)
+            else:
+                t.fade_to = 0.0
             return sec
         t.zone = got[0][0]
         if b.box[1] >= self.field.top - 2 and b.y <= self.field.floor + 2 and abs(b.land - b.x) > b.w / 2:
@@ -1288,7 +1310,7 @@ class Things:
             t.body.x, t.body.y = ax + (bx - ax) * e, ay + (by - ay) * e
             if p >= 1:
                 self._drop(t)
-                self.closet.look = None
+                self.closet.take_back(t.cell if t.fade_to > 0 else None)
                 return
         if t in self.things:
             t.show()
@@ -1298,7 +1320,7 @@ class Things:
         zone, w = self.field.zone(t.zone), t.body.w
         if zone is None or zone[1] - zone[0] < w:
             self._fall(t)
-            if t.fade_to <= 0:          # 갈 데가 없다: 여기는 이제 아이콘 자리니 바로 없어진다
+            if t.fade_to <= 0 and t.mode != "돌아감":          # 갈 데가 없다: 여기는 이제 아이콘 자리니 바로 없어진다
                 self._drop(t)
             return
         t.body.y = self._rest(t)
@@ -1325,8 +1347,8 @@ class Things:
                 self._say("놓임", t, place="바닥", thrown=t.thrown)
 
     def _go_home(self, t: Thing) -> None:
-        """꺼낸 옷이 옷장 제자리로 돌아간다. 옷장이 닫혔으면 그 자리에서 사라진다."""
-        end = self.closet.slot_xy(t.name)
+        """꺼낸 옷이나 서랍 속 물건이 제자리로 돌아간다. 옷장이 닫혔으면 그 자리에서 사라진다."""
+        end = self.closet.slot_xy(t.name) if t.cell is None else self.closet.cell_xy(t.cell)
         if end is None:
             self.closet.out = ""
             t.source = "옷장"
@@ -1402,7 +1424,7 @@ class Things:
             t = Thing(self, o.name, im, bx, by)
             self.things.append(t)
             h["t"], h["off"] = t, (0, im.height / 2)
-            del c.goods[i]
+            t.cell = c.goods, c.goods.pop(i)
             self._redraw_closet()
             return True
         o, s = c.outfits[i], c.slots[i]

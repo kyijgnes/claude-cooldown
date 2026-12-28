@@ -473,6 +473,11 @@ def _refuse(item: str) -> Scene:
     return Scene((_step("거절"),), things=(ThingOp("돌려놓음", item),), result="거절")
 
 
+def puzzled(item: str) -> Scene:
+    """받고 싶어도 놀 자리가 없다: 갸웃하고 안 쓴다."""
+    return Scene((_step("갸웃", target=item),))
+
+
 def _manners(s: State, a: Act) -> tuple:
     """먹기 앞에 붙는 걸음: 약 올렸으면 잠깐 토라지고, 같은 것이 세 번째면 갸웃한다."""
     if _sulking(s, a.at):

@@ -28,6 +28,7 @@ ALPHA = 80                  # 가는 빗줄기가 끊기지 않게 낮게 자른
 FRAMES = 12                 # 한 그림에서 쓰는 장면 수의 한도
 POOL_LATE, POOL_GROW, POOL_DRY = 1.5, 6.0, 4.0     # 웅덩이: 늦게 생김 · 커짐 · 마름 (초)
 POOL_SIZES = (0.35, 0.5, 0.65, 0.8, 0.9)
+POOL_FLAT = 0.2             # 웅덩이의 높이는 폭의 이만큼까지: 두꺼운 그림도 바닥에 납작하게 깔린다
 
 
 def _through(top: tk.Toplevel) -> None:
@@ -62,13 +63,16 @@ class Rain:
         self.last[what] = got = self.rng.choice(rest)
         return got
 
-    def _frames(self, key, path: str, high: float):
+    def _frames(self, key, path: str, high: float, flat: float = 0):
         """[(그림, ms), …]. 아직 옮기는 중이면 None, 깨진 그림이면 빈 것.
-        ★ 성긴 그림은 화면에 올릴 그림으로 옮기는 데 한 장에 8ms 쯤 든다: 한 틱에 한 장씩만 한다."""
+        ★ 성긴 그림은 화면에 올릴 그림으로 옮기는 데 한 장에 8ms 쯤 든다: 한 틱에 한 장씩만 한다.
+        `flat` 이면 둘레의 빈 데를 잘라 바닥에 붙이고 높이를 폭의 `flat` 배까지로 누른다."""
         from PIL import Image, ImageTk
         if key not in self.pics:
             try:
                 left = pack.read_frames(path)[:FRAMES]
+                if flat:
+                    left = self._flat(left, high, flat)
             except Exception:  # noqa: BLE001  그림 하나가 깨져도 나머지는 그대로 돈다
                 left = []
             self.pics[key] = left, []
@@ -77,12 +81,24 @@ class Rain:
         if left and self.room:
             self.room = False
             im, ms = left.pop(0)
-            size = max(1, round(im.width * high / im.height)), max(1, round(high))
+            size = im.size if flat else (max(1, round(im.width * high / im.height)), max(1, round(high)))
             if im.size != size:
                 im = im.resize(size, Image.LANCZOS)
             im.putalpha(im.getchannel("A").point(lambda v: 255 if v >= ALPHA else 0))
             out.append((ImageTk.PhotoImage(im, master=self.master), max(20, ms)))
         return None if left else out
+
+    @staticmethod
+    def _flat(frames, high: float, flat: float) -> list:
+        """장면마다 같은 네모로 둘레를 자르고 납작하게 줄인다."""
+        from PIL import Image
+        boxes = [im.getchannel("A").point(lambda v: 255 if v >= ALPHA else 0).getbbox() for im, _ in frames]
+        boxes = [b for b in boxes if b] or [(0, 0, *frames[0][0].size)]
+        box = *(min(b[i] for b in boxes) for i in (0, 1)), *(max(b[i] for b in boxes) for i in (2, 3))
+        k = high / frames[0][0].height
+        wide, tall = (box[2] - box[0]) * k, (box[3] - box[1]) * k
+        size = max(1, round(wide)), max(1, round(min(tall, wide * flat)))
+        return [(im.crop(box).resize(size, Image.LANCZOS), ms) for im, ms in frames]
 
     # ------------------------------------------------ 한 틱
     def tick(self, dt: float, rows: dict, raining: bool, field, x: float, head: float, cloud: float,
@@ -173,7 +189,7 @@ class Rain:
                            cover[2] - left, high, cover[0] - left, high) if lines and cover else None)
         grown = self.t - POOL_LATE
         size = POOL_SIZES[min(len(POOL_SIZES) - 1, int(max(0.0, grown) / POOL_GROW * len(POOL_SIZES)))]
-        pool = self._frames(("웅덩이", size), self.pool["그림"], self.pool["키"] * size) \
+        pool = self._frames(("웅덩이", size), self.pool["그림"], self.pool["키"] * size, POOL_FLAT) \
             if self.pool and grown >= 0 else []
         if pool:
             if "웅덩이" not in self.ids:

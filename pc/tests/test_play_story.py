@@ -1,6 +1,7 @@
 """바 안팎 놀이가 엔진까지 이어지는지(`skins/stage.py` · `buddy.py`): 가짜 시계로 물건을 주고 장면을 끝까지 튼다.
 그림은 `test_play_data` 가 만든 시험 팩이고 창은 전부 화면 밖 자리에 뜬다.
 ★ 틱마다 `in_band` 가 본다: 물건 · 옷장 · 비 · 노는 캐릭터가 바의 높이를 안 넘고 숫자와 아이콘을 안 가린다."""
+import glob
 import os
 import random
 import sys
@@ -131,7 +132,8 @@ class Rig:
             look("바 옆", b._carry.geo, wide=False)
             assert self.gap is None or self.gap[0] - 1 <= f.x - b.w / 2 or b.w > self.gap[1] - self.gap[0]
         elif b.mode == "놀이" and b.frames:
-            assert b.frames[0][0].height() <= H and b.x - b.w / 2 >= b.x0 - 1, (b.x, b.w, b.x0)
+            lean = stage.LEAN if f.closet_on else 0         # 옷장이 나와 있으면 구분선에 조금 기대 비켜 준다
+            assert b.frames[0][0].height() <= H and b.x - b.w / 2 >= b.x0 - 1 - lean, (b.x, b.w, b.x0)
 
     # ------------------------------------------------ 손
     def put(self, name, x=OX - 100):
@@ -262,7 +264,7 @@ def world(tkroot, tmp_path, monkeypatch):
     stage._keep.clear()
 
     def build(**kw):
-        made.append(Rig(tkroot, root, monkeypatch, **kw))
+        made.append(Rig(tkroot, build.root, monkeypatch, **kw))
         return made[-1]
 
     build.root = root
@@ -1932,6 +1934,84 @@ def test_thing_from_the_drawer_can_be_given(world):
     r.until(lambda: r.role == "먹음", 5)
     assert t.source == ""
     r.until(lambda: r.f.state.full == 1, 8)
+
+
+MINE = [os.path.dirname(os.path.dirname(p)) for p in glob.glob(os.path.expanduser("~/.claude_cooldown_pack/*/놀이/놀이.json"))]
+ANSWERS = {"구름": "탐", "덤불": "갸웃", "비구름": "갸웃", "우산": "쥐고 놂"}      # 바 옆에 자리가 없을 때
+
+
+def press_each(r):
+    """서랍 속 물건을 하나씩 눌러 (이름, 한 일들, 서랍에 남았나). 매번 옷장을 새로 열고 처음 상태에서 한다."""
+    f, c = r.f, r.f.things.closet
+    for name in [n for n, i in f.play.items().items() if cp.WEAR not in i.props]:
+        f.fold()
+        f.state = cp.State()
+        r.run(0.2)
+        f.open_closet()
+        r.run(0.8)
+        c.press_shut(0, 0)
+        r.run(0.2)
+        assert c.state.open
+        c.pull(True)
+        i = [o.name for o, *_ in c.goods].index(name)
+        f.things._grab_slot(("물건", i), 0, 0)
+        r.drop()
+        did = []
+        for _ in range(round(3 / DT)):
+            r.run(DT)
+            if f.run is not None and f.run.on and f.run.step.role not in did:
+                did.append(f.run.step.role)
+        yield name, did, name in [o.name for o, *_ in c.goods]
+
+
+@pytest.mark.parametrize("mine", [False, pytest.param(True, marks=pytest.mark.skipif(not MINE, reason="내 팩이 없다"))],
+                         ids=["시험 팩", "내 팩"])
+@pytest.mark.parametrize("gap", [GAP, None], ids=["자리 있음", "자리 없음"])
+def test_every_thing_in_the_drawer_gets_an_answer(world, tkroot, monkeypatch, gap, mine):
+    """어느 물건을 눌러도 반응한다. 놀 자리가 없으면 바 안에서 놀거나, 갸웃하고 안 쓴 물건은 서랍에 남는다."""
+    if mine:
+        world.root = os.path.dirname(MINE[0])
+        r = world(name=os.path.basename(MINE[0]), gap=gap)
+    else:
+        with_drawer(world)
+        r = world(gap=gap)
+    seen = list(press_each(r))
+    assert len(seen) > 5
+    for name, did, left in seen:
+        assert did, name
+        assert did != ["쳐다봄"] or not r.f.play.props(name), name
+        assert left == (gap is None and did[0] in ("갸웃", "쳐다봄")), (name, did)      # 안 썼다
+        if gap is None and name in ANSWERS:
+            assert did[0] == ANSWERS[name], (name, did)
+        if gap and cp.WETS in r.f.play.props(name):
+            assert did == ["허겁지겁"]               # 쳐다보기만 하지 않고 비가 내린다
+
+
+def test_thing_dropped_with_no_room_goes_back_to_the_drawer(world):
+    """설 데가 없는 데 놓으면 서랍 제자리로 돌아온다."""
+    r, c, x, y = from_drawer(world)
+    r.gap = None
+    r.run(DT)
+    c.press_open(x, y)
+    for i in range(1, 11):
+        r.f.things._move(x - 20 * i, y - 4 * i)
+        r.run(DT)
+    assert "사과" not in [o.name for o, *_ in c.goods]
+    r.drop()
+    r.run(1)
+    assert "사과" in [o.name for o, *_ in c.goods] and not r.f.things.names()
+
+
+def test_puddle_lies_flat(world):
+    """두꺼운 웅덩이 그림도 바닥에 납작하게 깔린다."""
+    r = world()
+    r.f.play.rain = rain_rows(r, "책")
+    rain(r)
+    r.until(lambda: r.f.rain.t > stage.rn.POOL_LATE + 5, 20)
+    w = r.f.rain
+    im = next(v[1][0][0] for k, v in w.pics.items() if k[0] == "웅덩이" and v[1])
+    assert 1 <= im.height() <= max(1, round(im.width() * stage.rn.POOL_FLAT))
+    assert w.canvas.coords(w.ids["웅덩이"])[1] == w.geo[3]
 
 
 def test_left_end_brings_one_even_onto_a_thing(world):

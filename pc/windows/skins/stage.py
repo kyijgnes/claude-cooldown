@@ -84,6 +84,11 @@ class Run:
     way: int = 1
 
     @property
+    def wet(self) -> bool:
+        """비를 맞는(즐기는·피하는) 장면인가."""
+        return bool(self.scene.changes.get("rain"))
+
+    @property
     def step(self) -> cp.Step:
         return self.scene.steps[self.i]
 
@@ -101,6 +106,7 @@ class Stage:
         self.things.clock = lambda: self.b.now()
         self.things.pointer = lambda: buddy.pointer() if buddy.pointer is not None else buddy.c.winfo_pointerxy()
         self.things.outside = lambda n: bool(self.play.props(n) & {cp.RIDE, cp.HIDE, cp.WETS})
+        self.things.wanted = self._wanted
         self._x = self._y = 0.0
         self.reach = 0
         self.out = False            # 놀러 바 옆에 나가 있다 (끌려 나간 것은 아님)
@@ -322,7 +328,7 @@ class Stage:
                 self.wait = None
             self._warm(item)
             r = self.run
-            if r is not None and (r.pinned == item or self._soft() and r.act.kind != cp.RAIN):
+            if r is not None and (r.pinned == item or self._soft() and not r.wet):
                 self.stop()
             if self.state.held == item:
                 self.state = replace(self.state, held="")
@@ -333,7 +339,8 @@ class Stage:
             return
         props = self.play.props(item)
         t = self.thing(item)
-        soon = self.run is not None and self.run.scene.then is not None and self.run.scene.then.kind == cp.RAIN
+        r = self.run
+        soon = r is not None and (r.wet or r.scene.then is not None and r.scene.then.kind == cp.RAIN)
         raining = cp.WETS in props and (self.state.rain or soon)  # 이미 이 구름으로 비가 온다 (곧 온다)
         if kind == "놓임":
             if item in self.quiet:
@@ -385,7 +392,7 @@ class Stage:
     def _soft(self) -> bool:
         r = self.run
         if r is None or not r.on:
-            return r is None or r.i == 0 and r.act.kind != cp.RAIN      # 비는 일단 내리기 시작해야 이어진다
+            return r is None or r.i == 0 and not r.wet      # 비는 일단 내리기 시작해야 이어진다
         st = r.step
         return st.role in SOFT or st.loop or st.tap
 
@@ -403,6 +410,9 @@ class Stage:
                 side = True         # 손에 쥐면 글자를 가릴 폭이다: 바 옆에서 논다
         if act.kind == cp.RAIN:
             side = True
+        cramped = side and not self.up and self.things.field.yard is None      # 바 옆에 나갈 데가 없다
+        if cramped and t is not None and self._indoors(t):
+            side = cramped = False
         if act.kind == cp.GIVE and t is not None and not t.source and not act.chain:
             act = replace(act, far=side != self.up or abs(t.body.x - self.x) > (self.size()[0] + t.body.w) / 2 + th.NEAR)
         if act.item and t is None and act.kind not in (cp.RAIN, cp.DRY) and not self.closet_on:
@@ -413,9 +423,11 @@ class Stage:
         if act.kind == cp.PUT and act.item in self.by_hand and state.spot == cp.IN_BAR:
             state = replace(state, spot=cp.FLOOR)       # 사용자가 놓아 준 것은 가지러 간다
         self.by_hand.discard(act.item)
-        scene = cp.decide(state, act, self.play, self.rng)
+        scene = cp.puzzled(act.item) if cramped and act.kind == cp.GIVE else cp.decide(state, act, self.play, self.rng)
         if scene.native:
             return False
+        if cramped and act.kind == cp.GIVE:     # 갸웃하고 물건은 서랍으로 돌아간다
+            side = False
         goal = next((self.thing(st.target) for st in scene.steps if st.path == cp.TO), None)
         if goal is not None:
             side = goal.zone == th.SIDE
@@ -432,6 +444,16 @@ class Stage:
         for c in clips:
             b._warm(c)
         return True
+
+    def _indoors(self, t) -> bool:
+        """바 옆에 자리가 없을 때 바 안에서라도 할 수 있나: 타는 것, 그림에 물건이 그려진 것."""
+        return cp.RIDE in self.play.props(t.name) or self.play.drawn("쥐고 놂", self.state.outfit, t.name)
+
+    def _wanted(self, name: str) -> bool:
+        """받은 물건을 지금 장면이 쓰는 중이거나 하던 일을 마치고 쓸 것이다."""
+        r = self.run
+        return (r is not None and any(op.item == name and op.op != "돌려놓음" for op in r.scene.things)
+                or self.wait is not None and self.wait[0].kind == cp.GIVE and self.wait[0].item == name)
 
     def _asked(self) -> bool:
         """사용자가 손댄 일 때문인가 (바 옆에 나가도 되나)."""
@@ -465,7 +487,7 @@ class Stage:
         r.later = []
         if r.pinned and r.pinned not in (self.state.held, r.bring) and self.thing(r.pinned):
             self.back(r.pinned)
-        if r.hidden:
+        if r.hidden and r.hidden != self.state.held:    # 쥔 것은 `_hands` 가 그림을 보고 정한다 (한 틱 비치지 않게)
             self.things.hide(r.hidden, False)
         r.pinned = r.hidden = ""
         if self.gone:
@@ -657,7 +679,7 @@ class Stage:
                 r.way = 1 if self.x >= t.body.x else -1
             self.x = th.clamp(self.x + r.way * speed * dt, lo, hi)
             if st.path == cp.PACE:      # 자리 끝이나 오가는 폭의 끝에서 돌아선다
-                far = PACE_RAIN if r.act.kind == cp.RAIN else PACE_FAR
+                far = PACE_RAIN if r.wet else PACE_FAR
                 r.x0 = th.clamp(r.x0, min(lo + far, (lo + hi) / 2), max(hi - far, (lo + hi) / 2))
                 r.way = -1 if self.x >= min(hi, r.x0 + far) else 1 if self.x <= max(lo, r.x0 - far) else r.way
             self.b._face(r.way)
@@ -1288,7 +1310,8 @@ class Stage:
         if t is None:
             return
         if r.step.layer == "뒤":
-            self.things.pin(r.pinned, x if r.step.path == cp.LIFT else t.body.x, f.floor,
+            ride = x if self.up else at(r.pinned, 0)      # 탄 구름도 글자를 안 가린다
+            self.things.pin(r.pinned, ride if r.step.path == cp.LIFT else t.body.x, f.floor,
                             under=b._carry.top if self.up else None)
         else:
             self.things.pin(r.pinned, at(r.pinned, b.dir * w * 0.32), y - h * 0.24)
@@ -1298,9 +1321,9 @@ class Stage:
         clouds = [n for n in self.things.names() if cp.WETS in self.play.props(n)]
         for n in clouds:
             t = self.thing(n)
-            if not t.aloft:
+            if not t.aloft and t.mode != "돌아감":
                 self.things.float_at(n)
-                if not self.state.rain and t.mode != "듦":
+                if not self.state.rain and t.mode != "듦" and not (self.run is not None and self.run.act.item == n):
                     self.ask(cp.Act(cp.PUT, n, cp.AIR, now))    # 떠서 나타났다: 쳐다본다
         if not self.state.rain:
             self.cloud_t = 0.0
