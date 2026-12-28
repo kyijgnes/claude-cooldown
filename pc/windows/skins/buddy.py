@@ -348,6 +348,7 @@ class Buddy:
         self.fun = None     # stage.Stage
         self._reels = None  # reels.Reels: 그림을 눌러 쥐고 상한을 둔다
         self._img = None    # 지금 보이는 그림 (창고가 버려도 화면에서 안 사라지게 쥔다)
+        self._tripped = ""  # 틱에서 마지막으로 난 예외
         self.keep = 0.0     # 바 안에 선 물건에게 내준 오른쪽 폭
         self.on_poke = None  # 앱이 건다: 바 옆에서 노는 캐릭터를 눌렀다 (바를 누른 것처럼 새로 고침)
 
@@ -2272,13 +2273,34 @@ class Buddy:
                 self.fun.close()
                 self._reels.close()
             return
-        if self.step() or self._dirty or not self._items:
-            self._dirty = False
-            self._draw()
-        if self._egg_dirty:
-            self._egg_dirty = self._egg is not None or self._dino_at is not None
-            self._draw_egg()
-        self.c.after(TICK_MS, lambda: self._tick(gen))
+        try:
+            if self.step() or self._dirty or not self._items:
+                self._dirty = False
+                self._draw()
+            if self._egg_dirty:
+                self._egg_dirty = self._egg is not None or self._dino_at is not None
+                self._draw_egg()
+        except Exception as e:  # noqa: BLE001  ★ 틱이 끊기면 떠 있던 물건과 캐릭터가 화면에 그대로 남는다
+            self._stumble(e)
+        finally:
+            try:
+                self.c.after(TICK_MS, lambda: self._tick(gen))
+            except tk.TclError:     # 앱이 닫히는 중
+                pass
+
+    def _stumble(self, e: Exception) -> None:
+        """틱에서 예외가 났다: 놀던 것을 거두고 다음 틱을 잇는다. 같은 예외는 한 번만 앱 기록에 남긴다."""
+        if self.fun is not None:
+            try:
+                self.fun.fold()
+            except Exception:  # noqa: BLE001
+                self.fun.things.close_all()
+        if self._carry is not None and self.mode != "끌림":     # 화면 어딘가에 멈춰 있지 않게
+            self._land()
+            self.mode, self.x, self.y, self.vy = "", self.home_x, 0.0, 0.0
+        if repr(e) != self._tripped:
+            self._tripped = repr(e)
+            raise e
 
     def _draw(self) -> None:
         if not self.frames:

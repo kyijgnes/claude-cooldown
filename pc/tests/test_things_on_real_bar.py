@@ -24,6 +24,7 @@ from skins.base import set_palette  # noqa: E402
 from skins.buddy import Buddy  # noqa: E402
 
 OX, OY, DT = -4400, -3000, 0.04
+BAR, BAND = (1100, 1032, 1560, 1080), (0, 1032, 1920, 1080)
 
 
 @pytest.fixture(scope="module")
@@ -136,12 +137,18 @@ def run(skin, sec, check=True):
             for x0, _y0, x1, _y1, text in seen:             # 노는 캐릭터도 글자에 안 닿는다
                 assert OX + b.x + half <= x0 + 1 or x1 <= OX + b.x - half + 1, (text, x0 - OX, b.x, half)
         c = f.things.closet
-        for pane in [t.pane for t in f.things.things] + [c.shut_pane, c.open_pane]:
+        if c.open_pane is not None and c.open_pane.top.state() != "withdrawn":      # 큰 장은 바 위로만 열린다
+            assert c.open_pane.geo[1] + c.open_pane.geo[3] <= OY
+        hid = c.dock.cover if c.dock is not None and c.dock.cover else (0, 0, 0, 0)
+        for pane in [t.pane for t in f.things.things] + [c.shut_pane]:
             if pane is None or pane.geo is None or pane.top.state() == "withdrawn":
                 continue
             x, y, w, h = pane.geo
             assert OY <= y and y + h <= OY + skin.h
             for x0, _y0, x1, _y1, text in seen:
+                if pane is c.shut_pane and hid[0] - 1 <= x0 and x1 <= hid[2] + 1:   # 늘 떠 있는 모델 글자만 통째로 덮는다
+                    assert x <= x0 + 1 and x1 <= x + w + 1 and "%" not in text[:4], text
+                    continue
                 assert x + w <= x0 or x1 <= x, (text, (x0, x1), (x, x + w))
 
 
@@ -160,6 +167,7 @@ def test_things_and_closet_leave_the_numbers_alone(bar, key, no_five, model, the
     f.open_closet()
     run(skin, 0.8)
     assert f.things.closet_up()
+    assert OX + skin.claudi.x + skin.claudi.w / 2 <= f.things.closet.shut_pane.geo[0] + 1 or f.things.field.dock.kind != "안"
     f.things.closet.press_shut(0, 0)
     run(skin, 0.4)
     assert f.things.closet.at_open is not None
@@ -212,7 +220,7 @@ def test_thing_stands_inside_only_without_words(bar):
 
 @pytest.mark.parametrize("key", ["slim", "mini"])
 def test_full_taskbar_shows_nothing_outside(bar, key):
-    """작업표시줄에 빈 자리가 없으면 바 안에 들어가는 것만 나오고, 옷장과 덤불은 안 나온다."""
+    """작업표시줄에 빈 자리가 없으면 바 안에 들어가는 것만 나온다. 옷장도 바 안에 설 수 있을 때만 나온다."""
     skin = bar(key, gap=None)
     f = skin.claudi.fun
     assert not f.put("덤불", OX - 100)
@@ -223,10 +231,19 @@ def test_full_taskbar_shows_nothing_outside(bar, key):
     f.things.close_all()
     f.open_closet()
     run(skin, 0.5)
-    assert not f.things.closet_up()
+    dock = f.things.field.dock
+    assert f.things.closet_up() == (dock is not None) and (dock is None or dock.kind == "안")
+    assert dock is not None or key != "slim"        # 넓은 바는 늘 나올 수 있다
 
 
-BAR, BAND = (1100, 1032, 1560, 1080), (0, 1032, 1920, 1080)
+@pytest.mark.parametrize("busy, got", [
+    ([(1700, 1920)], (1564, 1696)),                 # 시계 앞까지 비었다
+    ([(0, 1100), (1568, 1920)], None),              # 바로 옆이 시계다
+    ([(1550, 1700)], None),                         # 바에 다른 것이 얹혀 있다
+    ([(0, 600)], (1564, 1916)),
+])
+def test_gap_right_beside_the_bar(busy, got):
+    assert taskroom.right_gap(BAR, BAND, busy) == got
 
 
 @pytest.mark.parametrize("busy, got", [

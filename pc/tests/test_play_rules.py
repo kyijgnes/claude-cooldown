@@ -72,13 +72,14 @@ TABLE = [
      [("없앰", "왕관"), ("옷장으로", "곰 옷")], {"outfit": "왕관", "stage": ""}),
     ("줌 × 탈 것", ST, Act("줌", "구름"), ["탐", "내림"], ["들림", "제자리"], [("없앰", "구름")], {}),
     ("올라탐 × 탈 것", ST, Act("올라탐", "구름"), ["탐", "내림"], ["들림", "제자리"], [("없앰", "구름")], {}),
-    ("줌 × 숨을 곳", ST, Act("줌", "덤불"), ["걷기", "숨음", "나옴"], ["물건 쪽", "숨김", "제자리"], [], {}),
-    ("올라탐 × 숨을 곳", ST, Act("올라탐", "덤불"), ["숨음", "나옴"], ["숨김", "제자리"], [], {}),
-    ("줌 × 앉을 곳", ST, Act("줌", "그루터기"), ["앉음"], ["제자리"], [], {}),
-    ("올라탐 × 앉을 곳", ST, Act("올라탐", "그루터기"), ["앉음"], ["제자리"], [], {}),
+    ("줌 × 숨을 곳", ST, Act("줌", "덤불"), ["걷기", "숨음", "나옴"], ["물건 쪽", "숨김", "제자리"],
+     [("쓰고 없앰", "덤불")], {}),
+    ("올라탐 × 숨을 곳", ST, Act("올라탐", "덤불"), ["숨음", "나옴"], ["숨김", "제자리"], [("쓰고 없앰", "덤불")], {}),
+    ("줌 × 앉을 곳", ST, Act("줌", "그루터기"), ["앉음"], ["제자리"], [("쓰고 없앰", "그루터기")], {}),
+    ("올라탐 × 앉을 곳", ST, Act("올라탐", "그루터기"), ["앉음"], ["제자리"], [("쓰고 없앰", "그루터기")], {}),
     ("줌 × 생각거리", ST, Act("줌", "물음표"), ["생각", "깨달음"], ["제자리"] * 2, [("없앰", "물음표")], {}),
     ("줌 × 무거운 것", ST, Act("줌", "바구니"), ["버둥", "숨 고름"], ["제자리"] * 2,
-     [("돌려놓음", "바구니")], {}),
+     [("없앰", "바구니")], {}),
     ("놓임 × 아무것", State(), Act("놓임", "책"), ["쳐다봄"], ["제자리"], [], {}),
     ("놓임 × 먹을 것, 바 안", State(), Act("놓임", "사과"), ["쳐다봄"], ["제자리"], [], {}),
     ("놓임 × 먹을 것, 놀고 있음", ST, Act("놓임", "사과"), ["걷기"], ["물건 쪽"], [], {}),
@@ -98,14 +99,14 @@ TABLE = [
     ("비 × 젖어도 좋음", replace(ST, outfit="우비"), Act("비 시작"), ["비 반김"], ["제자리"], [],
      {"rain": True}),
     ("비 × 숨을 곳이 있음", replace(ST, yard=("책", "덤불")), Act("비 시작"), ["허겁지겁", "숨음", "나옴"],
-     ["물건 쪽", "숨김", "제자리"], [], {"rain": True}),
+     ["물건 쪽", "숨김", "제자리"], [("쓰고 없앰", "덤불")], {"rain": True}),
     ("비 × 그 밖", ST, Act("비 시작"), ["허겁지겁"], ["오가기"], [], {"rain": True, "wet": 40.0}),
     ("흔듦(캐릭터), 젖음", replace(ST, wet=9.0), Act("흔듦"), ["끌림"], ["제자리"], [], {"wet": 0.0}),
     ("흔듦 × 탈 것", ST, Act("흔듦", "구름"), ["쳐다봄"], ["제자리"], [("바꿈", "구름")], {}),
     ("물건끼리: 젖게 × 자라는", ST, Act("물건끼리", "비구름", other="새싹"), ["쳐다봄"], ["제자리"],
-     [("바꿈", "새싹")], {}),
+     [("바꿈", "새싹"), ("없앰", "비구름")], {}),
     ("물건끼리: 먹을 것 × 숨을 곳", ST, Act("물건끼리", "사과", other="덤불"), ["걷기", "숨음", "나옴"],
-     ["물건 쪽", "숨김", "제자리"], [("없앰", "사과")], {"full": 1}),
+     ["물건 쪽", "숨김", "제자리"], [("없앰", "사과"), ("쓰고 없앰", "덤불")], {"full": 1}),
     ("누름 × 제 몸을 먹음", replace(ST, outfit="찐빵"), Act("누름"), ["파먹음", "다음 서기"],
      ["제자리"] * 2, [], {"stage": "먹음"}),
     ("그 밖 전부", ST, Act("줌", "돌"), ["쳐다봄"], ["제자리"], [("돌려놓음", "돌")], {}),
@@ -143,6 +144,24 @@ def test_table_details(p):
     bush = ask(p, kind="물건끼리", item="사과", other="덤불")
     assert bush.steps[1].text == "냠" and bush.when == 1
     assert ask(p, replace(ST, full=3), "물건끼리", "사과", other="덤불").things[0].op == "돌려놓음"
+
+
+def test_given_thing_is_used_once(p):
+    """받은 물건은 어느 것이나 쓰고 없어진다: 남는 것은 안 받은 것(거절 · 쳐다봄)뿐이다."""
+    for item, i in p.items().items():
+        if play.WETS in i.props:            # 비를 다 뿌리면 없어진다 (`Stage._rain`)
+            continue
+        for kind in ("줌", "올라탐"):
+            for s in (ST, State(), replace(ST, outfit="곰"), replace(ST, held="책"), replace(ST, rain=True)):
+                sc = ask(p, s, kind, item)
+                mine = [t.op for t in sc.things if t.item == item]
+                if sc.result == "받침" and not mine:        # 그 차림으로는 못 받는 것
+                    continue
+                assert mine and mine[0] in ("없앰", "쓰고 없앰", "쥠", "돌려놓음"), (item, kind, s, mine)
+                if mine[0] == "돌려놓음":
+                    assert not {"먹음", "탐", "숨음", "앉음", "버둥", "쥐고 놂", "생각"} & set(roles(sc)), (item, roles(sc))
+    long = [play.SECS[k] for k in ("탐", "앉음", "숨음")]
+    assert long == [play.TUNE.KEEP] * 3
 
 
 def test_original_reactions_stay_original(p):
@@ -200,15 +219,15 @@ def test_comes_out_of_hiding_for_food(p):
     assert roles(ask(p, s, "비 시작"))[0] == "숨음"  # 숨어 있으면 그대로
 
 
-def test_held_thing_is_put_down(p):
+def test_held_thing_is_used_up(p):
     s = replace(ST, held="책")
     sc = ask(p, s, item="사과")
-    assert ("내려놓음", "책") in ops(sc) and sc.changes["held"] == ""
+    assert ("없앰", "책") in ops(sc) and sc.changes["held"] == ""
     sc = ask(p, s, item="꽃")
-    assert ("내려놓음", "책") in ops(sc) and sc.changes["held"] == "꽃"
+    assert ("없앰", "책") in ops(sc) and sc.changes["held"] == "꽃"
     for sc in (ask(p, s, item="돌"), ask(p, replace(s, full=3), item="사과")):  # 안 받으면 쥔 채
-        assert "held" not in sc.changes and ("내려놓음", "책") not in ops(sc)
-    assert play.grab(s, p) == (ST, (play.ThingOp("내려놓음", "책"),))
+        assert "held" not in sc.changes and ("없앰", "책") not in ops(sc)
+    assert play.grab(s, p) == (ST, (play.ThingOp("없앰", "책"),))
     up = replace(ST, held="우산")
     assert play.grab(up, p) == (up, ())  # 뜨는 것은 쥔 채 끌려가야 천천히 내려온다
 

@@ -34,11 +34,12 @@ import cooldown_pack as pack
 # ---------------------------------------------------------------- 숫자 (전부 여기, 초·px)
 TUNE = SimpleNamespace(
     # 물건이 저절로 생기는 때
-    SPAWN_FIRST=600.0, SPAWN_EVERY=(1200.0, 2400.0), SPAWN_STAY=120.0,
-    SPAWN_AFTER_PLAY=(120.0, 300.0), SPAWN_BONUS=2, SPAWN_MIX=0.6, SPAWN_FADE=0.6,
-    SPAWN_CLEAR=150, THINGS_MAX=3, PLAY_LEAVE=6.0,
-    # 옷장
-    WARDROBE_P=0.2, WARDROBE_GAP=600.0, WARDROBE_WAIT=8.0, WARDROBE_OPEN=10.0,
+    SPAWN_FIRST=1800.0, SPAWN_EVERY=(5400.0, 9000.0), SPAWN_STAY=120.0, SPAWN_MIX=0.6, SPAWN_FADE=0.6,
+    SPAWN_CLEAR=150, THINGS_MAX=2, PLAY_LEAVE=6.0,
+    # 물건은 한 번 쓰면 없어진다. 쥐고 놀기 · 타기 · 앉기 · 숨기처럼 이어지는 움직임은 이만큼까지
+    KEEP=15.0,
+    # 옷장. 서랍은 꺼낸 만큼 비고, 처음 꺼낸 지 DRAWER_FILL 뒤에 열면 다시 차 있다
+    WARDROBE_P=0.2, WARDROBE_GAP=600.0, WARDROBE_WAIT=8.0, WARDROBE_OPEN=10.0, DRAWER_N=2, DRAWER_FILL=7200.0,
     # 상태
     WET=40.0, FULL_MAX=3, FULL_STEP=180.0, MEMORY=8, FORGET=300.0, GRUDGE=120.0,
     TEASE=12.0,
@@ -78,7 +79,7 @@ SHY = ("쳐다봄", "갸웃", "거절")  # 받침 반응 셋 (되풀이할수록
 
 # 걸음 길이의 바탕값(초). 엔진은 그림 한 바퀴의 정수 배로 맞춘다.
 SECS = {"먹음": 3.4, "거절": 1.6, "갸웃": 1.8, "쳐다봄": 2.0, "쥐고 놂": 6.0, "입음": 2.4, "벗음": 1.4,
-        "탐": 12.0, "내림": 1.6, "나옴": 1.4, "앉음": 14.0, "생각": 3.6, "깨달음": 1.8, "버둥": 4.0,
+        "탐": TUNE.KEEP, "내림": 1.6, "나옴": 1.4, "앉음": TUNE.KEEP, "숨음": TUNE.KEEP, "생각": 3.6, "깨달음": 1.8, "버둥": 4.0,
         "숨 고름": 2.6, "올려다봄": 3.0, "토라짐": 2.6, "허겁지겁": 4.0, "가림": 4.0, "비 반김": 4.0,
         "뜸": 5.0, "내려앉음": 1.6, "파먹음": 1.2, "걷기": 6.0, "뛰기": 6.0, "깸": 1.2}
 
@@ -143,8 +144,9 @@ class Step:
 
 @dataclass(frozen=True)
 class ThingOp:
-    """물건 바꿈. 없앰 · 돌려놓음(제자리로) · 바꿈(`to` 로) · 쥠(창을 거두고 손에) · 내려놓음(발치에 다시 섬)
-    · 가져옴(손 높이로 들고 있다가 장면이 끝나면 발치에 놓임) · 옷장으로."""
+    """물건 바꿈. ★ 준 물건은 한 번 쓰면 없어진다. 없앰 · 쓰고 없앰(그 물건을 쓰는 걸음까지 갔으면 장면 끝에) · 돌려놓음(안 받은
+    것이 제자리로) · 바꿈(`to` 로) · 쥠(창을 거두고 손에. `TUNE.KEEP` 뒤에 없어진다) · 가져옴(손 높이로 들고 있다가 장면이
+    끝나면 발치에 놓임) · 옷장으로."""
     op: str
     item: str
     to: str = ""
@@ -367,7 +369,7 @@ def _rule(s: State, a: Act, play: Play, rng: random.Random) -> Scene | None:
     worn, held = play.worn(s.outfit), play.props(s.held)
     k = a.kind
     if k in (GIVE, MOUNT):
-        return _give(s, a, play, p, rng)
+        return _give(s, a, play, p)
     if k == PUT:
         if FOOD in p and s.spot != IN_BAR:  # 이미 놀고 있다: 걸어가서 먹는다
             return Scene((_walk(a.item),), then=_then(a, GIVE))
@@ -414,7 +416,7 @@ def _rule(s: State, a: Act, play: Play, rng: random.Random) -> Scene | None:
                          then=Act(RAIN, to, at=a.at, chain=True), result="바뀜")
         return None
     if k == MIX:
-        return _mix(s, a, play, rng)
+        return _mix(s, a, play)
     if k == RAIN:
         return _rain(s, a, play, held, worn)
     if k == DRY:
@@ -430,7 +432,7 @@ def _then(a: Act, kind: str) -> Act:
     return Act(kind, a.item, FLOOR, a.at, chain=True)
 
 
-def _give(s: State, a: Act, play: Play, p: frozenset, rng: random.Random) -> Scene | None:
+def _give(s: State, a: Act, play: Play, p: frozenset) -> Scene | None:
     item = a.item
     gone = (ThingOp("없앰", item),)
     if FOOD in p and (not s.outfit or play.pictured("먹음", s.outfit, item)):
@@ -453,13 +455,15 @@ def _give(s: State, a: Act, play: Play, p: frozenset, rng: random.Random) -> Sce
                      things=(ThingOp("없앰", item),), when=1, result="탐")
     if HIDE in p:
         walk = () if a.kind == MOUNT else (_walk(item),)
-        return Scene((*walk, _hidden(item, rng), _step("나옴", item=item)), when=len(walk), result="숨음")
+        return Scene((*walk, _hidden(item), _step("나옴", item=item)), things=(ThingOp("쓰고 없앰", item),),
+                     when=len(walk), result="숨음")
     if SIT in p:
         return Scene((_step("앉음", tap=True, item=item, target=item,
-                            layer="숨김" if play.drawn("앉음", s.outfit, item) else "뒤"),), result="앉음")
+                            layer="숨김" if play.drawn("앉음", s.outfit, item) else "뒤"),),
+                     things=(ThingOp("쓰고 없앰", item),), result="앉음")
     if HEAVY in p:
         return Scene((_step("버둥", tap=True, item=item, layer="숨김"), _step("숨 고름", item=item, layer="숨김")),
-                     things=(ThingOp("돌려놓음", item),), when=1, result="버둥")
+                     things=gone, when=1, result="버둥")
     if HOLD in p and (not s.outfit or play.pictured("쥐고 놂", s.outfit, item)):
         own = play.pictured("쥐고 놂", s.outfit, item)
         role, loop = ("가림", True) if s.rain and COVER in p else ("쥐고 놂", False)
@@ -483,22 +487,22 @@ def _manners(s: State, a: Act) -> tuple:
     return (_step("갸웃"),) if _same_food(s, a.item, a.at) >= 2 else ()
 
 
-def _hidden(item: str, rng: random.Random, **kw) -> Step:
-    return Step("숨음", round(rng.uniform(8, 14), 1), VANISH, tap=True, target=item, layer="앞", **kw)
+def _hidden(item: str, **kw) -> Step:
+    return _step("숨음", None, VANISH, tap=True, target=item, layer="앞", **kw)
 
 
-def _mix(s: State, a: Act, play: Play, rng: random.Random) -> Scene | None:
+def _mix(s: State, a: Act, play: Play) -> Scene | None:
     for x, y in ((a.item, a.other), (a.other, a.item)):  # 어느 쪽을 어느 쪽에 놓아도 같다
         px, py = play.props(x), play.props(y)
         if WETS in px and GROW in py:
             to = play.items()[y].wet_to
-            return Scene((_look(y),), things=(ThingOp("바꿈", y, to, "반짝"),), result="자람")
+            return Scene((_look(y),), things=(ThingOp("바꿈", y, to, "반짝"), ThingOp("없앰", x)), result="자람")
         if FOOD in px and HIDE in py:
             if s.full >= TUNE.FULL_MAX:
                 return _refuse(x)
-            nap = replace(_hidden(y, rng, text="냠"), sec=3.4)
+            nap = replace(_hidden(y, text="냠"), sec=3.4)
             return Scene((_walk(y), nap, _step("나옴", item=y, last="♥")), {"full": s.full + 1},
-                         (ThingOp("없앰", x),), when=1, result="먹음")
+                         (ThingOp("없앰", x), ThingOp("쓰고 없앰", y)), when=1, result="먹음")
     return None
 
 
@@ -516,7 +520,7 @@ def _rain(s: State, a: Act, play: Play, held: frozenset, worn: frozenset) -> Sce
     if bush:
         return Scene((_step("허겁지겁", None, TO, target=bush, fx="물방울"),
                       Step("숨음", 4.0, VANISH, tap=True, loop=True, layer="앞", target=bush),
-                      _step("나옴", item=bush)), on)
+                      _step("나옴", item=bush)), on, (ThingOp("쓰고 없앰", bush),))
     return Scene((_step("허겁지겁", None, PACE, fx="물방울", loop=True),), {**on, "wet": TUNE.WET})
 
 
@@ -568,7 +572,9 @@ def _combo(s: State, a: Act, play: Play, rest: bool) -> Scene | None:
             continue
         if not _holds(s, c.cond):
             continue
-        ops = (ThingOp(c.op, a.item, c.to),) if a.item and c.op != "그대로" else ()
+        op = "쓰고 없앰" if c.op == "그대로" and a.kind in (GIVE, MOUNT) and not rest else c.op
+        ops = (ThingOp(op, a.item, c.to),) if a.item and op != "그대로" else ()
+        ops += tuple(ThingOp("쓰고 없앰", n) for n in dict.fromkeys(st.hide for st in c.steps if st.hide))
         before = ()
         if c.full > 0 and a.kind in (GIVE, MOUNT) and "배부름" not in c.cond:
             if s.full >= TUNE.FULL_MAX:
@@ -604,7 +610,7 @@ def _holds(s: State, cond: dict) -> bool:
 
 
 def _finish(s: State, a: Act, play: Play, scene: Scene) -> Scene:
-    """모든 장면에 똑같이 붙는 것: 차림·젖음 덧그림·깸·나옴·걸어가기·쥔 것 내려놓기·이어지는 비."""
+    """모든 장면에 똑같이 붙는 것: 차림·젖음 덧그림·깸·나옴·걸어가기·쥐고 놀던 것 없애기·이어지는 비."""
     changes, things, steps = dict(scene.changes), list(scene.things), list(scene.steps)
     when, then = scene.when, scene.then
     if not scene.native:
@@ -625,7 +631,7 @@ def _finish(s: State, a: Act, play: Play, scene: Scene) -> Scene:
             scene.result in ("먹음", "입음", "탐", "숨음", "앉음", "버둥", "쥠", "생각")
             or scene.result == "조합" and all(t.op != "돌려놓음" for t in things))
         if s.held and s.held != a.item and (accept or took is not None) and took != s.held:
-            things.append(ThingOp("내려놓음", s.held))  # 다른 것을 받으면 쥔 것은 발치에
+            things.append(ThingOp("없앰", s.held))  # 다른 것을 받으면 쥐고 놀던 것은 다 쓴 것이다
             changes.setdefault("held", "")
         if s.rain and then is None and kind not in (RAIN, DRY) and changes.get("rain") is not True \
                 and not steps[-1].loop:
@@ -666,10 +672,10 @@ def fade(state: State, dt: float) -> State:
 
 
 def grab(state: State, play: Play) -> tuple[State, tuple]:
-    """캐릭터를 잡아 끌기 시작했다: 쥔 것을 내려놓는다. 뜨는 것은 쥔 채로 끌려 간다(놓으면 천천히 내려오게)."""
+    """캐릭터를 잡아 끌기 시작했다: 쥐고 놀던 것은 없어진다. 뜨는 것은 쥔 채로 끌려 간다(놓으면 천천히 내려오게)."""
     if not state.held or FLOAT in play.props(state.held):
         return state, ()
-    return replace(state, held=""), (ThingOp("내려놓음", state.held),)
+    return replace(state, held=""), (ThingOp("없앰", state.held),)
 
 
 def due(state: State, play: Play, before: float, now: float, at: float = 0.0) -> Act | None:
@@ -688,17 +694,14 @@ def due(state: State, play: Play, before: float, now: float, at: float = 0.0) ->
 @dataclass(frozen=True)
 class Spawn:
     at: float = 0.0         # 다음에 생길 때
-    bonus: int = 0          # 준 뒤 빨리 더 나온 횟수
     last: str = ""          # 마지막에 생긴 물건
 
 
-def next_spawn(mem: Spawn | None, now: float, rng: random.Random, gave: bool = False) -> Spawn:
-    """다음에 생길 때를 정한다. 켰을 때(`mem` 없음), 물건이 사라졌을 때, 줬을 때(`gave`) 부른다."""
+def next_spawn(mem: Spawn | None, now: float, rng: random.Random) -> Spawn:
+    """다음에 생길 때를 정한다. 켰을 때(`mem` 없음)와 물건이 없어졌을 때 부른다."""
     if mem is None:
         return Spawn(at=now + TUNE.SPAWN_FIRST)
-    if gave and mem.bonus < TUNE.SPAWN_BONUS:
-        return replace(mem, at=now + rng.uniform(*TUNE.SPAWN_AFTER_PLAY), bonus=mem.bonus + 1)
-    return replace(mem, at=now + rng.uniform(*TUNE.SPAWN_EVERY), bonus=0)
+    return replace(mem, at=now + rng.uniform(*TUNE.SPAWN_EVERY))
 
 
 def may_spawn(mem: Spawn, now: float, *, state: State, fullscreen: bool = False, away: bool = False,
@@ -760,7 +763,7 @@ def alone_set(char: str, sec: float, path: str | None = None) -> None:
 
 
 def note_get(char: str, key: str, default, path: str | None = None):
-    """캐릭터마다 적어 둔 것 하나: 차림 · 단계 · 그대로 · 벗는 때 · 왼쪽 차례 · 서랍 차례. 꼴이 다르면 `default`."""
+    """캐릭터마다 적어 둔 것 하나: 차림 · 단계 · 그대로 · 벗는 때 · 왼쪽 차례 · 서랍 차례 · 서랍 · 서랍 때. 꼴이 다르면 `default`."""
     got = _dict(_read(path or play_file()).get(key)).get(char)
     return got if type(got) is type(default) else default
 

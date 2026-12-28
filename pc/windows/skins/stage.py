@@ -7,7 +7,9 @@
   무대는 둘이다: 바 안 제자리(`up` 이 거짓)와 바 옆 작업표시줄의 빈 자리(`taskroom`, `up` 이 참).
   바 옆에 있는 물건을 가지러 가거나 타고 숨고 비를 맞을 때만 나간다. 나갈 때는 발밑으로 쏙 내려가 바 옆에서
   솟아오른다(`_cross`): 숫자나 아이콘 위를 지나지 않는다. 빈 자리가 없으면 그런 물건은 안 나온다.
-- 할 일이 없으면 `PLAY_LEAVE` 뒤 쥔 것을 내려놓고 같은 길로 돌아온다.
+  ★ 나가는 것은 사용자가 손을 댄 일 때문일 때만이다(`HAND_SEC`, 12-28 사용자: 원하지 않을 때 밖으로 튀어나오지 않게).
+- 할 일이 없으면 `PLAY_LEAVE` 뒤 같은 길로 돌아온다.
+- ★ 준 물건은 한 번 쓰면 없어진다(12-28 사용자). 쥔 것도 `KEEP` 이 지나거나 다른 일이 생기면 없어진다.
 - ★ 그림은 걸음마다 하나다. 다음 그림이 아직 안 풀렸으면 지금 그림으로 기다린다(평소 그림이 안 낀다).
 - 원래 반응(누르기 · 끌기 · 던지기)이 늘 이긴다: 장면을 접고(`stop`) 원래 길로 보낸다. 그 그림들은 전처럼 바 밖으로 나간다.
   끌었다 놓으면 늘 원래대로 뛰어 돌아온다(12-27 사용자).
@@ -21,6 +23,7 @@ from __future__ import annotations
 import math
 import os
 import random
+import time
 import tkinter as tk
 from dataclasses import dataclass, field, replace
 
@@ -42,7 +45,10 @@ TO_MAX = 15.0
 ENTER = 70              # 가지러 온 물건에서 이만큼 떨어진 데로 솟아오른다
 CLOSET_EDGE = 24        # 오른쪽 끝에서 이만큼 안에 놓으면 옷장
 LEFT_OUT = 90           # 바 왼쪽 끝에서 이만큼 바깥까지도 왼쪽 끝에 놓은 것
-DRAWER_N = 6            # 서랍 한 번에 들어 있는 물건 (칸이 적으면 칸만큼)
+CLOSET_K = 0.84         # 큰 장은 팩이 적은 높이보다 이만큼 작게 (12-28 사용자)
+NEAR_END = 0.15         # 거닐다 오른쪽 끝에 닿은 것으로 치는 폭 (거니는 폭의 몫)
+HAND_SEC = 20.0         # 사용자가 물건이나 캐릭터에 손댄 지 이만큼 안의 일이면 바 옆에 나가도 된다
+STRAY_SEC = 8.0         # 옷장에서 꺼낸 옷이 임자 없이 이만큼 있으면 돌려보낸다
 CLOUD_SEC = 12.0        # 손에서 떠난 비구름이 비를 뿌리는 시간
 CLOUD_IN = 8            # 구름이 캐릭터 옆에 붙는 만큼 겹치는 폭
 LOST_HEAD = 0.6
@@ -66,6 +72,7 @@ class Run:
     wait: float = 0.0
     applied: bool = False
     later: list = field(default_factory=list)  # 걸음 끝에 없앨 물건 (손에 든 채 먹는 것)
+    spend: list = field(default_factory=list)  # 장면 끝에 없앨 물건 (앉고 숨는 것). 거기까지 못 갔으면 남는다
     pinned: str = ""        # 이 걸음 동안 붙든 물건
     hidden: str = ""
     bring: str = ""         # 장면이 끝나면 발치에 놓을 것
@@ -80,10 +87,13 @@ class Run:
 class Stage:
     def __init__(self, buddy, play: cp.Play, rng: random.Random | None = None):
         self.b, self.play = buddy, play
+        self.wall = time.time       # 서랍이 다시 차는 때를 재는 시계 (껐다 켜도 이어지게). 시험이 갈아 끼운다
         self.rng = rng or random.Random()
         self.hurry = os.environ.get(NOW) == "1"
         self.bar = None             # 시험이 갈아 끼운다: () → (바 네모, 모니터 네모)
         self.side = self._side      # 시험이 갈아 끼운다: (바 네모) → 바 옆 빈 자리
+        self.beside = self._beside  # 시험이 갈아 끼운다: (바 네모) → 바 오른쪽 바로 옆의 빈틈
+        self.dock_kind = ""         # 나와 있는 옷장이 선 자리의 종류
         self.room = taskroom.TaskRoom()
         self.things = th.Things(buddy.c, self.field, self.heard)
         self.things.clock = lambda: self.b.now()
@@ -92,6 +102,8 @@ class Stage:
         self.reach = 0
         self.out = False            # 놀러 바 옆에 나가 있다 (끌려 나간 것은 아님)
         self.by_hand: set = set()   # 사용자가 집었던 물건 (놓이면 바 안에서도 가지러 간다)
+        self.hand_at = -1e9         # 사용자가 물건이나 캐릭터에 마지막으로 손댄 때
+        self.held_t = 0.0           # 쥐고 있은 초
         self.last = now = buddy.now()
         self.run: Run | None = None
         self.hop: dict | None = None
@@ -132,7 +144,7 @@ class Stage:
             if not self.hurry and T.STRIP_AFTER[0] <= after <= T.STRIP_AFTER[1]:
                 self.strip_after = float(after)
             self.mem = cp.next_spawn(None, now, self.rng)
-            self.wear, self.closet_at = 0.0, now
+            self.wear, self.closet_at = 0.0, now + 60.0 - T.WARDROBE_GAP      # 켜고 곧 나올 수 있다
             self.alone = cp.alone_get(buddy.name) if self.state.outfit else 0.0   # 차림을 입은 채 손대지 않은 초
         self.alone_kept = self.alone
         self.had = False
@@ -141,8 +153,8 @@ class Stage:
         w = play.wardrobe
         self.racks = bool(w and play.outfits())
         if self.racks:
-            cells = len((w.get("서랍") or {}).get("칸") or ())
-            self.things.closet_art(w["닫힘"], w["키"], min(DRAWER_N, cells), self._drawer)
+            self.things.closet_art(w["닫힘"], w.get("열림"), w["키"],
+                                   (w.get("열림 키") or 150) * CLOSET_K, w.get("서랍"), self._drawer, self._taken)
         self._warm_all()
 
     # ================================================ 자리
@@ -161,11 +173,53 @@ class Stage:
                 box = self._box[1]
         except (tk.TclError, TypeError, ValueError):
             return None
-        nook = None
+        nook, side = None, self.side(bar)
         if not b.fenced and b.word_left() is None and b.slot_left() is None:
             # 바 안: 제자리에 선 캐릭터의 오른쪽, 글자 칸 자리. 모델 글자를 끈 바에만 있고 알림이 뜨면 비켜 준다
             nook = bar[0] + b.home_x + b.height / 2, bar[0] + b.x1
-        return th.field_of(bar, box, nook, self.side(bar))
+        dock = None
+        if self.racks:
+            dock = self._dock(bar, nook, side, self.dock_kind if self.things.closet_up() else "")
+            if dock is not None and dock.kind == "안" and self.things.closet_up():
+                nook = None             # 옷장이 선 동안 물건은 바 옆에 선다
+        return th.field_of(bar, box, nook, side, dock)
+
+    def _dock(self, bar, nook, side, kind: str = ""):
+        """닫힌 옷장이 설 자리. 차례: 바 오른쪽 바로 옆의 빈틈 → 바 안 오른쪽 끝(모델 글자를 잠깐 덮는다) → 바 옆 빈 자리의
+        바 쪽 끝. 나와 있는 동안은 처음 고른 종류(`kind`)만 본다: 이리저리 옮겨 다니지 않게."""
+        w, b = self.things.shut_width(bar[3] - bar[1]), self.b
+        gap = self.beside(bar) if kind in ("", "옆") else None
+        if gap is not None and gap[1] - gap[0] >= w:
+            return th.Dock(gap[0], gap[0] + w, None, "옆")
+        if kind in ("", "안"):
+            if nook is not None:
+                if nook[1] - nook[0] >= w and not any(t.zone == th.IN and t.fade_to > 0 for t in self.things.things):
+                    return th.Dock(nook[1] - w, nook[1], None, "안")
+            else:
+                spot = self._word_box()
+                if spot is not None and spot[2] - b.x0 >= w + b.height * 0.8:
+                    x0, y0, x1, y1 = (v + bar[i % 2] for i, v in enumerate(spot))
+                    return th.Dock(min(x0, x1 - w), x1, (x0, y0, x1, y1), "안")
+        if kind in ("", th.SIDE) and side is not None and side[1] - side[0] >= max(w, taskroom.WIDE):
+            left = side[1] <= bar[0]
+            return th.Dock(side[1] - w, side[1], None, th.SIDE) if left else th.Dock(side[0], side[0] + w, None, th.SIDE)
+        return None
+
+    def _word_box(self):
+        """모델 글자가 서는 네모 (바 좌표). 글자가 없거나 알림·오류가 떠 있으면 None: 그건 안 덮는다."""
+        b = self.b
+        word, now = b.word_left(), b.slot_left()
+        if word is None or b.mirror is None or now is not None and abs(now - word) > 1:
+            return None
+        try:
+            x, y = b.mirror.winfo_x(), b.mirror.winfo_y()
+            return word, y, x + b.mirror.winfo_width(), y + b.mirror.winfo_height()
+        except tk.TclError:
+            return None
+
+    def _beside(self, bar):
+        """바 오른쪽 바로 옆의 빈틈."""
+        return None if self.bar is not None else self.room.beside(bar)
 
     def _side(self, bar):
         """바 옆 작업표시줄의 빈 자리. 바를 작업표시줄에서 떼어 두었으면 없다."""
@@ -226,7 +280,7 @@ class Stage:
             return left + lo, left + max(lo, hi)
         if f.yard is None:
             return self._x, self._x
-        return th.span(f.yard, w, self.things.closet.room(f) if self.things.closet_up() else 0)
+        return self.things._yard(w)
 
     def thing(self, name: str):
         return self.things._get(name) if name else None
@@ -248,6 +302,8 @@ class Stage:
         """물건 창이 알린 일."""
         now, item, kind = self.b.now(), a.item, a.kind
         self.idle = 0.0
+        if kind != "옷장 들어감" and (kind != "놓임" or item in self.by_hand):
+            self.hand_at = now
         if item and not a.source:
             self.touched[item] = now
         if kind == "옷장 들어감":
@@ -364,8 +420,8 @@ class Stage:
         goal = next((self.thing(st.target) for st in scene.steps if st.path == cp.TO), None)
         if goal is not None:
             side = goal.zone == th.SIDE
-        if side and not self.up and self.things.field.yard is None:
-            return False            # 나갈 데가 없다
+        if side and not self.up and (self.things.field.yard is None or not self._asked()):
+            return False            # 나갈 데가 없거나, 사용자가 시킨 일이 아니다
         self.stop()
         b = self.b
         self._play_mode()
@@ -377,6 +433,10 @@ class Stage:
         for c in clips:
             b._warm(c)
         return True
+
+    def _asked(self) -> bool:
+        """사용자가 손댄 일 때문인가 (바 옆에 나가도 되나)."""
+        return self.b.now() - self.hand_at <= HAND_SEC
 
     def _play_mode(self) -> None:
         """평소에 하던 것을 접고 놀이로 들어간다."""
@@ -397,6 +457,7 @@ class Stage:
         r, self.run = self.run, None
         if r is not None:
             self._leave(r)
+            self._spend(r)
             self._bring(r)
 
     def _leave(self, r: Run) -> None:
@@ -413,6 +474,15 @@ class Stage:
             self.things.nudge(r.step.target or r.step.item, 0)
         self.gone = False
         self.b._dirty = True
+
+    def _spend(self, r: Run) -> None:
+        """장면에서 쓴 물건을 없앤다. 그 물건을 쓰는 걸음까지 못 갔으면(가다가 다른 일이 생겼다) 안 쓴 것이다."""
+        done = {n for st in r.scene.steps[:r.i + 1] if st.path != cp.TO for n in (st.item, st.target, st.hide)}
+        for name in r.spend:
+            if name in done and (r.on or r.i):
+                self.quiet.discard(name)
+                self.things.remove(name)
+        r.spend = []
 
     def _bring(self, r: Run) -> None:
         if r.bring and self.thing(r.bring):
@@ -443,6 +513,7 @@ class Stage:
         self._leave(r)
         if not r.applied and r.scene.when >= len(r.scene.steps):
             self._apply(r)
+        self._spend(r)
         self._bring(r)
         self.idle = 0.0
         then = r.scene.then
@@ -465,7 +536,9 @@ class Stage:
             self.strip_after = self._strip_time()
             cp.outfit_set(self.b.name, self.state.outfit, after=self.strip_after)
             self._warm_all()
-        elif self.state.stage != old.stage:
+        if self.state.held != old.held:
+            self.held_t = 0.0
+        if self.state.outfit == old.outfit and self.state.stage != old.stage:
             cp.note_set(self.b.name, {"단계": self.state.stage})
             self._warm_all()
         if self.state.outfit != old.outfit and self.closet_on:
@@ -474,8 +547,11 @@ class Stage:
     def _op(self, op: cp.ThingOp, r: Run) -> None:
         name, now = op.item, self.b.now()
         t = self.thing(name)
-        if op.op == "없앰":
-            self.mem = self._next_spawn(gave=True)
+        if op.op == "쓰고 없앰":
+            self.mem = self._next_spawn()
+            r.spend.append(name)
+        elif op.op == "없앰":
+            self.mem = self._next_spawn()
             if t is None:
                 return
             st = r.step
@@ -493,10 +569,6 @@ class Stage:
                     self.things.flash(to.name)
                 if cp.WETS in to.props:
                     self.things.float_at(to.name)
-        elif op.op == "내려놓음":
-            if t is not None:
-                self.things.hide(name, False)
-                self.back(name)
         elif op.op == "가져옴" and t is not None:
             r.bring = name
 
@@ -643,8 +715,8 @@ class Stage:
 
     def _face_closet(self) -> None:
         f = self.things.field
-        if f is not None and f.yard:
-            self.look_at(f.yard[1] - self.things.closet.room(f) / 2)
+        if f is not None and f.dock is not None:
+            self.look_at((f.dock.left + f.dock.right) / 2)
 
     def _head_left(self, name: str, dt: float) -> bool:
         t, who = self.thing(name), self.who()
@@ -680,8 +752,14 @@ class Stage:
         b = self.b
         if self.up and b.mode == "놀이":
             f = self.things.field
+            if self.out and self.hop is None and f.yard is not None:    # 자리가 좁아지거나 옮겨졌다: 그 안으로
+                self._x = th.clamp(self._x, *self._whole(f))
             b._carry.band = f.top, f.floor
             b._carry.move(self._x, self._y + b.y)
+
+    def _whole(self, f) -> tuple[float, float]:
+        """바 옆 빈 자리에서 옷장까지 쳐서 설 수 있는 양 끝 (옷장은 걸어서 비켜 준다)."""
+        return th.span(f.yard, self.size()[0])
 
     def _stand(self, now: float, dt: float) -> None:
         """장면이 없다: 손에 든 물건을 바라보거나 쫓고, 할 일이 없으면 제자리로 돌아간다."""
@@ -715,9 +793,9 @@ class Stage:
             self._face_closet()
         self._ground()
         lo, hi = self.yard()
-        if self.up and self.x > hi + 1 and self.things.closet_up():     # 옷장이 설 자리를 비켜 준다
+        if self.up and self.things.closet_up() and not lo - 1 <= self.x <= hi + 1:  # 옷장이 설 자리를 비켜 준다
             self.stand_pic("비킴", "걷기")
-            self._toward(hi, WALK, dt, 0)
+            self._toward(self.x, WALK, dt, 0)
             return
         if self.closet_on:
             self.idle = 0.0
@@ -741,8 +819,12 @@ class Stage:
         self.idle += dt
         mood = "잠" if b._mood == "잠" and not s.held else ""
         self.stand_pic(("서", s.held, s.outfit, s.stage, mood), mood)
-        if self.idle >= T.PLAY_LEAVE:
-            self.descend() if self.up else self.put_held()
+        if s.held:
+            if self.held_t >= T.KEEP:       # 쥐고 놀 만큼 놀았다
+                self.put_held()
+                self.idle = 0.0
+        elif self.idle >= T.PLAY_LEAVE and self.up:
+            self.descend()
 
     def _aside(self, dt: float) -> bool:
         """앞에 선 물건이 얼굴을 가리면 옆으로 비켜 선다 (앉았다 일어난 뒤 등)."""
@@ -782,7 +864,7 @@ class Stage:
 
     # ================================================ 나가고 들어오기
     def descend(self) -> None:
-        """놀이가 끝났다: 쥔 것을 내려놓고 바 안 제자리로."""
+        """놀이가 끝났다: 바 안 제자리로."""
         self.stop()
         self.put_held()
         self._play_mode()
@@ -864,12 +946,11 @@ class Stage:
             b._play_clip("서기", rest, self.rng.uniform(1.0, 3.0))
 
     def put_held(self) -> None:
+        """쥐고 놀던 것은 다 쓴 것이다: 없앤다."""
         name = self.state.held
         if name:
             self.state = replace(self.state, held="")
-            if self.thing(name):
-                self.things.hide(name, False)
-                self.back(name)
+            self.things.remove(name)
 
     def fold(self) -> None:
         """놀이를 바로 접는다 (자리비움 · 전체 화면 · 변신 등): 물건을 거두고 바 안으로."""
@@ -887,6 +968,8 @@ class Stage:
         self.mem = self._next_spawn() if self.mem.at <= self.b.now() else self.mem
         if self.b.mode == "놀이":
             self._home()
+        elif self.out and self.up:      # 바 옆에서 체념해 있다
+            self._still()
 
     def close(self) -> None:
         self.closed = True
@@ -924,6 +1007,7 @@ class Stage:
 
     def nibble(self, now: float) -> bool:
         """바 안에 서 있는 캐릭터를 눌렀다: 다 안 파먹은 차림이면 한 입 파먹는다."""
+        self.hand_at = now
         s, b = self.state, self.b
         if b.mode not in ("", "봄", "복귀") or self.things.field is None or b._dino_at is not None \
                 or self.play.eaten(s.outfit, s.stage) >= len(self.play.bites(s.outfit)):
@@ -932,6 +1016,7 @@ class Stage:
 
     def tapped(self, now: float) -> bool:
         """놀이 중에 캐릭터를 눌렀다. 장면이 받았으면 참, 원래 누르기 반응이면 거짓."""
+        self.hand_at = now
         self.idle = 0.0
         if self.hop is not None:
             return True
@@ -947,6 +1032,7 @@ class Stage:
 
     def grabbed(self) -> None:
         """캐릭터를 끌기 시작했다."""
+        self.hand_at = self.b.now()
         self.stop()
         self.hop = self.wait = None
         self.reacting = self.to_closet = self.near_closet = False
@@ -955,7 +1041,7 @@ class Stage:
         if self.up:
             self.b._carry.band = None
         self.b.y = 0.0
-        self.put_held()                 # 쥔 물건은 두고 간다: 물건은 바의 높이를 안 넘는다
+        self.put_held()
         self.state, _ = cp.grab(self.state, self.play)
 
     def shaken(self) -> None:
@@ -968,6 +1054,7 @@ class Stage:
 
     def put_down(self, throw, on_bar: bool, nx: float) -> bool:
         """끌던 캐릭터를 놓았다. 놀이가 받았으면 참."""
+        self.hand_at = self.b.now()
         b = self.b
         f = self.things.field
         if f is None or not self.up:
@@ -1020,10 +1107,21 @@ class Stage:
         return out
 
     def _drawer(self) -> list:
-        """서랍을 열 때마다 들어 있는 다음 물건들 (입는 것은 위에 걸려 있다)."""
-        items = self.play.items()
-        return [th.Outfit(n, items[n].image, items[n].height)
-                for n in self._after_note("서랍 차례", cp.in_turn(self.play, wear=False), self.things.closet.cells)]
+        """서랍에 들어 있는 물건들 (입는 것은 위에 걸려 있다). 꺼낸 만큼 비어 있고, 처음 꺼낸 지 `DRAWER_FILL` 뒤에야
+        다음 물건들로 다시 찬다. 앱을 껐다 켜도 이어진다."""
+        items, name, now = self.play.items(), self.b.name, self.wall()
+        inside, since = [n for n in cp.note_get(name, "서랍", []) if n in items], cp.note_get(name, "서랍 때", 0.0)
+        if since and not 0 <= now - since < (60.0 if self.hurry else T.DRAWER_FILL) or not since and not inside:
+            inside = self._after_note("서랍 차례", cp.in_turn(self.play, wear=False), T.DRAWER_N)
+            cp.note_set(name, {"서랍": inside, "서랍 때": 0.0})
+        return [th.Outfit(n, items[n].image, items[n].height) for n in inside]
+
+    def _taken(self, item: str) -> None:
+        """서랍에서 하나를 꺼냈다."""
+        name = self.b.name
+        inside = cp.note_get(name, "서랍", [])
+        cp.note_set(name, {"서랍": [n for n in inside if n != item],
+                           "서랍 때": cp.note_get(name, "서랍 때", 0.0) or self.wall()})
 
     def _mount(self, name: str, nx: float) -> bool:
         """캐릭터를 물건 위에 놓았다: 그 물건이 선 무대에 내려서 장면을 시작한다."""
@@ -1044,41 +1142,49 @@ class Stage:
 
     # ================================================ 옷장
     def stroll(self, now: float) -> bool:
-        """거닐 곳을 고를 때: 가끔 오른쪽 끝으로 가서 옷장을 꺼낸다."""
+        """거닐 곳을 고를 때: 가끔 일부러 오른쪽 끝으로 가서 옷장을 꺼낸다."""
         self.to_closet = False
-        if not self._closet_fits() or self.things.names() or self.closet_on or self.things.closet_up():
-            return False
-        if not self.hurry and now - self.closet_at < T.WARDROBE_GAP:
-            return False
-        if self.rng.random() >= T.WARDROBE_P:
+        if self.things.names() or not self._closet_due(now) or self.rng.random() >= T.WARDROBE_P:
             return False
         self.to_closet = True
         self.b.target = self.look_x()
         return True
 
+    def _closet_due(self, now: float) -> bool:
+        """옷장이 나와도 되나: 설 자리가 있고, 지난번에서 `WARDROBE_GAP` 이 지났다."""
+        return (self._closet_fits() and not self.closet_on and not self.things.closet_up()
+                and (self.hurry or now - self.closet_at >= T.WARDROBE_GAP))
+
     def _closet_fits(self) -> bool:
-        """옷장이 바 옆에 펼쳐질 자리가 있나."""
-        return self.racks and self.things.closet_fits(len(self.play.outfits()))
+        f = self.things.field
+        return self.racks and f is not None and f.dock is not None
 
     def look_x(self) -> float:
-        """바 안에서 옷장을 보고 설 자리: 오른쪽 끝. 늘 떠 있는 글자가 있으면 그 왼쪽(얼굴·옷이 안 가리게)."""
-        b = self.b
+        """바 안에서 옷장을 보고 설 자리: 오른쪽 끝. 바 안에 옷장이나 글자가 있으면 그 왼쪽(얼굴·옷이 안 가리게)."""
+        b, f = self.b, self.things.field
         lo, hi = b._bounds()
-        word = b.word_left()
-        return hi if word is None else max(lo, min(hi, word - b.w / 2))
+        stops = [b.word_left()]
+        if f is not None and f.dock is not None and f.dock.kind == "안":
+            stops.append(f.dock.left - f.bar)
+        return max(lo, min([hi, *(x - b.w / 2 for x in stops if x is not None)]))
 
     def arrived(self) -> None:
-        """거닐던 곳에 닿았다."""
-        b = self.b
-        if self.to_closet and not b.mode and abs(b.x - self.look_x()) < 3 and self.things.field is not None:
+        """거닐던 곳에 닿았다: 옷장을 보러 온 길이거나 우연히 오른쪽 끝이면 옷장이 나온다."""
+        b, now = self.b, self.b.now()
+        meant, self.to_closet = self.to_closet, False
+        if b.mode or b._mood in ("잠", "오류") or not self._closet_due(now):
+            return
+        lo, hi = b._bounds()
+        end = min(hi, self.look_x())
+        if b.x >= end - max(3.0, (hi - lo) * NEAR_END) and (meant or hi - lo > 6):
             b.mode = "놀이"
             self.open_closet()
-        self.to_closet = False
 
     def open_closet(self) -> None:
         self.closet_at = self.b.now()
         if not self._closet_fits():
             return
+        self.dock_kind = self.things.field.dock.kind
         self.closet_on = True
         self.b.target = self.b._ret = None
         self.stood = (None, None)
@@ -1086,7 +1192,9 @@ class Stage:
 
     def _show_closet(self) -> None:
         items, outfits = self.play.items(), self.play.outfits()
-        hung = [th.Outfit(o.item, items[o.item].image, max(32, items[o.item].height)) for o in outfits.values()]
+        spots = (self.play.wardrobe or {}).get("자리") or {}
+        hung = [th.Outfit(o.item, items[o.item].image, max(32, items[o.item].height), spots.get(o.item))
+                for o in outfits.values()]
         worn = outfits[self.state.outfit].item if self.state.outfit in outfits else ""
         self.things.wardrobe(True, hung, worn)
 
@@ -1097,17 +1205,26 @@ class Stage:
         b = self.b
         self.ticks += 1
         self._alone(dt)
+        if self.ticks % 25 == 0:
+            self.things.sweep(b._carry.top if self.up else None, self.rain.top)
         if self._rest_time():
-            if not self.folded:
+            if not self.folded or self.things.panes() or self.rain.top is not None:
                 self.folded = True
                 self.fold()
+            if self.behind and self.up and b.mode != "끌림":     # 전체 화면 위에 남지 않게 바로 들어온다
+                b._toss = b._flight = b._perch = b._kapow = None
+                self._home()
+            elif self.out and self.up:      # 바 옆에서 체념해 있다
+                self.things._see()
+                self._still()
             return
         self.folded = False
         self.state = cp.fade(self.state, dt)
         self.things.tick(now, self.who())
         f = self.things.field
-        if f is None:
-            self.rain.close()
+        if f is None:                   # 바가 안 보인다: 물건도 옷장도 비도 남기지 않는다
+            if self.things.panes() or self.closet_on or self.rain.top is not None or self.out and self.up:
+                self.fold()
             return
         self._make_way()
         if self.out and self.up and f.yard is None and self.hop is None and b.mode == "놀이":
@@ -1115,12 +1232,14 @@ class Stage:
         name = self.things.held()
         t = self.thing(name)
         if t is not None and not t.source:
-            self.touched[name] = now
+            self.touched[name] = self.hand_at = now
             if not self.up and self.can() and self.run is None:
                 self._play_mode()   # 바 안에서 바라본다
         if self.up and self.out and self.ticks % th.COVER_CHECK == 0:
             th.keep_above(b._carry.top, self._x, self._y - 8, th.frame_of(b.c.winfo_toplevel()))
         self._hands()
+        if self.state.held:
+            self.held_t += dt
         self._rain(now, dt)
         self._due(now, dt)
         if self.wait is not None:
@@ -1142,6 +1261,16 @@ class Stage:
                                        self.strip_after)
         self._pour(dt)
         self._sprites(dt)
+
+    def _still(self) -> None:
+        """바 옆에서 장면 없이 있는 동안(체념): 자리가 바뀌면 그 안으로, 없어지면 바 안으로."""
+        b, f = self.b, self.things.field
+        if f is None or f.yard is None:
+            self._come_in(b.home_x)
+            return
+        self._x, self._y = th.clamp(self._x, *self._whole(f)), f.floor
+        b._carry.band = f.top, f.floor
+        b._carry.move(self._x, self._y)
 
     def _make_way(self) -> None:
         """바 안에 물건이 서면 캐릭터는 그 앞까지만 거닌다. 제자리는 그대로다."""
@@ -1204,12 +1333,12 @@ class Stage:
         t = self.thing(clouds[0]) if clouds else None
         if t is not None and t.mode == "뜸":
             self.cloud_t += dt
-            if self.up:
+            if self.up and self.things.field.yard is not None:
                 self.things.float_at(t.name, t.body.x + (self._cloud_x(t) - t.body.x) * min(1.0, dt * 4))
             self.touched[t.name] = now
             if self.cloud_t >= CLOUD_SEC:
                 self.things.remove(t.name)
-                self.mem = self._next_spawn(gave=True)
+                self.mem = self._next_spawn()
                 t = None
         elif t is not None:
             self.cloud_t = 0.0
@@ -1253,6 +1382,12 @@ class Stage:
                 if n == self.state.held:
                     self.state = replace(self.state, held="")
                 self.things.remove(n)
+        for t in self.things.things:        # 옷장에서 꺼낸 옷: 임자가 없으면 돌려보낸다
+            if t.source and t.fade_to > 0 and t.mode != "돌아감":
+                if t is (self.things.hand or {}).get("t") or r is not None and t.name in (r.act.item, r.pinned):
+                    self.touched[t.name] = now
+                elif now - self.touched.setdefault(t.name, now) >= STRAY_SEC:
+                    self.back(t.name)
         self.touched = {n: v for n, v in self.touched.items() if self.thing(n)}
         if names:
             self.had = True
@@ -1265,9 +1400,9 @@ class Stage:
                         dino=b._dino_at is not None):
             self._spawn(now)
 
-    def _next_spawn(self, gave: bool = False) -> cp.Spawn:
+    def _next_spawn(self) -> cp.Spawn:
         now = self.b.now()
-        mem = cp.next_spawn(self.mem, now, self.rng, gave)
+        mem = cp.next_spawn(self.mem, now, self.rng)
         return replace(mem, at=now + 3.0) if self.hurry else mem
 
     def _spawn(self, now: float) -> None:

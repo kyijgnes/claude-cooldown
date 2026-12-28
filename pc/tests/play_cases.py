@@ -1,9 +1,11 @@
-"""PC 와 폰이 같이 읽는 놀이 사례 (`android/app/src/test/resources/play_cases.json`).
+"""놀이 규칙 사례 (`pc/tests/play_cases.json`).
+★ 폰은 아직 앞선 규칙(물건이 남고 자주 생김)이라 제 사례 파일(`android/app/src/test/resources/play_cases.json`)을 따로 본다.
+  폰의 `PlayRules.kt` 를 지금 규칙으로 맞출 때 이 파일을 그리로 옮긴다.
 
     python pc/tests/play_cases.py                     파일을 다시 만든다. ★ `cooldown_play.py` 를 고쳤으면 꼭 돌린다
     python pc/tests/play_cases.py --줄 줌 [놀이 짝]     전수 지문을 낸 줄을 그대로 찍는다 (폰 것과 한 줄씩 대조할 때)
 
-PC 시험(`test_play_cases.py`)은 사례를 다시 만들어 파일과 같은지, 폰 시험은 같은 파일로 제 규칙이 같은 답을 내는지 본다.
+PC 시험(`test_play_cases.py`)은 사례를 다시 만들어 파일과 같은지, 폰 시험은 사례 파일로 제 규칙이 같은 답을 내는지 본다.
 그림은 시험 팩(`test_play_data`)이고 이름은 전부 일반 낱말이다.
 
 파일의 칸
@@ -46,8 +48,7 @@ import cooldown_play as play  # noqa: E402
 import test_play_data as td  # noqa: E402
 from cooldown_play import Act, Memo, State  # noqa: E402
 
-FILE = os.path.join(os.path.dirname(os.path.dirname(HERE)), "android", "app", "src", "test", "resources",
-                    "play_cases.json")
+FILE = os.path.join(HERE, "play_cases.json")
 CHAR = td.CHAR
 FLOOR = play.FLOOR
 
@@ -392,15 +393,12 @@ def _todo_json(one) -> dict:
 
 def spawns(p) -> dict:
     def mem(s):
-        return None if s is None else [s.at, s.bonus, s.last]
+        return None if s is None else [s.at, s.last]
 
     S = play.Spawn
     nexts = []
-    for was, now, u, gave in ((None, 50.0, 0.3, False), (S(600.0), 700.0, 0.0, False), (S(600.0), 700.0, 0.5, True),
-                              (S(600.0, 1, "사과"), 700.0, 0.9, True), (S(600.0, 2, "사과"), 700.0, 0.9, True),
-                              (S(600.0, 2, "책"), 700.0, 0.25, False)):
-        nexts.append({"앞": mem(was), "지금": now, "주사위": u, "줬나": gave,
-                      "뒤": mem(play.next_spawn(was, now, Dice(u), gave))})
+    for was, now, u in ((None, 50.0, 0.3), (S(600.0), 700.0, 0.0), (S(600.0), 700.0, 0.5), (S(600.0, "사과"), 700.0, 0.9)):
+        nexts.append({"앞": mem(was), "지금": now, "주사위": u, "뒤": mem(play.next_spawn(was, now, Dice(u)))})
     may = []
     for state in (State(), ST, State(yard=("책",)), State(mood="오류"), State(mood="잠", outfit="곰")):
         for now, on in ((99.0, ""), (100.0, ""), (100.0, "전체 화면"), (100.0, "자리 비움"), (100.0, "바쁨"), (100.0, "공룡")):

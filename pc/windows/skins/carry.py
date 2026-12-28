@@ -72,6 +72,7 @@ class Carry:
         self.w, self.h = int(w), int(h)
         self.ax, self.ay = anchor
         self.top = tk.Toplevel(master)
+        self.top.owned = True   # 주인을 잃으면 `things.Things.sweep` 이 치운다
         self.top.withdraw()
         self.top.overrideredirect(True)
         try:

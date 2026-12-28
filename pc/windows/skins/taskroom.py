@@ -14,6 +14,7 @@ import threading
 import time
 
 EDGE = 8            # 아이콘·시계·위젯에서 이만큼 띄운다
+NARROW = 4          # 바 오른쪽에 세우는 옷장이 양옆에서 띄우는 폭
 WIDE = 150          # 이만큼은 돼야 캐릭터가 걸어 다닌다
 FRESH = 2.0         # 노는 동안 다시 재는 사이 (초)
 STALE = 30.0        # 아무 일 없을 때 다시 재는 사이
@@ -36,6 +37,15 @@ def free_side(bar, band, busy, cap: float) -> tuple[float, float] | None:
     roomy = [g for g in gaps if g[1] - g[0] >= WIDE]
     lo, hi = min(roomy, key=far) if roomy else max(gaps, key=lambda g: g[1] - g[0])
     return (max(lo, hi - cap), hi) if hi <= l else (lo, min(hi, lo + cap))
+
+
+def right_gap(bar, band, busy) -> tuple[float, float] | None:
+    """바 오른쪽 바로 옆의 빈틈 (왼쪽 끝, 오른쪽 끝). 옷장 하나 세울 자리라 띄우는 폭이 좁다. 없으면 None."""
+    r = bar[2]
+    if any(a < r < b for a, b in busy):
+        return None
+    hi = min([band[2], *(a for a, _ in busy if a >= r)]) - NARROW
+    return (r + NARROW, hi) if hi > r + NARROW else None
 
 
 def _buttons(hwnd: int) -> list[tuple[float, float]] | None:
@@ -191,8 +201,14 @@ class TaskRoom:
         finally:
             self._busy = False
 
-    def side(self, bar, cap: float) -> tuple[float, float] | None:
+    def _seen(self, bar) -> tuple | None:
         got = self.got
-        if got is None or not got[0][1] <= (bar[1] + bar[3]) / 2 <= got[0][3]:
-            return None
-        return free_side(bar, *got, cap)
+        return got if got is not None and got[0][1] <= (bar[1] + bar[3]) / 2 <= got[0][3] else None
+
+    def side(self, bar, cap: float) -> tuple[float, float] | None:
+        got = self._seen(bar)
+        return None if got is None else free_side(bar, *got, cap)
+
+    def beside(self, bar) -> tuple[float, float] | None:
+        got = self._seen(bar)
+        return None if got is None else right_gap(bar, *got)

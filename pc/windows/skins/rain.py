@@ -123,6 +123,7 @@ class Rain:
         new = self.top is None
         if new:
             self.top = tk.Toplevel(self.master)
+            self.top.owned = True   # 주인을 잃으면 `things.Things.sweep` 이 치운다
             self.top.withdraw()
             self.top.overrideredirect(True)
             self.top.attributes("-topmost", True, "-transparentcolor", carry.KEY)

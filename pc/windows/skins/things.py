@@ -1,5 +1,5 @@
 """
-바 안에서 노는 물건 창(`Thing`)과 바 옆에서 나오는 옷장(`Closet`), 그 둘을 돌리는 `Things`.
+바 안에서 노는 물건 창(`Thing`)과 바 오른쪽에서 나오는 옷장(`Closet`), 그 둘을 돌리는 `Things`.
 
 - 물건 하나 = 테두리 없는 투명 바탕의 작은 맨 위 창 하나. 눌러도 포커스를 안 뺏고 그림 밖은 뒤 창이 눌린다.
 - ★ 물건은 바의 높이(`Field.top` ~ `Field.floor`)를 안 넘는다(12-28 사용자: 작업표시줄 위로 올라오는 건 별로다).
@@ -8,8 +8,11 @@
   ★ 주인공은 캐릭터다. 물건은 튕기거나 구르거나 돌지 않는다(12-27 사용자: 공의 디테일에 신경 쓰지 말 것).
   놓는 순간 떨어질 자리를 정하고(`launch`) 포물선 하나로 가서 바로 선다. 그래서 캐릭터는
   던져진 순간 어디로 뛸지 안다(`Act.land_x`·`land_in`).
-- 옷장은 `yard` 의 오른쪽 끝 바닥선 뒤에서 올라오고, 누르면 옆으로 한 줄 펼쳐지고, 한동안 안 누르면 내려간다.
-  펼친 줄에는 옷이 걸려 있고, 서랍이 있으면 [물건] 을 눌러 물건들로 바꾼다. 장이나 × 를 누르면 닫히고 곧 내려간다.
+- 옷장은 둘이다(12-28 사용자). 닫힌 작은 장은 바의 높이 안에서 `Field.dock` 자리에 올라오는 단추다. 누르면 큰 장이
+  바 위로 열린다. 옷은 끌어서 입히거나 눌러서 입고, 서랍을 누르면 열리고 속의 물건도 끌거나 눌러서 준다.
+  문이나 × 를 누르면 닫히고, 한동안 안 누르면 스스로 닫혀 내려간다.
+- ★ 화면에 남는 창이 없어야 한다: 바가 안 보이면 다 거두고, 깨진 창 하나가 나머지를 막지 않는다(`tick`).
+  주인을 잃은 창은 `sweep` 이 치운다. 놀이 창을 새로 만드는 곳은 `owned` 표시를 단다.
 - 여기서는 무슨 장면이 나올지 모른다. 있었던 일(`Act`)을 `on_act` 로 알리고, 엔진이 답으로
   `remove`·`swap`·`put_back`·`pin`·`wardrobe` 를 부른다. 아무것도 안 부르면 물건은 그냥 떨어져 선다.
 - 스스로 도는 시계가 없다. 엔진이 틱마다 `tick(지금, 캐릭터 네모)` 를 부른다.
@@ -26,12 +29,12 @@ import tkinter as tk
 from dataclasses import dataclass
 from typing import Callable, NamedTuple
 
-from PIL import Image, ImageDraw, ImageFont, ImageTk
+from PIL import Image, ImageDraw, ImageTk
 
 from . import carry, wins
 from .base import P, ShakeMeter
 
-THINGS_MAX = 3          # 한 번에 살아 있는 물건 (옷장에서 꺼낸 옷은 안 셈)
+THINGS_MAX = 2          # 한 번에 살아 있는 물건 (옷장에서 꺼낸 옷은 안 셈). 둘이어야 서로 섞는다
 FADE_SEC = 0.6          # 옅게 나타나고 사라지는 시간
 SLOP = 4                # 이만큼 넘게 움직여야 끈 것
 GRAVITY = 2600.0        # 캐릭터 던지기와 같은 숫자
@@ -43,15 +46,15 @@ NEAR = 10               # 캐릭터 네모에서 이만큼 밖까지 준 것으�
 HEAD_SIDE, HEAD_UP = 26, 110  # 머리 위로 치는 옆 여유와 높이
 HEAD_SEC = 0.8
 # 옷장
-CLOSET_GAP = 16         # 옷장 왼쪽에 비워 두는 폭
+CLOSET_GAP = 16         # 바 옆에 선 옷장 곁에 비워 두는 폭
 CLOSET_SLIDE = 0.5
 CLOSET_WAIT = 8.0       # 닫힌 채 안 누르면
 CLOSET_OPEN = 10.0      # 열린 채 마지막으로 만진 때부터
 CLOSET_BYE = 0.9        # 손으로 닫으면 이만큼 뒤 내려간다
+CLOSET_UP = 4           # 큰 장과 바 사이의 틈
 CLOSE_R = 9             # 닫기 × 동그라미의 반지름
-CLOSET_KEY = 44
-CELL, CELL_MIN = 34, 22  # 펼친 옷장의 한 칸 폭
-TAB_W = 32              # [옷] · [물건] 단추의 폭
+CLOSET_KEY, CLOSET_OPEN_KEY = 44, 126   # 닫힌 장과 큰 장의 높이
+GOODS_K = 1.6           # 서랍 속 물건은 팩이 적은 칸보다 이만큼까지 크게 (칸이 비어 자리가 남을 때)
 HOME_SEC = 0.22         # 꺼낸 옷이 옷장으로 돌아가는 시간
 # 주기 (틱 수)
 COVER_CHECK = 6
@@ -62,9 +65,19 @@ COVER_CHECK = 6
 IN, SIDE = "바 안", "바 옆"      # 물건이 선 자리 (`Thing.zone`)
 
 
+class Dock(NamedTuple):
+    """닫힌 옷장이 서는 자리 (화면). 장은 `right` 에 붙는다. `cover` 는 장이 나와 있는 동안 바 색으로 덮을 글자 네모."""
+
+    left: float
+    right: float
+    cover: tuple[float, float, float, float] | None = None
+    kind: str = ""
+
+
 class Field(NamedTuple):
     """놀이 자리. 물건은 `top`(바 윗변)과 `floor`(바 아랫변) 사이를 안 넘는다. `nook` 은 바 안 빈 자리, `yard` 는 바 옆
-    작업표시줄의 빈 자리(둘 다 (왼쪽, 오른쪽), 없으면 None). `bar` 는 바의 왼쪽 끝, `box` 는 바가 있는 모니터 네모."""
+    작업표시줄의 빈 자리(둘 다 (왼쪽, 오른쪽), 없으면 None). `bar` 는 바의 왼쪽 끝, `box` 는 바가 있는 모니터 네모.
+    `dock` 은 닫힌 옷장 자리, 없으면 옷장이 안 나온다."""
 
     floor: float
     top: float
@@ -72,6 +85,7 @@ class Field(NamedTuple):
     box: tuple[float, float, float, float]
     nook: tuple[float, float] | None = None
     yard: tuple[float, float] | None = None
+    dock: Dock | None = None
 
     @property
     def high(self) -> float:
@@ -105,18 +119,18 @@ class Outfit(NamedTuple):
     name: str
     picture: object
     key: float = 32
+    spot: tuple[float, float, float] | None = None  # 열린 옷장 그림의 (x, 바닥 y, 높이). 원본 그림 픽셀
 
 
-def field_of(bar, box, nook=None, yard=None) -> Field:
+def field_of(bar, box, nook=None, yard=None, dock=None) -> Field:
     """바 네모와 모니터 네모, 빈 자리 둘로 놀이 자리를 정한다."""
     pair = lambda z: None if z is None or z[1] <= z[0] else (float(z[0]), float(z[1]))  # noqa: E731
-    return Field(float(bar[3]), float(bar[1]), float(bar[0]), tuple(float(v) for v in box), pair(nook), pair(yard))
+    return Field(float(bar[3]), float(bar[1]), float(bar[0]), tuple(float(v) for v in box), pair(nook), pair(yard), dock)
 
 
-def span(zone, w: float, closet_w: float = 0.0) -> tuple[float, float]:
-    """폭 `w` 물건의 발 가운데가 설 수 있는 양 끝. 오른쪽 끝은 옷장 몫으로 비운다."""
-    lo = zone[0] + w / 2
-    hi = zone[1] - (closet_w + CLOSET_GAP if closet_w else 0) - w / 2
+def span(zone, w: float) -> tuple[float, float]:
+    """폭 `w` 물건의 발 가운데가 설 수 있는 양 끝."""
+    lo, hi = zone[0] + w / 2, zone[1] - w / 2
     return (lo, hi) if hi >= lo else ((lo + hi) / 2,) * 2
 
 
@@ -204,43 +218,57 @@ def over_head(item, who) -> bool:
 
 # ---------------------------------------------------------------- 옷장 셈
 
-def closet_box(field: Field, w: float):
-    """옷장(폭 `w`)의 네모: 바 옆 빈 자리의 오른쪽 끝, 바의 높이만큼."""
-    right = field.yard[1]
-    return right - w, field.top, right, field.floor
+def beside(zone, dock: Dock | None):
+    """빈 자리 `zone` 에서 옷장이 선 끝을 뺀 나머지."""
+    if dock is None or dock.right <= zone[0] or dock.left >= zone[1]:
+        return zone
+    if dock.left - zone[0] >= zone[1] - dock.right:
+        return zone[0], max(zone[0], dock.left - CLOSET_GAP)
+    return min(zone[1], dock.right + CLOSET_GAP), zone[1]
 
 
-class Row(NamedTuple):
-    """펼친 옷장 한 줄의 자리들 (왼쪽 위가 0, 0)."""
-
-    w: float
-    tabs: tuple             # [옷] · [물건] 네모. 서랍이 없으면 빈 것
-    cells: tuple            # 칸 네모들
-    door: tuple             # 닫힌 장 그림이 서는 네모
-
-
-def least(cells: int, tabs: bool, shut_w: float) -> float:
-    """옷장을 펼치는 데 드는 가장 좁은 폭."""
-    return 8 + (TAB_W + 4 if tabs else 0) + cells * CELL_MIN + 4 + shut_w
+def open_box(dock: Dock, w: float, h: float, field: Field) -> tuple[float, float, float, float]:
+    """큰 장의 네모: 닫힌 장과 오른쪽 끝을 맞춰 바 바로 위에. 위에 자리가 없으면 아래에. 화면을 안 넘는다."""
+    left, top, right, bottom = field.box
+    x = clamp(dock.right - w, left, max(left, right - w))
+    y = field.top - CLOSET_UP - h
+    if y < top:
+        y = min(field.floor + CLOSET_UP, bottom - h) if bottom - field.floor > field.top - top else top
+    return x, y, x + w, y + h
 
 
-def row_of(cells: int, tabs: bool, shut_w: float, high: float, room: float) -> Row:
-    """칸 `cells` 개짜리 한 줄을 폭 `room` 안에 놓는다."""
-    x = 4 + (TAB_W + 4 if tabs else 0)
-    cell = min(CELL, max(1.0, (room - x - 8 - shut_w) / max(1, cells)))
-    half = high / 2
-    return Row(round(x + cells * cell + 8 + shut_w),
-               ((4, 4, 4 + TAB_W, half - 1), (4, half + 1, 4 + TAB_W, high - 4)) if tabs else (),
-               tuple((x + i * cell, 4.0, x + (i + 1) * cell, high - 4.0) for i in range(cells)),
-               (x + cells * cell + 6, 0.0, x + cells * cell + 6 + shut_w, high))
+def rack(sizes, w: float, h: float, spots=None) -> list[tuple[float, float, float, float]]:
+    """열린 옷장(w×h) 안에 옷을 거는 칸. `sizes` = [(폭 ÷ 높이, 원하는 높이)], `spots` = [(x, 바닥 y, 높이) | None].
+    자리가 적힌 것은 그대로, 나머지는 네 벌씩 줄을 지어 고르게."""
+    n = len(sizes)
+    rows = max(1, math.ceil(n / 4))
+    per = math.ceil(n / rows) if n else 1
+    pad, out = 10.0, []
+    cell_h = (h - pad * 2) / rows
+    for i, (ratio, key) in enumerate(sizes):
+        spot = spots[i] if spots else None
+        if spot:
+            cx, bottom, tall = spot
+            wide = tall * ratio
+        else:
+            row, col = divmod(i, per)
+            count = min(per, n - row * per)
+            cell_w = (w - pad * 2) / count
+            tall = min(key, cell_h - 8)
+            wide = tall * ratio
+            if wide > cell_w - 6:
+                tall, wide = tall * (cell_w - 6) / wide, cell_w - 6
+            cx, bottom = pad + cell_w * (col + 0.5), pad + cell_h * (row + 1) - 4
+        out.append((cx - wide / 2, bottom - tall, cx + wide / 2, bottom))
+    return out
 
 
-def fit(size, cell) -> tuple[float, float, float, float]:
-    """그림(폭, 높이)을 칸 안에 들어가는 크기로 줄여 바닥에 세운 네모."""
-    w, h = size
-    k = min(1.0, (cell[2] - cell[0] - 3) / w, (cell[3] - cell[1] - 5) / h)
-    cx, bottom = (cell[0] + cell[2]) / 2, cell[3] - 2
-    return cx - w * k / 2, bottom - h * k, cx + w * k / 2, bottom
+def pick_slot(slots, x: float, y: float, pad: float = 4.0) -> int | None:
+    """누른 자리의 칸. 여럿에 걸치면 가운데가 가까운 것."""
+    near = [i for i, s in enumerate(slots)
+            if s[0] - pad <= x <= s[2] + pad and s[1] - pad <= y <= s[3] + pad]
+    return min(near, key=lambda i: math.hypot((slots[i][0] + slots[i][2]) / 2 - x,
+                                              (slots[i][1] + slots[i][3]) / 2 - y)) if near else None
 
 
 class ClosetState:
@@ -295,7 +323,7 @@ def load(picture, key: float) -> Image.Image | None:
 
 
 def close_mark(lit: bool) -> Image.Image:
-    """펼친 옷장의 닫기 단추 (동그라미 안의 ×)."""
+    """큰 장의 닫기 단추 (동그라미 안의 ×)."""
     n, d = 4, CLOSE_R * 2 + 1
     im = Image.new("RGBA", (d * n, d * n), (0, 0, 0, 0))
     g = ImageDraw.Draw(im)
@@ -306,21 +334,6 @@ def close_mark(lit: bool) -> Image.Image:
     return im.resize((d, d), Image.LANCZOS)
 
 
-def tab_mark(text: str, size, on: bool, lit: bool) -> Image.Image:
-    """펼친 옷장의 [옷] · [물건] 단추. 고른 쪽은 채워져 있다."""
-    n, (w, h) = 4, size
-    im = Image.new("RGBA", (w * n, h * n), (0, 0, 0, 0))
-    d = ImageDraw.Draw(im)
-    d.rounded_rectangle((n / 2, n / 2, (w - 0.5) * n, (h - 0.5) * n), 4 * n, fill=P.label if on else
-                        P.track if lit else P.bg, outline=P.label, width=n)
-    try:
-        font = ImageFont.truetype("malgunbd.ttf", 11 * n)
-    except OSError:
-        font = ImageFont.load_default()
-    d.text((w * n / 2, h * n / 2), text, font=font, fill=P.bg if on else P.title, anchor="mm")
-    return im.resize((w, h), Image.LANCZOS)
-
-
 def on_key(im: Image.Image) -> Image.Image:
     """투명색 바탕 위에 얹은 그림. 가장자리는 반으로 잘라 투명색이 안 비친다."""
     out = Image.new("RGB", im.size, carry.KEY)
@@ -329,16 +342,24 @@ def on_key(im: Image.Image) -> Image.Image:
     return out
 
 
-def plain_closet() -> Image.Image:
-    """팩이 옷장 그림을 안 줬을 때 쓰는 바 색의 수수한 장."""
-    w, h, k = 38, 44, 8
+def plain_closet(clothes: int | None = None) -> Image.Image:
+    """팩이 옷장 그림을 안 줬을 때 쓰는 바 색의 수수한 장. `clothes` 를 주면 그 수에 맞춘 열린 장."""
+    is_open = clothes is not None
+    rows = max(1, math.ceil((clothes or 1) / 4))
+    per = max(1, math.ceil((clothes or 1) / rows))
+    w, h, k = (20 + per * 46, 20 + rows * 46, 4) if is_open else (38, 44, 8)
     im = Image.new("RGBA", (w * k, h * k), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
     s = lambda *v: tuple(n * k for n in v)  # noqa: E731
     d.rounded_rectangle(s(0, 0, w - 0.5, h - 0.5), radius=5 * k, fill=P.track, outline=P.label, width=2 * k)
-    d.line(s(w / 2, 5, w / 2, h - 6), fill=P.label, width=2 * k)
-    for x in (w / 2 - 5, w / 2 + 5):
-        d.ellipse(s(x - 1.7, h / 2 - 1.7, x + 1.7, h / 2 + 1.7), fill=P.label)
+    if is_open:
+        d.rounded_rectangle(s(7, 7, w - 7.5, h - 7.5), radius=3 * k, fill=P.bg)
+        for i in range(1, rows):
+            d.line(s(8, 10 + 46 * i, w - 8, 10 + 46 * i), fill=P.label, width=2 * k)
+    else:
+        d.line(s(w / 2, 5, w / 2, h - 6), fill=P.label, width=2 * k)
+        for x in (w / 2 - 5, w / 2 + 5):
+            d.ellipse(s(x - 1.7, h / 2 - 1.7, x + 1.7, h / 2 + 1.7), fill=P.label)
     return im.resize((w, h), Image.LANCZOS)
 
 
@@ -412,6 +433,7 @@ class Pane:
 
     def __init__(self, master: tk.Misc, grip):
         self.top = tk.Toplevel(master)
+        self.top.owned = True   # `Things.sweep` 이 알아본다
         self.top.withdraw()
         self.top.overrideredirect(True)
         self.top.attributes("-topmost", True, "-transparentcolor", carry.KEY)
@@ -511,7 +533,7 @@ class Thing:
 
 
 class Closet:
-    """옷장 창 둘(닫힌 장 · 옆으로 펼친 줄)."""
+    """옷장 창 둘(닫힌 장 · 큰 장)과 옷걸이, 서랍."""
 
     def __init__(self, owner: "Things"):
         self.owner = owner
@@ -520,104 +542,135 @@ class Closet:
         self.worn = ""
         self.out = ""            # 꺼내 든 옷
         self.hover: tuple | None = None     # 커서가 있는 곳 (`at`)
-        self.cells = 0                      # 서랍 한 번에 들어 있는 물건 수. 0 이면 서랍이 없다
-        self.stock: Callable[[], list] = list   # 서랍을 열 때 들어 있을 물건들
-        self.pulled = False                 # 물건을 보고 있다
+        self.drawer: dict | None = None     # 서랍 자료 {"그림", "누르는 곳", "칸"}
+        self.stock: Callable[[], list] = list   # 서랍을 열 때 들어 있는 물건들
+        self.taken: Callable[[str], None] = lambda _name: None
+        self.pulled = False                 # 서랍이 열려 있다
         self.goods: list = []               # 서랍 속 물건 [(Outfit, 그림, 네모)]
-        self.shut_im = None
+        self.shut_im = self.open_im = self.pulled_im = None
+        self.plain, self.scale = False, 1.0
         self.shut_pane: Pane | None = None
         self.open_pane: Pane | None = None
-        self.slots: list = []    # 옷이 걸린 네모 (물건을 보는 동안에는 빈 것)
+        self.panel = None        # 닫힌 장 뒤에서 글자를 덮는 네모
+        self.slots: list = []    # 옷이 걸린 네모
         self.cloth: list = []
-        self.row: Row | None = None
-        self.look = None         # 지금 그려 둔 펼친 줄의 모양
+        self.look = None         # 지금 그려 둔 큰 장의 모양
+        self.dock: Dock | None = None       # 나온 자리
         self.at_open = None
-        self.art = (None, CLOSET_KEY)
+        self.art = (None, None, CLOSET_KEY, CLOSET_OPEN_KEY)
 
     def picture(self, high: float) -> Image.Image:
         """닫힌 장. 바의 높이를 안 넘는다."""
         if self.shut_im is None or self.shut_im.height > high - 2:
-            shut, key = self.art
+            shut, _opened, key, _ = self.art
             key = min(key, high - 2)
             self.shut_im = (load(shut, key) if shut is not None else None) or load(plain_closet(), key)
         return self.shut_im
 
-    def least(self, field: Field, n: int) -> float:
-        """옷 `n` 벌일 때 펼치는 데 드는 폭."""
-        return least(max(n, self.cells), self.cells > 0, self.picture(field.high).width)
+    def board(self) -> Image.Image:
+        """옷을 걸 바탕: 큰 장, 서랍이 열렸으면 서랍까지 열린 장 (왼쪽 위가 같은 자리다)."""
+        if self.open_im is None:
+            _shut, opened, _, key = self.art
+            self.open_im = load(opened, key) if opened is not None else None
+            self.plain = self.open_im is None
+            self.scale = 1.0 if self.plain else key / self._tall(opened)
+            self.open_im = self.open_im or plain_closet(0)
+        if not self.pulled:
+            return self.open_im
+        if self.pulled_im is None:
+            pic = self.drawer["그림"]
+            self.pulled_im = load(pic, self._tall(pic) * self.scale) or self.open_im
+        return self.pulled_im
+
+    @staticmethod
+    def _tall(picture) -> int:
+        if isinstance(picture, Image.Image):
+            return picture.height
+        try:
+            with Image.open(picture) as f:
+                return f.height
+        except OSError:
+            return 1
 
     def pull(self, on: bool) -> None:
-        """서랍 속 물건을 보거나 옷으로 돌아온다. 볼 때마다 다음 물건들이 들어 있다."""
+        """서랍을 열거나 닫는다."""
         self.pulled, self.goods, self.look = on, [], None
-        if on and self.row is not None:
-            for o, cell in zip(self.stock(), self.row.cells):
-                im = load(o.picture, o.key)
-                if im is not None:
-                    box = fit(im.size, cell)
-                    self.goods.append((o, load(o.picture, box[3] - box[1]), box))
-
-    def room(self, field: Field) -> float:
-        """`yard` 의 오른쪽 끝에서 옷장이 차지하는 폭."""
-        return self.row.w if self.state.open and self.row is not None else self.picture(field.high).width
+        if not on:
+            return
+        self.board()
+        cells = [tuple(v * self.scale for v in c) for c in self.drawer["칸"]]
+        stock = self.stock()[:len(cells)]
+        n, m = len(stock), len(cells)
+        spots = [cells[min(m - 1, round((i + 0.5) * m / n - 0.5))] for i in range(n)]
+        gap = min((abs(a[0] - b[0]) for a, b in zip(spots, spots[1:])), default=1e9) * 0.62
+        for o, (x, y, tall) in zip(stock, spots):       # 칸이 남으면 띄엄띄엄 놓고 그만큼 크게
+            im = load(o.picture, tall * min(GOODS_K, max(1.0, m / n)))
+            if im is not None and im.width > gap:
+                im = load(o.picture, im.height * gap / im.width)
+            if im is not None:
+                self.goods.append((o, im, (x - im.width / 2, y - im.height, x + im.width / 2, y)))
 
     def fill(self, outfits, worn: str) -> None:
         """걸 옷과 입은 옷을 받는다."""
+        self.board()
         outfits = [o if isinstance(o, Outfit) else Outfit(*o) for o in outfits]
         self.worn = worn or ""
         if outfits != self.outfits:
-            got = [(o, load(o.picture, o.key)) for o in outfits]
+            got = [(o, load(o.picture, o.spot[2] * self.scale if o.spot else o.key)) for o in outfits]
             self.outfits = [o for o, im in got if im is not None]
-            self.cloth = [im for _o, im in got if im is not None]
-            self.row = None
+            cloth = [im for _o, im in got if im is not None]
+            sizes = [(im.width / im.height, o.key) for o, im in zip(self.outfits, cloth)]
+            if self.plain:
+                self.open_im = plain_closet(len(sizes))
+            low = self._spot("누르는 곳")
+            self.slots = rack(sizes, self.open_im.width, low[1] if low else self.open_im.height,     # 서랍 위까지만
+                              [o.spot and tuple(v * self.scale for v in o.spot) for o in self.outfits])
+            self.cloth = [im.resize((max(1, round(s[2] - s[0])), max(1, round(s[3] - s[1]))), Image.LANCZOS)
+                          for im, s in zip(cloth, self.slots)]
         self.look = None
 
-    def _lay(self, field: Field) -> None:
-        """펼친 줄의 자리를 정한다 (바의 높이나 빈 자리가 바뀌면 다시)."""
-        room = field.yard[1] - field.yard[0]
-        row = row_of(max(len(self.outfits), self.cells), self.cells > 0, self.picture(field.high).width,
-                     field.high, room)
-        if row != self.row:
-            self.row, self.look = row, None
-            if self.pulled:
-                self.goods = [(o, im, fit(im.size, c)) for (o, im, _), c in zip(self.goods, row.cells)]
-        self.slots = [] if self.pulled else [fit(im.size, c) for im, c in zip(self.cloth, row.cells)]
-
     def inside(self) -> Image.Image:
-        """펼친 줄의 그림. 입은 옷과 꺼낸 옷 자리는 옷 모양 그늘만 남긴다."""
-        row, k = self.row, 4
-        high = round(row.door[3])
-        im = Image.new("RGBA", (row.w * k, high * k), (0, 0, 0, 0))
-        ImageDraw.Draw(im).rounded_rectangle((k / 2, k / 2, (row.w - 0.5) * k, (high - 0.5) * k), 7 * k, fill=P.bg,
-                                             outline=P.label, width=k)
-        im = im.resize((row.w, high), Image.LANCZOS)
+        """큰 장에 옷을 건 그림. 입은 옷과 꺼낸 옷 자리는 옷 모양 그늘만 남긴다."""
+        im = self.board().copy()
 
-        def lamp(kind, i, s):                   # 커서가 있는 칸은 바탕이 밝다
-            if self.hover == (kind, i):
-                c = min(row.cells, key=lambda c: abs(c[0] + c[2] - s[0] - s[2]))
-                ImageDraw.Draw(im).rounded_rectangle((c[0] + 1, c[1], c[2] - 1, c[3]), 5, fill=P.track)
+        def put(pic, x, y):
+            im.alpha_composite(pic, (max(0, round(x)), max(0, round(y))))
 
         for i, (o, cloth, s) in enumerate(zip(self.outfits, self.cloth, self.slots)):
-            lamp("옷", i, s)
-            cloth = cloth.resize((max(1, round(s[2] - s[0])), max(1, round(s[3] - s[1]))), Image.LANCZOS)
+            lit = self.hover == ("옷", i)
             if o.name in (self.worn, self.out):
                 shade = Image.new("RGBA", cloth.size, P.label)
-                shade.putalpha(cloth.getchannel("A").point(lambda v: v * 90 // 255))
-                cloth = shade
-            im.alpha_composite(cloth, (max(0, round(s[0])), max(0, round(s[1]))))
+                shade.putalpha(cloth.getchannel("A").point(lambda v, k=150 if lit else 90: v * k // 255))
+                put(shade, s[0], s[1])
+            else:
+                put(cloth, s[0], s[1] - (3 if lit else 0))
         for i, (_o, pic, s) in enumerate(self.goods):
-            lamp("물건", i, s)
-            im.alpha_composite(pic, (max(0, round(s[0])), max(0, round(s[1]))))
-        for i, (text, t) in enumerate(zip(("옷", "물건"), row.tabs)):
-            im.alpha_composite(tab_mark(text, (round(t[2] - t[0]), round(t[3] - t[1])), self.pulled == bool(i),
-                                        self.hover == ("단추", i)), (round(t[0]), round(t[1])))
-        door = self.shut_im
-        im.alpha_composite(door, (round(row.door[0]), high - door.height))
+            put(pic, s[0], s[1] - (3 if self.hover == ("물건", i) else 0))
+        box = self._spot("누르는 곳")
+        if self.hover == ("서랍", 0) and box and not self.pulled:   # 열리는 데라고 밝게
+            part = im.crop(tuple(round(v) for v in box))
+            lamp = Image.new("RGBA", part.size, "#ffffff")
+            lamp.putalpha(part.convert("L").point(lambda v: max(0, v - 110)))      # 검은 테두리는 그대로
+            put(lamp, box[0], box[1])
         mark = close_mark(self.hover == ("닫기", 0))
-        im.alpha_composite(mark, (im.width - mark.width, 0))
+        put(mark, im.width - mark.width, 0)
         return im
 
+    def _spot(self, name: str):
+        """서랍 자료의 (x, y, w, h) → 지금 크기의 네모."""
+        if self.drawer is None:
+            return None
+        x, y, w, h = (v * self.scale for v in self.drawer[name])
+        return x, y, x + w, y + h
+
+    def _in_drawer(self, x: float, y: float) -> bool:
+        """서랍 위인가. 열려 있으면 바닥까지."""
+        box = self._spot("누르는 곳")
+        return box is not None and box[0] <= x <= box[2] and box[1] <= y <= (
+            self.board().height if self.pulled else box[3])
+
     def slot_xy(self, name: str):
-        """그 옷이 걸린 자리의 발 가운데 (화면). 안 보이면 None."""
+        """그 옷이 걸린 자리의 발 가운데 (화면). 큰 장이 안 열렸으면 None."""
         if self.at_open is None:
             return None
         for o, s in zip(self.outfits, self.slots):
@@ -628,16 +681,16 @@ class Closet:
     def tick(self, now: float, dt: float, field: Field) -> None:
         st = self.state
         was = st.on
-        if st.on and (field.yard is None or field.yard[1] - field.yard[0] < self.least(field, len(self.outfits))):
-            st.hide()                       # 설 자리가 없어졌다
+        if st.on and not st.open and field.dock is None:    # 설 자리가 없어졌다
+            st.hide()
             st.p, left = 0.0, True
         else:
             left = st.step(now, dt, busy=self.out != "")
-        if st.p <= 0 and not st.on or field.yard is None:
+        if st.p <= 0 and not st.on:
             for pane in (self.shut_pane, self.open_pane):
                 if pane is not None:
                     pane.hide()
-            self.at_open = None
+            self.at_open = self.dock = None
         else:
             self.show(field)
         if was and left:
@@ -645,57 +698,66 @@ class Closet:
 
     def show(self, field: Field) -> None:
         st = self.state
-        shut = self.picture(field.high)
-        if self.shut_pane is None:
-            self.shut_pane = Pane(self.owner.canvas, (self.press_shut, lambda *_: None, lambda *_: None))
-            self.shut_photo = ImageTk.PhotoImage(on_key(shut), master=self.shut_pane.top)
-            self.shut_pane.solid_at = _lowest(shut)
+        self.dock = dock = field.dock or self.dock
+        if dock is None:
+            return
         if st.open:
             if self.open_pane is None:
                 self.open_pane = Pane(self.owner.canvas, (self.press_open, self.owner._move, self.owner._up))
                 self.open_pane.canvas.bind("<Motion>", self.on_hover)
                 self.open_pane.canvas.bind("<Leave>", lambda _e: self.on_hover(None))
-            self._lay(field)
-            self.at_open = closet_box(field, self.row.w)
-            self.open_pane.solid_at = 12, round(field.high) - 3
+            size = self.board().size
+            self.at_open = open_box(dock, *size, field)
             look = self.worn, self.out, self.hover, self.pulled, len(self.goods)
             if look != self.look:
                 self.look = look
                 self.open_photo = ImageTk.PhotoImage(on_key(self.inside()), master=self.open_pane.top)
+                self.open_pane.solid_at = _lowest(self.board())
             self.open_pane.draw(self.open_photo)
-            self.open_pane.put(self.at_open[0], self.at_open[1], self.row.w, round(field.high))
-            self.shut_pane.hide()
-        else:
-            self.pull(False)
-            self.hover = self.at_open = None
-            y = round((1 - st.p) * shut.height)  # 창은 바닥선에서 끊기니 뒤에서 솟는 것처럼 보인다
-            box = closet_box(field, shut.width)
-            self.shut_pane.draw(self.shut_photo, 0, y)
-            self.shut_pane.put(box[0], box[3] - shut.height, *shut.size)
-            if self.open_pane is not None:
-                self.open_pane.hide()
+            self.open_pane.put(self.at_open[0], self.at_open[1], *size)
+            if self.shut_pane is not None:
+                self.shut_pane.hide()
+            return
+        shut = self.picture(field.high)
+        if self.shut_pane is None:
+            self.shut_pane = Pane(self.owner.canvas, (self.press_shut, lambda *_: None, lambda *_: None))
+            self.shut_photo = ImageTk.PhotoImage(carry.solid(shut), master=self.shut_pane.top)   # 틈으로 덮개가 보인다
+            self.panel = self.shut_pane.canvas.create_rectangle(0, 0, 0, 0, fill=P.bg, width=0, state="hidden")
+            self.shut_pane.canvas.tag_lower(self.panel)
+        self.pull(False)
+        self.hover = self.at_open = None
+        left = round(min(dock.right - shut.width, dock.left))
+        x, y = round(dock.right) - left - shut.width, round((1 - st.p) * shut.height)     # 바닥선 뒤에서 솟는다
+        low = _lowest(shut)
+        self.shut_pane.solid_at = x + low[0], round(field.high) - shut.height + low[1]
+        self.shut_pane.draw(self.shut_photo, x, round(field.high) - shut.height + y)
+        if dock.cover is not None:
+            x0, y0, x1, y1 = dock.cover
+            self.shut_pane.canvas.coords(self.panel, round(x0) - left, round(y0 - field.top), round(x1) - left,
+                                         round(y1 - field.top))
+        self.shut_pane.canvas.itemconfigure(self.panel, state="normal" if dock.cover else "hidden")
+        self.shut_pane.put(left, field.top, round(dock.right) - left, round(field.high))
+        if self.open_pane is not None:
+            self.open_pane.hide()
 
     def press_shut(self, _x, _y) -> None:
-        now = self.owner.now
-        self.state.press(now)
+        self.state.press(self.owner.now)
         if self.state.open:
             self.owner._redraw_closet()
             self.owner._say("옷장 열림", place="옷장")
 
     def at(self, x: float, y: float) -> tuple | None:
-        """화면 (x, y) 에 있는 것: (옷, 몇째) · (물건, 몇째) · (단추, 옷 0 물건 1) · (닫기, 0) · 빈 데는 None."""
+        """화면 (x, y) 에 있는 것: (옷, 몇째) · (물건, 몇째) · (서랍, 0) · (닫기, 0)."""
         if self.at_open is None:
             return None
-        x, y, row = x - self.at_open[0], y - self.at_open[1], self.row
-        if x >= row.door[0]:
+        x, y = x - self.at_open[0], y - self.at_open[1]
+        if x >= self.board().width - CLOSE_R * 2 - 3 and y <= CLOSE_R * 2 + 3:
             return "닫기", 0
-        for i, t in enumerate(row.tabs):
-            if t[0] - 4 <= x <= t[2] + 2 and t[1] - 4 <= y <= t[3] + 4:
-                return "단추", i
-        half = (row.cells[0][2] - row.cells[0][0]) / 2 if row.cells else 0
-        boxes = [s for _o, _im, s in self.goods] if self.pulled else self.slots
-        i = next((i for i, s in enumerate(boxes) if abs(x - (s[0] + s[2]) / 2) <= half), None)
-        return None if i is None else ("물건" if self.pulled else "옷", i)
+        for kind, slots in (("물건", [s for _o, _im, s in self.goods]), ("옷", self.slots)):
+            i = pick_slot(slots, x, y)
+            if i is not None:
+                return kind, i
+        return ("서랍", 0) if self._in_drawer(x, y) else ("닫기", 0)
 
     def on_hover(self, e) -> None:
         got = None if e is None else self.at(e.x_root, e.y_root)
@@ -707,13 +769,13 @@ class Closet:
 
     def press_open(self, x: float, y: float) -> None:
         self.state.used = self.owner.now
-        kind, i = self.at(x, y) or ("", 0)
+        kind, i = self.at(x, y) or ("닫기", 0)
         if kind in ("옷", "물건"):
             self.owner._grab_slot((kind, i), x, y)
             return
-        if kind == "단추" and (i or self.pulled):      # [물건] 은 누를 때마다 다음 물건들
-            self.pull(bool(i))
-        elif kind == "닫기":
+        if kind == "서랍":
+            self.pull(not self.pulled)
+        else:                       # 문이나 × 를 누르면 닫힌다
             self.state.press(self.owner.now)
         self.owner._redraw_closet()
 
@@ -721,7 +783,7 @@ class Closet:
         for pane in (self.shut_pane, self.open_pane):
             if pane is not None:
                 pane.close()
-        self.shut_pane = self.open_pane = self.at_open = None
+        self.shut_pane = self.open_pane = self.at_open = self.dock = None
         self.state = ClosetState()
         self.pulled, self.goods = False, []
         self.out, self.hover, self.look = "", None, None
@@ -786,8 +848,8 @@ class Things:
                 t.zone == IN and t.mode != "듦" for t in live):
             out.append((IN, f.nook[1] - w / 2))
         if f.yard:
-            closet = self.closet.room(f) + CLOSET_GAP if self.has_closet else 0
-            if f.yard[1] - f.yard[0] - closet >= w:
+            zone = self._free()
+            if zone[1] - zone[0] >= w:
                 others = self._stood(but)
                 at = clear_x(x, w, *self._yard(w), others)
                 if not strict or all(abs(at - ox) >= (w + ow) / 2 - 1 for ox, ow in others):
@@ -887,20 +949,20 @@ class Things:
         if t is not None:
             t.pane.fade(0.15)
 
-    def closet_art(self, shut=None, key: float = CLOSET_KEY, cells: int = 0,
-                   stock: Callable[[], list] = list) -> None:
-        """닫힌 옷장 그림을 받는다. 안 주면 수수한 네모 장. 부르면 바 옆 오른쪽 끝이 옷장 몫이 된다.
-        `cells` 는 서랍 칸 수(0 이면 서랍 없음), `stock()` 은 볼 때마다 들어 있을 물건들([Outfit])을 준다."""
+    def closet_art(self, shut=None, opened=None, key: float = CLOSET_KEY, open_key: float = CLOSET_OPEN_KEY,
+                   drawer: dict | None = None, stock: Callable[[], list] = list,
+                   taken: Callable[[str], None] = lambda _name: None) -> None:
+        """닫힌 장과 큰 장 그림을 받는다. 안 주면 수수한 네모 장. `drawer` 는 서랍 자료, `stock()` 은 서랍을 열 때 들어 있는
+        물건들([Outfit]), `taken(이름)` 은 서랍에서 하나를 꺼냈을 때 부를 것."""
         self.closet.close()
         self.closet = Closet(self)
-        self.closet.art = (shut, key)
-        self.closet.cells, self.closet.stock = cells, stock
+        self.closet.art = (shut, opened, key, open_key)
+        self.closet.drawer, self.closet.stock, self.closet.taken = drawer, stock, taken
         self.has_closet = True
 
-    def closet_fits(self, clothes: int) -> bool:
-        """옷 `clothes` 벌짜리 옷장이 펼쳐질 자리가 있나."""
-        f = self.field
-        return f is not None and f.yard is not None and self.closet.least(f, clothes) <= f.yard[1] - f.yard[0]
+    def shut_width(self, high: float) -> int:
+        """높이 `high` 인 바에 서는 닫힌 장의 폭."""
+        return self.closet.picture(high).width
 
     def wardrobe(self, show: bool, outfits=(), worn: str = "") -> None:
         """옷장을 올리거나 내린다. 나와 있을 때 다시 부르면 걸린 옷과 입은 옷만 바뀐다."""
@@ -947,6 +1009,16 @@ class Things:
     def closet_up(self) -> bool:
         return self.closet.state.on
 
+    def sweep(self, *more) -> None:
+        """주인을 잃은 놀이 창을 치운다. `more` 는 여기 것이 아니지만 주인이 있는 창들."""
+        live = {str(p.top) for p in self.panes()} | {str(w) for w in more if w is not None}
+        for w in self.canvas.winfo_children():
+            if getattr(w, "owned", False) and str(w) not in live:
+                w.destroy()
+
+    def panes(self) -> list[Pane]:
+        return [t.pane for t in self.things] + [p for p in (self.closet.shut_pane, self.closet.open_pane) if p]
+
     def tick(self, now: float, who=None) -> None:
         """엔진 틱마다. `who` 는 캐릭터 네모(화면), 물건을 못 받을 때는 None."""
         dt = 0.0 if self.last is None else max(0.0, now - self.last)
@@ -954,28 +1026,39 @@ class Things:
         self.who = who
         self.ticks += 1
         old = self.field
+        field = self._see()
+        if field is None:
+            return
+        if old is not None and old.bar != field.bar:    # 바를 끌면 바 안에 선 것이 같이 간다
+            for t in self.things:
+                if t.mode in ("섬", "낢") and t.zone == IN:
+                    t.body.x += field.bar - old.bar
+                    t.body.land += field.bar - old.bar
         try:
-            field = self._see()
-            if field is None:
-                return
-            if old is not None and old.bar != field.bar:    # 바를 끌면 바 안에 선 것이 같이 간다
-                for t in self.things:
-                    if t.mode in ("섬", "낢") and t.zone == IN:
-                        t.body.x += field.bar - old.bar
-                        t.body.land += field.bar - old.bar
             self._hold_tick(now)
-            for t in list(self.things):
-                if t in self.things:
-                    self._tick_thing(t, now, dt)
-            if self.closet.state.on or self.closet.state.p > 0:
-                self.closet.tick(now, dt, field)
-            if self.ticks % COVER_CHECK == 0:
-                bar = frame_of(self.canvas.winfo_toplevel())
-                for pane in [t.pane for t in self.things if t.mode != "쥠"] + [
-                        p for p in (self.closet.shut_pane, self.closet.open_pane) if p]:
-                    pane.keep_above(bar)
-        except tk.TclError:  # 본체를 다시 짓는 중이라 창이 이미 없다
+        except tk.TclError:
             self.hand = None
+        for t in list(self.things):
+            if t in self.things:
+                try:
+                    self._tick_thing(t, now, dt)
+                except tk.TclError:     # 창이 깨졌다: 이것만 버린다
+                    self._drop(t)
+        if self.closet.state.on or self.closet.state.p > 0:
+            try:
+                self.closet.tick(now, dt, field)
+            except tk.TclError:
+                self.closet.close()
+                self._say("옷장 들어감", place="옷장")
+        if self.ticks % COVER_CHECK == 0:
+            try:
+                bar = frame_of(self.canvas.winfo_toplevel())
+                held = [t.pane for t in self.things if t.mode == "쥠"]
+                for pane in self.panes():
+                    if pane not in held:
+                        pane.keep_above(bar)
+            except tk.TclError:         # 본체를 다시 짓는 중이다
+                pass
 
     # ------------------------------------------------ 안쪽
     def _see(self) -> Field | None:
@@ -990,9 +1073,13 @@ class Things:
             more = {"item": t.name, "x": t.body.x, "y": t.body.y, "source": t.source, **more}
         self.on_act(Act(kind, when=self.now, **more))
 
+    def _free(self):
+        """바 옆 빈 자리에서 나와 있는 옷장 몫을 뺀 것."""
+        return beside(self.field.yard, self.field.dock if self.closet.state.on else None)
+
     def _yard(self, w: float) -> tuple[float, float]:
         """바 옆에 폭 `w` 가 설 수 있는 양 끝."""
-        return span(self.field.yard, w, self.closet.room(self.field) if self.has_closet else 0)
+        return span(self._free(), w)
 
     def _stood(self, but=()):
         """바 옆에 서 있는 다른 물건 [(x, 폭)]."""
@@ -1075,6 +1162,8 @@ class Things:
         zone, w = self.field.zone(t.zone), t.body.w
         if zone is None or zone[1] - zone[0] < w:
             self._fall(t)
+            if t.fade_to <= 0:          # 갈 데가 없다: 여기는 이제 아이콘 자리니 바로 없어진다
+                self._drop(t)
             return
         t.body.y = self._rest(t)
         lo, hi = span(zone, w) if t.zone == IN else self._yard(w)
@@ -1114,7 +1203,7 @@ class Things:
         if self.field is not None:
             try:
                 self.closet.show(self.field)
-            except tk.TclError:
+            except tk.TclError:         # 다음 틱이 치운다
                 pass
 
     # ------------------------------------------------ 손
@@ -1178,13 +1267,14 @@ class Things:
             self.things.append(t)
             h["t"], h["off"] = t, (0, im.height / 2)
             del c.goods[i]
+            c.taken(o.name)
             self._redraw_closet()
             return True
         o, s = c.outfits[i], c.slots[i]
         if o.name == c.worn:
             return False
         bx, by = c.at_open[0] + (s[0] + s[2]) / 2, c.at_open[1] + s[3]
-        t = Thing(self, o.name, self._im(o.picture, o.key) or c.cloth[i], bx, by, source="옷장", grip=False)
+        t = Thing(self, o.name, c.cloth[i], bx, by, source="옷장", grip=False)
         self.things.append(t)
         h["t"], h["off"] = t, (bx - h["from"][0], by - h["from"][1])
         c.out = o.name
@@ -1197,13 +1287,17 @@ class Things:
             return
         t = h["t"]
         if not h["drag"]:
-            if h["slot"] is not None and h["slot"][0] == "물건":    # 옷장 속 물건을 눌렀다: 밖에 선다
+            if h["slot"] is not None and h["slot"][0] == "물건":    # 서랍 속 물건을 눌렀다: 옷처럼 바로 준다
                 if self._take_out(h):
                     t = h["t"]
-                    t.pane.top.lift()
-                    self._say("잡음", t, place="공중")
-                    if t in self.things:
+                    if self.who is None:            # 지금은 못 받는다: 빈자리에 선다
                         self._fall(t)
+                        return
+                    t.body.stand((self.who[0] + self.who[2]) / 2, clamp(self.who[3], self.field.top + t.body.h,
+                                                                        self.field.floor))
+                    self._fall(t, here=True)
+                    t.pane.top.lift()
+                    self._say("줌", t, place="공중")
             elif h["slot"] is not None:  # 옷장 안에서 옷을 눌렀다
                 name = self.closet.outfits[h["slot"][1]].name
                 self._say("벗음" if name == self.closet.worn else "줌", item=name, place="옷장",
@@ -1311,7 +1405,8 @@ class Toy:
     def field(self) -> Field:
         x, y = self.root.winfo_rootx(), self.root.winfo_rooty()
         bar = x, y, x + self.size[0], y + self.size[1]
-        return field_of(bar, self.box, nook=(bar[2] - 150, bar[2] - 112), yard=(bar[0] - 420, bar[0] - 8))
+        dock = Dock(bar[2] + 4, bar[2] + 4 + self.things.shut_width(self.size[1]))
+        return field_of(bar, self.box, nook=(bar[2] - 150, bar[2] - 112), yard=(bar[0] - 420, bar[0] - 8), dock=dock)
 
     def who(self):
         x, y = self.root.winfo_rootx() + self.size[0] - 90, self.root.winfo_rooty() + self.size[1] - 2

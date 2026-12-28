@@ -1,4 +1,4 @@
-"""PC 와 폰이 같이 읽는 놀이 사례(`play_cases.json`)가 지금 규칙과 같은가. 화면·tk 없음.
+"""놀이 사례(`pc/tests/play_cases.json`)가 지금 규칙과 같은가. 화면·tk 없음.
 틀리면 규칙이 바뀐 것이다: `python pc/tests/play_cases.py` 로 다시 만들고 폰의 `PlayRules.kt` 를 같이 고친다."""
 import json
 import os
@@ -66,7 +66,7 @@ def test_cases_cover_the_rules(made):
     shine = {t.split("|")[3] for x in lines for t in x.split(";")[5].split("+") if t}
     assert {s[5] for s in steps} | shine == set(play.FXS) and {s[6] for s in steps} == set(play.LAYERS)
     assert {t.split("|")[0] for x in lines for t in x.split(";")[5].split("+")} == \
-        {"", "없앰", "돌려놓음", "바꿈", "쥠", "내려놓음", "가져옴", "옷장으로"}
+        {"", "없앰", "돌려놓음", "바꿈", "쥠", "쓰고 없앰", "가져옴", "옷장으로"}
     assert {c.split("=")[0] for x in lines for c in x.split(";")[4].split(",")} == \
         {"", "차림", "단계", "젖음", "배부름", "쥔 것", "비"}
     assert len(pc.step_text(play.Step("서기")).split("|")) == len(fields(play.Step))  # 새 칸이 생기면 여기서 안다

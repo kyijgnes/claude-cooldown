@@ -292,14 +292,9 @@ def test_real_name_words_are_plain():
 def test_next_spawn_gaps():
     rng = random.Random(3)
     first = play.next_spawn(None, 100, rng)
-    assert first.at == 700
+    assert first.at == 100 + 1800            # 켜고 30분
     for _ in range(50):
-        assert 1200 <= play.next_spawn(first, 0, rng).at <= 2400
-        one = play.next_spawn(first, 0, rng, gave=True)
-        two = play.next_spawn(one, 0, rng, gave=True)
-        three = play.next_spawn(two, 0, rng, gave=True)
-        assert 120 <= one.at <= 300 and 120 <= two.at <= 300 and three.at >= 1200  # 빨리는 두 번까지
-        assert three.bonus == 0
+        assert 5400 <= play.next_spawn(first, 0, rng).at <= 9000        # 그 뒤로 1시간 반~2시간 반에 하나
 
 
 def test_may_spawn():
