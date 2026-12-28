@@ -394,12 +394,22 @@ def export(dest: str, chars: list[str] | None = None, root: str = pack.PACK_DIR,
     if not chars:
         raise ExportError("넣어 둔 캐릭터 없음")
     manifest, files = build(chars, root, progress)
+    write_zip(dest, manifest, files)
+    return dest
+
+
+def write_zip(dest: str, manifest: dict, files: dict) -> None:
+    """구운 것을 zip 으로 묶는다. 적는 때를 안 담아 **같은 그림이면 파일이 바이트까지 같다**
+    (자동 보내기 `cooldown_pack_sync` 가 이 파일의 해시로 바뀌었는지 안다)."""
+    def put(z, name: str, data) -> None:
+        z.writestr(zipfile.ZipInfo(name, (1980, 1, 1, 0, 0, 0)), data)  # webp 는 이미 눌려 있어 그냥 담는다
+
     tmp = dest + ".쓰는중"
     try:
-        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_STORED) as z:  # webp 는 이미 눌려 있다
-            z.writestr(MANIFEST, json.dumps(manifest, ensure_ascii=False, indent=1))
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_STORED) as z:
+            put(z, MANIFEST, json.dumps(manifest, ensure_ascii=False, indent=1))
             for name, data in sorted(files.items()):
-                z.writestr(name, data)
+                put(z, name, data)
         os.replace(tmp, dest)
     except BaseException:
         try:
@@ -407,7 +417,6 @@ def export(dest: str, chars: list[str] | None = None, root: str = pack.PACK_DIR,
         except OSError:
             pass
         raise
-    return dest
 
 
 def default_name(chars: list[str] | None, root: str = pack.PACK_DIR) -> str:

@@ -115,7 +115,7 @@ def _menu(menu):
 def test_pack_jobs_live_in_more_menu(app, tkroot):  # noqa: F811
     scr = cooldown_main.MainScreen(app, m)
     scr.top = tkroot
-    jobs = ["캐릭터팩 넣기", "캐릭터팩 내보내기", "폰으로 보낼 팩 만들기"]
+    jobs = ["캐릭터팩 넣기", "캐릭터팩 내보내기", "폰으로 보낼 팩 만들기", "폰으로 자동 보내기 · 꺼짐"]
     assert _menu(scr._pack_menu(["가"])) == jobs
     menu = scr._pack_menu(["가", "나"])
     assert _menu(menu) == jobs

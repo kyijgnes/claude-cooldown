@@ -37,6 +37,7 @@ from typing import NamedTuple
 
 import cooldown_api
 import cooldown_pack
+import cooldown_pack_sync
 import cooldown_newver
 import cooldown_ping
 import cooldown_remote
@@ -618,6 +619,7 @@ class MainScreen:
             a._login_short(), a._login_state, a._revive_busy,
             a.state.get("self_update", True),
             a.state.get("main_click_away"), a.state.get("widget_click"),
+            a.state.get("phone_pack_repo"), getattr(getattr(a, "_pack_sync", None), "error", ""),
             a.state.get("scoped_every"), getattr(a.skin, "scoped_tunable", lambda: False)(),
         )
 
@@ -841,7 +843,9 @@ class MainScreen:
                 every = a._scoped_every()
                 self._look_row(rows2, 1, Label.SCOPED_EVERY, lambda box: self._segments(box, [
                     (text, every == v, lambda v=v: a.set_scoped_every(v)) for v, text in self.LOOK_SCOPED]))
-            note = getattr(self, "_pack_note", None)
+            sync = getattr(a, "_pack_sync", None)
+            note = getattr(self, "_pack_note", None) or (
+                (f"폰으로 {sync.status()[0]}", True) if sync and sync.error else None)
             if note:
                 text, bad = note
                 tk.Label(wrap, text=text, bg=P.bg, fg=P.red if bad else P.sub, font=(KR, 9),
@@ -884,15 +888,17 @@ class MainScreen:
         menu.tk_popup(w.winfo_rootx(), w.winfo_rooty() + w.winfo_height())
 
     def _pack_menu(self, chars: list[str]) -> tk.Menu:
-        """[⋯]: 캐릭터팩 넣기·내보내기·폰으로 보낼 팩. 캐릭터가 여럿이면 옆으로 펴서 고른다."""
+        """[⋯]: 캐릭터팩 넣기·내보내기·폰으로 보낼 팩·자동 보내기. 캐릭터가 여럿이면 옆으로 펴서 고른다."""
         m = tk.Menu(self.top, tearoff=0)
         m.add_command(label="캐릭터팩 넣기", command=self._pack_in)
-        # 폰 앱에서 가져갈 팩은 이 PC 에서 파일로만 나가고 서버엔 안 간다 (11-22)
+        # 손으로 옮기는 팩은 파일로만 나간다(11-22). 자동 보내기는 사용자가 정한 비공개 저장소 한 곳에만 올린다(12-28)
+        auto = f"폰으로 자동 보내기 · {'켜짐' if self.app.state.get('phone_pack_repo') else '꺼짐'}"
         busy = getattr(self, "_phone_busy", False)
         if len(chars) == 1:
             m.add_command(label="캐릭터팩 내보내기", command=lambda: self._pack_save(chars[0]))
             m.add_command(label="폰으로 보낼 팩 만들기", command=lambda: self._phone_save(chars),
                           state="disabled" if busy else "normal")
+            m.add_command(label=auto, command=self._phone_auto)
             return m
         out, phone = tk.Menu(m, tearoff=0), tk.Menu(m, tearoff=0)
         phone.add_command(label=f"전부 ({len(chars)}명)", command=lambda: self._phone_save(None))
@@ -902,6 +908,7 @@ class MainScreen:
             phone.add_command(label=n, command=lambda n=n: self._phone_save([n]))
         m.add_cascade(label="캐릭터팩 내보내기", menu=out)
         m.add_cascade(label="폰으로 보낼 팩 만들기", menu=phone, state="disabled" if busy else "normal")
+        m.add_command(label=auto, command=self._phone_auto)
         return m
 
     def _set_buddy(self, name: str) -> None:
@@ -1012,6 +1019,64 @@ class MainScreen:
             self._render()
         threading.Thread(target=work, daemon=True).start()
         self.app.root.after(400, watch)
+
+    # ---- 폰으로 자동 보내기 (cooldown_pack_sync). 저장소를 정해 켠 PC 만 올린다
+    PHONE_W = 380
+
+    def _phone_auto(self) -> None:
+        a = self.app
+        top, body = a._open_panel("폰으로 자동 보내기", click_away=False)
+        wrap = tk.Frame(body, bg=P.bg)
+        wrap.pack(fill="x", padx=16, pady=(0, 14))
+        on = a.state.get("phone_pack_repo") or ""
+        row = tk.Frame(wrap, bg=P.bg)
+        row.pack(fill="x", pady=(0, 6))
+        tk.Label(row, text="비공개 저장소", bg=P.bg, fg=P.title, font=(KR, 10)).pack(side="left", padx=(0, 12))
+        foot = tk.Frame(wrap, bg=P.bg)
+        note = tk.Label(foot, bg=P.bg, fg=P.sub, font=(KR, 9), anchor="w", justify="left",
+                        wraplength=self.PHONE_W - 130)
+
+        def switch(repo: str) -> None:
+            a.set_phone_pack(repo)
+            self._pack_note = None
+            top.destroy()
+            if self.is_open():
+                self._render()
+            if repo:  # 켰으면 그대로 다시 열어 굽고 올리는 것을 보여 준다
+                self._phone_auto()
+
+        if on:
+            tk.Label(row, text=a._cut(on, tkfont.Font(font=(KR, 10, "bold")), self.PHONE_W - 140), bg=P.bg,
+                     fg=P.title, font=(KR, 10, "bold"), anchor="w").pack(side="left", fill="x", expand=True)
+            self._button(foot, "끄기", lambda: switch("")).pack(side="right")
+
+            def show() -> None:
+                if not top.winfo_exists():
+                    return
+                text, bad = a._pack_sync.status()
+                note.config(text=text, fg=P.red if bad else P.sub)
+                top.after(500, show)
+
+            show()
+        else:
+            ent = tk.Entry(row, font=(KR, 10), bg=P.track, fg=P.title, insertbackground=P.title, relief="flat",
+                           bd=4, highlightthickness=0, selectbackground=P.green, selectforeground=P.bg)
+            ent.pack(side="left", fill="x", expand=True)
+            note.config(text="계정/저장소")
+
+            def turn_on(_e=None) -> None:
+                repo = cooldown_pack_sync.clean_repo(ent.get())
+                if repo:
+                    switch(repo)
+                else:
+                    note.config(text="계정/저장소 모양으로 넣기", fg=P.red)
+
+            ent.bind("<Return>", turn_on)
+            self._button(foot, "켜기", turn_on, primary=True).pack(side="right")
+            top.after(50, lambda: ent.winfo_exists() and ent.focus_force())
+        note.pack(side="left", fill="x", expand=True)
+        foot.pack(fill="x", pady=(4, 0))
+        a._finalize_panel(top, self.PHONE_W)
 
     def _look_card(self, parent, cls, on: bool, w: int, pick) -> tk.Frame:
         """스킨 하나 = 작은 그림 + 짧은 이름. 고른 것은 초록 테두리."""
