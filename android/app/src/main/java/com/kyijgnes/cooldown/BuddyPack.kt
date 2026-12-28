@@ -5,6 +5,7 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import com.kyijgnes.cooldown.play.PlayData
 import com.kyijgnes.cooldown.play.PlayStore
+import com.kyijgnes.cooldown.update.PackSync
 import com.kyijgnes.cooldown.wallpaper.Buddy
 import com.kyijgnes.cooldown.wallpaper.Mascot
 import org.json.JSONArray
@@ -18,7 +19,8 @@ import java.util.zip.ZipInputStream
  * 캐릭터팩 — PC 에서 만든 「폰으로 보낼 캐릭터팩」(zip)을 가져와 **앱 안에만** 둔다(2026-11-22).
  *
  * 그림은 남의 것이라 APK·공개 저장소에 안 들어간다. 사용자가 PC 메인 화면 > 위젯 모양 >
- * 「폰으로 보낼 팩 만들기」로 zip 을 만들고 카톡·USB 로 옮겨 옵션 > 「캐릭터팩 가져오기」로 고른다.
+ * 「폰으로 보낼 팩 만들기」로 zip 을 만들고 카톡·USB 로 옮겨 캐릭터 화면 > 「캐릭터팩 가져오기」로 고른다.
+ * 내 비공개 저장소를 한 번 이어 두면 `update/PackSync` 가 같은 zip 을 알아서 받아 [install] 로 넣는다.
  * PC 가 효과까지 장면으로 구워 넣으므로(`pc/cooldown_pack_export.py`) 폰은 틀기만 한다.
  *
  *     filesDir/buddy/<캐릭터 열쇠>/캐릭터.json   PC 폰팩.json 의 캐릭터 하나 (그림은 이름 끝의 `<해시>.webp` 로 이 폴더에서 찾는다)
@@ -76,6 +78,7 @@ object BuddyPack {
 
     fun remove(ctx: Context, name: String) {
         dirOf(ctx, name).deleteRecursively()
+        PackSync.removed(ctx, name)
         if (prefs(ctx).getString(K_ACTIVE, null) == name) setActive(ctx, null) else touch(ctx)
     }
 
@@ -190,18 +193,30 @@ object BuddyPack {
         return input.use { importStream(ctx, it) }
     }
 
-    fun importStream(ctx: Context, input: InputStream): List<String> {
+    fun importStream(ctx: Context, input: InputStream): List<String> =
+        install(ctx, input).also { PackSync.byHand(ctx, it) }
+
+    /**
+     * 팩을 넣고 팩에 든 캐릭터 이름들을 낸다. `skip` 은 안 넣을 이름, `drop` 은 팩에 든 이름들을 받아 뺄 이름을 낸다.
+     * ★ 전부 풀고 검사한 뒤에 한꺼번에 바꿔 끼운다. 도중에 틀어지면 지금 팩이 그대로 남는다.
+     */
+    internal fun install(
+        ctx: Context, input: InputStream, skip: Set<String> = emptySet(), drop: (Set<String>) -> Set<String> = { emptySet() },
+    ): List<String> = synchronized(lock) {
         val base = root(ctx)
         base.mkdirs()
-        val tmp = File(base, "_가져오는 중 ${System.nanoTime()}")
+        base.listFiles { f -> f.name.startsWith(STAGING) }?.forEach { it.deleteRecursively() }   // 넣다가 앱이 죽은 자리
+        val tmp = File(base, "$STAGING ${System.nanoTime()}")
         try {
             tmp.mkdirs()
             val manifest = unzip(input, tmp)
             val chars = plan(manifest, tmp)
-            val have = names(ctx).toSet()
-            val after = have + chars.map { it.first }
-            if (after.size > MAX_CHARS) throw PackError("캐릭터는 ${MAX_CHARS}명까지 · 하나 빼고 가져오기")
-            for ((name, obj, pics) in chars) {
+            val all = chars.map { it.first }
+            val gone = drop(all.toSet())
+            if ((names(ctx).toSet() - gone + (all - skip)).size > MAX_CHARS) {
+                throw PackError("캐릭터는 ${MAX_CHARS}명까지 · 하나 빼고 가져오기")
+            }
+            val ready = chars.filter { it.first !in skip }.map { (name, obj, pics) ->
                 val staging = File(tmp, "_" + keyOf(name))
                 staging.mkdirs()
                 for (pic in pics) {
@@ -209,16 +224,39 @@ object BuddyPack {
                     src.copyTo(File(staging, src.name), overwrite = true)
                 }
                 File(staging, "캐릭터.json").writeText(obj.toString())
-                val final = dirOf(ctx, name)
-                final.deleteRecursively()   // 같은 이름은 새것으로 바꾼다
-                if (!staging.renameTo(final)) throw PackError("저장 못 함")
+                staging to dirOf(ctx, name)
             }
-            touch(ctx)
-            return chars.map { it.first }
+            swap(ready, tmp)
+            for (name in gone) dirOf(ctx, name).deleteRecursively()
+            if (prefs(ctx).getString(K_ACTIVE, null) in gone) setActive(ctx, null) else touch(ctx)
+            all
         } finally {
             tmp.deleteRecursively()
         }
     }
+
+    /** 같은 이름은 새것으로 바꾼다. 하나라도 못 바꾸면 바꾼 것까지 전부 되돌린다. */
+    private fun swap(ready: List<Pair<File, File>>, tmp: File) {
+        val done = ArrayList<Pair<File, File>>()   // (제자리, 옛것을 치워 둔 자리)
+        for ((staging, final) in ready) {
+            val old = File(tmp, "옛 ${final.name}")
+            var ok = !final.exists() || final.renameTo(old)
+            if (ok) {
+                done.add(final to old)
+                ok = staging.renameTo(final)
+            }
+            if (!ok) {
+                for ((f, o) in done.asReversed()) {
+                    f.deleteRecursively()
+                    if (o.exists()) o.renameTo(f)
+                }
+                throw PackError("저장 못 함")
+            }
+        }
+    }
+
+    private const val STAGING = "_가져오는 중"
+    private val lock = Any()
 
     /** zip 을 풀어 폰팩.json 을 낸다. 모르는 파일·큰 파일이 있으면 거절. */
     private fun unzip(input: InputStream, into: File): JSONObject {

@@ -59,6 +59,9 @@ class BuddyActivity : Activity() {
         haptic.setOnCheckedChangeListener { _: CompoundButton, on: Boolean -> Haptic.setEnabled(this, on) }
 
         findViewById<Button>(R.id.buddy_import).setOnClickListener { pickPack() }
+        findViewById<LinearLayout>(R.id.pack_row).setOnClickListener {
+            startActivity(Intent(this, PackLinkActivity::class.java))
+        }
         findViewById<Button>(R.id.buddy_remove).setOnClickListener {
             BuddyPack.active(this)?.let { name ->
                 BuddyPack.remove(this, name)
@@ -72,6 +75,8 @@ class BuddyActivity : Activity() {
         haptic.isChecked = Haptic.enabled(this)
         showPlays()
         showBuddy()
+        val (text, color) = PackLinkActivity.status(this)
+        findViewById<TextView>(R.id.pack_value).apply { this.text = text; setTextColor(getColor(color)) }
         val b = board
         if (b == null) stage.resume() else b.resume()
     }

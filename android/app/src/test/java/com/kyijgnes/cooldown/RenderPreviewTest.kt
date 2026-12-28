@@ -813,6 +813,47 @@ class RenderPreviewTest {
         RuntimeEnvironment.setQualifiers("+notnight")
     }
 
+    /** PC 에서 자동으로 받기: 상태마다 한 장. 가장 긴 값과 큰 글자(1.3배)도 남긴다. */
+    @Test
+    @Config(sdk = [34], qualifiers = "ko-rKR-w360dp-h780dp-xxhdpi")
+    fun `자동으로 받기 화면 그림을 남긴다`() {
+        val ctx = RuntimeEnvironment.getApplication()
+        val p = ctx.getSharedPreferences("packsync", 0)
+        val long = "someone-with-a-very-long-name-here/a-very-long-repository-name-for-pack"
+        fun state(repo: String, trouble: String, why: String = "", at: Long = 1798461600000L, waiting: Boolean = false) =
+            p.edit().clear().putString("repo", repo).putString("trouble", trouble).putString("why", why)
+                .putLong("at", at).putBoolean("waiting", waiting).commit()
+        for ((theme, q) in themes) for (scale in listOf(1f, 1.3f)) {
+            RuntimeEnvironment.setQualifiers(q)
+            RuntimeEnvironment.setFontScale(scale)
+            val tail = if (scale == 1f) theme else "${theme}_큰글자"
+            for (name in listOf("연결전", "이름묻기", "받음", "와이파이", "못받음", "다시연결")) {
+                when (name) {
+                    "연결전", "이름묻기" -> p.edit().clear().commit()
+                    "받음" -> state("someone/pack-box", "NONE")
+                    "와이파이" -> state("someone/pack-box", "NONE", waiting = true)
+                    "못받음" -> state(long, "PACK", "캐릭터는 8명까지 · 하나 빼고 가져오기")
+                    "다시연결" -> state(long, "RELINK")
+                }
+                val c = Robolectric.buildActivity(PackLinkActivity::class.java).setup()
+                if (name == "이름묻기") {
+                    c.get().findViewById<android.widget.EditText>(R.id.token).setText("x".repeat(60))
+                    c.get().linked(com.kyijgnes.cooldown.update.PackSync.Linked.NO_REPO)
+                }
+                shoot(c.get(), "자동받기_${name}_$tail")
+                c.pause().destroy()
+                if (name in listOf("연결전", "받음", "못받음")) {
+                    val b = Robolectric.buildActivity(BuddyActivity::class.java).setup()
+                    shoot(b.get(), "캐릭터화면_자동받기_${name}_$tail")
+                    b.pause().destroy()
+                }
+            }
+        }
+        p.edit().clear().commit()
+        RuntimeEnvironment.setFontScale(1f)
+        RuntimeEnvironment.setQualifiers("+notnight")
+    }
+
     /** 높이가 모자란 화면(560dp 아래)에서는 미리보기까지 통째로 스크롤된다. */
     @Test
     @Config(sdk = [34], qualifiers = "ko-rKR-w360dp-h500dp-xxhdpi")
