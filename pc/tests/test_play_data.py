@@ -1,4 +1,4 @@
-"""놀이 자료 읽기(`cooldown_play.load`)·저절로 생김·차림 기억·팩 넣기와 내보내기. 화면·tk 없음.
+"""놀이 자료 읽기(`cooldown_play.load`)·차림 기억·팩 넣기와 내보내기. 화면·tk 없음.
 그림은 코드로 만든다(공개 저장소). 여기 있는 시험 팩을 규칙·차림 시험도 같이 쓴다."""
 import copy
 import json
@@ -288,56 +288,6 @@ def test_real_name_words_are_plain():
     assert set(play.SECS) <= set(play.ROLE_MOTION) | set(pack.MOTIONS)
 
 
-# ------------------------------------------------ 저절로 생김
-def test_next_spawn_gaps():
-    rng = random.Random(3)
-    first = play.next_spawn(None, 100, rng)
-    assert first.at == 100 + 1800            # 켜고 30분
-    for _ in range(50):
-        assert 5400 <= play.next_spawn(first, 0, rng).at <= 9000        # 그 뒤로 1시간 반~2시간 반에 하나
-
-
-def test_may_spawn():
-    s, m = play.State(), play.Spawn(at=50)
-    assert play.may_spawn(m, 50, state=s) and not play.may_spawn(m, 49, state=s)
-    for kw in ("fullscreen", "away", "busy", "dino"):
-        assert not play.may_spawn(m, 60, state=s, **{kw: True})
-    for bad in (play.State(mood="오류"), play.State(spot="바닥"), play.State(yard=("사과",))):
-        assert not play.may_spawn(m, 60, state=bad)
-
-
-def test_spawns_go_round(root):
-    """요즘 나온 것은 쉬어서 한두 가지로 안 쏠린다."""
-    p = play.load(CHAR, root)
-    auto = [n for n, i in p.items().items() if i.auto]
-    count = {n: 0 for n in auto}
-    for seed in range(40):
-        rng, mem = random.Random(seed), play.Spawn()
-        for i in range(40):
-            n = play.pick_spawn(p, play.State(), mem, rng)
-            assert n not in mem.seen[-2:]
-            mem = play.replace(mem, last=n, seen=(*mem.seen, n))
-            count[n] += 1
-    food = [count[n] for n in auto if play.FOOD in p.props(n)]
-    rest = [count[n] for n in auto if play.FOOD not in p.props(n)]
-    for group in (food, rest):
-        assert min(group) > max(group) * 0.75, count
-
-
-def test_pick_spawn_mix(root):
-    p, rng = play.load(CHAR, root), random.Random(5)
-    got, last = [], ""
-    for _ in range(3000):
-        n = play.pick_spawn(p, play.State(), play.Spawn(last=last), rng)
-        assert n != last and p.items()[n].auto
-        got.append(n)
-        last = n
-    food = sum("먹을 것" in p.items()[n].props for n in got) / len(got)
-    assert 0.55 < food < 0.65
-    bear = [play.pick_spawn(p, play.State(outfit="왕관"), play.Spawn(), rng) for _ in range(1000)]
-    assert 0.4 < bear.count("센베이") / 1000 < 0.6  # 차림이 따로 받는 것에서 절반
-
-
 # ------------------------------------------------ 차림 기억
 def test_outfit_file(tmp_path):
     f = str(tmp_path / "차림.json")
@@ -532,13 +482,13 @@ def test_left_end_trial_is_off_unless_written(root):
 def test_notes_keep_each_other(tmp_path):
     path = str(tmp_path / "play.json")
     play.outfit_set("가", "곰", path, after=321.4)
-    play.note_set("가", {"단계": "2", "서랍 차례": "사과"}, path)
+    play.note_set("가", {"단계": "2", "왼쪽 차례": "사과"}, path)
     play.outfit_set("나", "왕관", path)
     assert play.note_get("가", "벗는 때", 0, path) == 321 and play.note_get("가", "단계", "", path) == "2"
     assert play.note_get("가", "단계", 0, path) == 0          # 꼴이 다르면 기본값
     play.outfit_set("가", "", path)                            # 벗으면 그 차림의 것만 비고 차례는 남는다
     assert play.note_get("가", "단계", "", path) == "" and play.note_get("가", "벗는 때", 0, path) == 0
-    assert play.note_get("가", "서랍 차례", "", path) == "사과" and play.outfit_get("나", path) == "왕관"
+    assert play.note_get("가", "왼쪽 차례", "", path) == "사과" and play.outfit_get("나", path) == "왕관"
 
 
 def test_still_clip_reads_only_its_first_frame(tmp_path):

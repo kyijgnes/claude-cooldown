@@ -17,7 +17,7 @@
 - 끝까지 튼 장면에 `Scene.then` 이 있으면 그것을 다음 한 일로 다시 묻는다(가서 닿으면 줌, 비가 이어짐 등).
 - `Scene.native` 면 원래 하던 반응을 그대로 한다. 걸음은 참고로만 들어 있다.
 - `State.spot`·`yard`·`mood` 는 엔진이 물을 때마다 채운다. 나머지는 `settle`·`fade`·`grab` 이 돌려준 것을 쥔다.
-- `놓임` 은 사용자가 바닥에 놓았거나 저절로 생겼을 때만 알린다. 장면이 물건을 돌려놓은 것은
+- `놓임` 은 사용자가 바닥에 놓았을 때만 알린다. 장면이 물건을 돌려놓은 것은
   알리지 않는다(알리면 같은 장면이 되풀이된다).
 """
 
@@ -33,20 +33,19 @@ import cooldown_pack as pack
 
 # ---------------------------------------------------------------- 숫자 (전부 여기, 초·px)
 TUNE = SimpleNamespace(
-    # 물건이 저절로 생기는 때
-    SPAWN_FIRST=1800.0, SPAWN_EVERY=(5400.0, 9000.0), SPAWN_STAY=120.0, SPAWN_MIX=0.6, SPAWN_FADE=0.6,
-    SPAWN_CLEAR=150, THINGS_MAX=2, PLAY_LEAVE=6.0,
+    # 물건은 옷장 서랍에서 꺼낼 때만 나온다(12-29 사용자). 이만큼 안 건드리면 거둔다
+    THING_STAY=120.0, THINGS_MAX=2, PLAY_LEAVE=6.0,
     # 물건은 한 번 쓰면 없어진다. 쥐고 놀기 · 타기 · 앉기 · 숨기처럼 이어지는 움직임은 이만큼까지
     KEEP=15.0,
-    # 옷장. 서랍은 열 때마다 다음 DRAWER_N 가지가 들어 있고, 꺼낸 것만 DRAWER_FILL 동안 안 나온다
-    WARDROBE_P=0.2, WARDROBE_GAP=300.0, WARDROBE_WAIT=8.0, WARDROBE_OPEN=10.0, DRAWER_N=6, DRAWER_FILL=7200.0,
+    # 옷장. 서랍에는 입는 것이 아닌 물건이 늘 다 들어 있다
+    WARDROBE_P=0.2, WARDROBE_GAP=300.0, WARDROBE_WAIT=8.0, WARDROBE_OPEN=10.0,
     # 그림이 바 윗변 위로 나와도 되는 높이 (버섯 갓이 나오는 만큼). 끌거나 던지는 동안과 돌아오는 길, 큰 옷장은 빼고
     OUT_UP=16.0,
     # 상태
     WET=40.0, FULL_MAX=3, FULL_STEP=180.0, MEMORY=8, FORGET=300.0, GRUDGE=120.0,
     TEASE=12.0,
-    # 벗기: 꾹 누르고 있는 초 · 손대지 않은 초 (입을 때마다 이 사이에서 하나. 시험할 때는 짧게)
-    STRIP_HOLD=1.2, STRIP_AFTER=(300.0, 600.0), STRIP_SOON=60.0,
+    # 벗기: 꾹 누르고 있는 초 · 손대지 않은 초 (입을 때마다 이 사이에서 하나)
+    STRIP_HOLD=1.2, STRIP_AFTER=(300.0, 600.0),
 )
 
 # ---------------------------------------------------------------- 낱말
@@ -135,7 +134,7 @@ class Step:
     layer: str = ""         # 물건 순서 (`LAYERS`)
     tap: bool = False       # 누르면 다음 걸음
     loop: bool = False      # 새 한 일이 오거나 (tap 이면) 누를 때까지 되풀이
-    text: str = ""          # 도는 동안 오르는 글자
+    text: str = ""          # 도는 동안 오르는 글자 (폰만 쓴다. PC 는 안 띄운다, 12-29 사용자)
     last: str = ""          # 걸음 끝에 한 번 오르는 글자
     target: str = ""        # 길이 가리키는 물건
     item: str = ""          # 그림을 고를 때 쓰는 물건 (그 물건만의 그림)
@@ -176,7 +175,7 @@ class Item:
     roles: dict             # 구실 → (Clip, …)
     wet_to: str = ""        # 젖으면 되는 물건
     shake_to: str = ""      # 흔들면 되는 물건
-    auto: bool = True       # 저절로 생기나
+    auto: bool = True       # 저절로 생기나 (폰만 쓴다)
 
 
 @dataclass(frozen=True)
@@ -331,14 +330,6 @@ class Play:
     def outfit_of(self, item: str) -> str:
         """그 물건을 주면 입는 차림 이름."""
         return next((o.name for o in self._outfits.values() if o.item == item), "")
-
-    def favorites(self, outfit: str) -> list:
-        """그 차림이 따로 받는 물건들 (저절로 생길 때 절반은 여기서 고른다)."""
-        out = []
-        for c in self.combos:
-            if outfit and c.cond.get("차림") == outfit:
-                out += [i for i in c.items if i not in out]
-        return out
 
 
 # ---------------------------------------------------------------- 규칙
@@ -692,47 +683,6 @@ def due(state: State, play: Play, before: float, now: float, at: float = 0.0) ->
     return Act(DUE, at=at, sec=max(hits)) if hits else None
 
 
-# ---------------------------------------------------------------- 물건이 저절로 생기는 때
-@dataclass(frozen=True)
-class Spawn:
-    at: float = 0.0         # 다음에 생길 때
-    last: str = ""          # 마지막에 생긴 물건
-    seen: tuple = ()        # 나왔던 물건들 (오래된 것부터). 고르게 돌아가게 요즘 나온 것은 뺀다
-
-
-def next_spawn(mem: Spawn | None, now: float, rng: random.Random) -> Spawn:
-    """다음에 생길 때를 정한다. 켰을 때(`mem` 없음)와 물건이 없어졌을 때 부른다."""
-    if mem is None:
-        return Spawn(at=now + TUNE.SPAWN_FIRST)
-    return replace(mem, at=now + rng.uniform(*TUNE.SPAWN_EVERY))
-
-
-def may_spawn(mem: Spawn, now: float, *, state: State, fullscreen: bool = False, away: bool = False,
-              busy: bool = False, dino: bool = False) -> bool:
-    """지금 하나 생겨도 되나. `busy` 는 장면이나 원래 상호작용 중."""
-    return now >= mem.at and not (fullscreen or away or busy or dino or state.yard
-                                  or state.mood == "오류" or state.spot != IN_BAR)
-
-
-def pick_spawn(play: Play, state: State, mem: Spawn, rng: random.Random) -> str:
-    """생길 물건 이름. 먹을 것 6 : 그 밖 4, 같은 것은 잇달아 안 나오고 요즘 나온 것은 쉰다. 낼 것이 없으면 빈 글자."""
-    fav = _rested([n for n in play.favorites(state.outfit) if n != mem.last], mem.seen)
-    if fav and rng.random() < 0.5:
-        return rng.choice(fav)
-    pool = [i for i in play.items().values() if i.auto]
-    pool = [i for i in pool if i.name != mem.last] or pool
-    food = _rested([i.name for i in pool if FOOD in i.props], mem.seen)
-    rest = _rested([i.name for i in pool if FOOD not in i.props], mem.seen)
-    first, second = (food, rest) if rng.random() < TUNE.SPAWN_MIX else (rest, food)
-    return rng.choice(first or second) if pool else ""
-
-
-def _rested(names: list, seen: tuple) -> list:
-    """`names` 에서 요즘 나온 절반을 뺀 것."""
-    late = [n for n in dict.fromkeys(reversed(seen)) if n in names][:len(names) // 2]
-    return [n for n in names if n not in late]
-
-
 def in_turn(play: Play, wear: bool = True) -> list:
     """물건을 차례로 다 만나는 줄: 먹을 것과 그 밖을 번갈아. `wear` 가 거짓이면 입는 것은 뺀다."""
     names = [n for n, i in play.items().items() if wear or WEAR not in i.props]
@@ -772,7 +722,7 @@ def alone_set(char: str, sec: float, path: str | None = None) -> None:
 
 
 def note_get(char: str, key: str, default, path: str | None = None):
-    """캐릭터마다 적어 둔 것 하나: 차림 · 단계 · 그대로 · 벗는 때 · 왼쪽 차례 · 서랍 차례 · 꺼낸 때 · 나온 차례. 꼴이 다르면 `default`."""
+    """캐릭터마다 적어 둔 것 하나: 차림 · 단계 · 그대로 · 벗는 때 · 왼쪽 차례. 꼴이 다르면 `default`."""
     got = _dict(_read(path or play_file()).get(key)).get(char)
     return got if type(got) is type(default) else default
 

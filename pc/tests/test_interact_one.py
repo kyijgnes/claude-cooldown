@@ -24,7 +24,7 @@ import cooldown_pack as pack  # noqa: E402
 from skins import buddy as buddy_mod  # noqa: E402
 from skins import carry, wins  # noqa: E402
 from skins.base import set_palette  # noqa: E402
-from skins.buddy import HEART_SEC, HOVER_SEC, TICK_MS, WATCH_LOOK, YUM_LIFE, Buddy  # noqa: E402
+from skins.buddy import HEART_SEC, HOVER_SEC, TICK_MS, WATCH_LOOK, Buddy  # noqa: E402
 
 CHAR = "시험떡"
 W, H = 460, 48
@@ -222,12 +222,12 @@ def test_fast_triple_tap_is_mash_not_hop(tkroot, tmp_path):
 def test_heart_on_middle_click(tkroot, base):
     b, clock = make(tkroot, base)
     b.middle(b.x + 200, 5)                               # 캐릭터 밖: 아무 일 없음
-    assert b.motion == "서기" and not b._hearts
+    assert b.motion == "서기"
     b.middle(*spot(b))
     assert b.motion == "하트" and b.busy
     run(b, clock, 1.0)
-    assert texts(b) and set(texts(b)) == {"♥"}           # 「♥」가 오른다
-    run(b, clock, HEART_SEC + YUM_LIFE)
+    assert not texts(b)                                  # 글자는 안 뜬다
+    run(b, clock, HEART_SEC)
     assert not texts(b) and b.motion != "하트"
 
 

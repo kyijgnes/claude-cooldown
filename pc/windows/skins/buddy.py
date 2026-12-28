@@ -50,14 +50,14 @@
   내려올 때는 던진 것과 달리 부드럽다(12-16 사용자: 너무 과하게 튄다): 날아감 그림으로(앉은 채 떨어지지 않게), 눌렀을 때만 엉덩이를 떼듯
   살짝 들렸다가(`DROP_LIFT`) `DROP_MAX` 안의 빠르기로 떨어지고, 튕기지 않고 살짝 눌렸다 펴지며 바로 뛰어 돌아간다.
 - 먹기: 바 안 사용량 막대 위(캐릭터 칸 왼쪽)에 놓으면 먹기 그림을 `EAT_SEC` 틀고 뛰어 돌아간다(11-22).
-  먹기 칸이 비었을 때만 냠냠: 서기 그림을 쭈그렸다 폈다 굽어 씹고 「냠」 글자가 오른다.
+  먹기 칸이 비었을 때만 냠냠: 서기 그림을 쭈그렸다 폈다 굽어 씹는다.
 - 휠 굴리기: 빙글(굴린 쪽으로, 빙글 그림이 없으면 지금 그림을 돌려 굽는다). `SPIN_WINDOW` 안에 `SPIN_FAINT` 번이면 헤롱.
 - 커서(`_watch`): 커서가 가까이(`WATCH_NEAR`) `WATCH_LOOK` 머물러야 쳐다보기(11-22: 지나가는 커서에는 안 본다).
   몸 위에 (조금 떨려도) `HOVER_SEC` 머물면 쳐다보기에서 갸웃으로 오른다. 그 전에는 그 자리에 멈춰 선다
   (거닐던 것도 멈춤, 그림은 지금 것 그대로. 안 멈추면 커서에서 멀어져 못 채운다, v0.62 고침).
   오른 뒤에는 커서가 떠날 때까지 그것 하나. 그사이 몸 위를 좌우로 문지르면(`RUB_TURNS`) 간지럼으로 올라가 그대로.
   누르거나 끈 뒤에는 커서가 한 번 떠났다 와야 다시 본다(누른 손이 곧 커서라 놀람 뒤에 바로 섞이지 않게).
-- 하트: 가운데 단추(「♥」가 오름) · 밀기: 거닐다 왼쪽 끝(사용량 막대)에 닿으면 가끔(`PUSH_P`) · 깸: 잠·자리비움 중에 누름 ·
+- 하트: 가운데 단추 · 밀기: 거닐다 왼쪽 끝(사용량 막대)에 닿으면 가끔(`PUSH_P`) · 깸: 잠·자리비움 중에 누름 ·
   허우적: 화면 위쪽(`FLAIL_TOP`)에 놓으면 허우적대며 바로 떨어지고, 닿으면 꽈당. 칸이 비면 `pack.FALLBACK`.
 - 놓는 자리는 던지기 > 바 위(어지러움 > 먹기 > 복귀) > 창 제목 줄 > 허우적 > 날아 돌아옴.
   누르기는 깸 > 포기 > 짜증·화남 > 깡충 > 놀람.
@@ -141,7 +141,7 @@ SIZE_RATE = 1.6     # 크기가 바뀔 때 1초에 이만큼 (끌기 1.3 과 나
 GRAB_OUT = {"던짐": 24, "날기": 24, "헉헉": 12, "꽈당": 12, "앉음": 4, "놀이": 0}
 GRAB_TRAIL = 48     # 빨리 날 때 지난 틱 자리 쪽으로 더 늘리는 한도
 GRAB_BAR = 12       # 바 안에서 뛰어 돌아가는 동안의 여유
-HEADROOM = 30       # 놀이: 떠 있는 창 위에 두는 여유 (오르는 글자·물방울)
+HEADROOM = 30       # 놀이: 떠 있는 창 위에 두는 여유 (튀는 물방울)
 GRAB_SLOP = 4       # 이만큼 넘게 움직여야 끈 것
 GRAVITY = 2600.0    # px/초²
 BOUNCE = 0.5        # 바닥에 튕길 때 남는 빠르기
@@ -157,8 +157,6 @@ PERCH_SEC = 40.0    # 창 제목 줄에 앉아 있는 시간
 PERCH_CHECK = 4     # 이 틱마다 앉은 창 자리를 본다
 EAT_SEC = 2.4       # 사용량 막대 위에서 먹는 시간 (먹기 그림 · 냠냠)
 PANT_SEC = 1.5      # 던져져 땅에 닿은 뒤 헉헉 숨 고르는 시간
-YUM_EVERY = 0.45    # 「냠」 글자가 나오는 사이
-YUM_LIFE = 0.8
 SPIN_SEC = 1.2      # 휠 한 번에 도는 시간 (더 굴리면 늘어남)
 SPIN_WINDOW = 3.0
 SPIN_FAINT = 10     # SPIN_WINDOW 안에 이만큼 굴리면 어지러워 헤롱 (기절은 흔들기 3단계 전용)
@@ -175,9 +173,6 @@ HOVER_STILL = 8.0   # 처음 올린 자리에서 이만큼(px) 안이면 머무�
 LOOKS = ("쳐다보기", "갸웃", "간지럼")  # 커서가 가까이 있는 동안의 상호작용 (한 번 정하면 떠날 때까지)
 STAGES = ("끌림", "어질", "헤롱", "기절")  # 흔든 단계별 그림
 HEART_SEC = 2.2
-HEART_N = 3         # 「♥」 글자 수
-HEART_EVERY = 0.35
-HEART_COLOR = "#ff6f91"
 PUSH_P = 0.25       # 거닐 곳을 고를 때 사용량 막대 끝으로 가서 미는 몫 (밀기)
 PUSH_SEC = 1.8
 LATE_MAX = 3.0      # 평소 그림이 아직 안 풀렸으면 이만큼까지 지금 그림으로 기다린다 (넘으면 그 자리에서 푼다)
@@ -185,7 +180,6 @@ WAKE_SEC = 1.6
 FLAIL_TOP = 0.35    # 화면 위쪽 이만큼(몫) 안에 놓으면 허우적대며 떨어진다
 FLAIL_DROP = 200.0  # 그리고 바 바닥보다 이만큼 넘게 위여야
 TAG = "buddy"
-FX_TAG = "buddy_fx"
 EGG_TAG = "buddy_egg"
 # 공룡알 (12-18): 포기·기절이 공룡 점프로 들어가는 문
 EGG_AFTER = 1.0     # 기절한 뒤 이만큼 지나 알이 굴러 나온다 (폰 `EGG_AFTER_FAINT` 와 같은 1초)
@@ -296,9 +290,6 @@ class Buddy:
         self._perch: dict | None = None  # 창 제목 줄에 앉은 중
         self._tap_at = -99.0
         self._spins: list[float] = []
-        self._yum: list[tuple[int, float]] = []  # (글자 항목, 나온 때)
-        self._yum_next = 0.0
-        self._twins: dict = {}      # 글자 항목 -> 알림 칸에 이어 그린 것
         self._eat_until = 0.0
         self._then_home = False  # 지금 동작이 끝나면 뛰어 돌아간다
         # 누르기 (11-21 1모션): 누른 때는 받아 두고 뗄 때 정한다. 연타는 한 덩어리
@@ -322,7 +313,6 @@ class Buddy:
         self._out_prev = (0.0, 0.0)  # 지난 틱의 떠 있는 자리
         self._rub: dict = {"x": None, "dir": 0, "peak": 0.0, "turns": []}
         self._hover: tuple[float, float, float] | None = None  # 커서가 몸 위에 머문 (때, x, y)
-        self._hearts: list[float] = []  # 아직 안 띄운 「♥」 글자의 때
         self._push_next = False  # 이번 거닐기 끝(왼쪽 끝)에 닿으면 민다
         self._later: tuple | None = None  # 풀리기를 기다리는 평소 그림 (후보, 트는 일, 언제까지)
         try:  # 어두운 바면 그림 둘레에 밝은 테두리
@@ -558,7 +548,7 @@ class Buddy:
         self._play("깸", WAKE_SEC, busy=True, restart=True)
 
     def middle(self, x: float | None = None, y: float | None = None) -> None:
-        """가운데 단추로 눌렀다: 하트 (「♥」 글자가 오른다)."""
+        """가운데 단추로 눌렀다: 하트."""
         if not self._hit(x, y) or self.mode not in ("", "복귀", "봄") or self.held:
             return
         now = self.now()
@@ -574,7 +564,6 @@ class Buddy:
         self.mode = ""
         self.vy += POKE_VY * 0.5
         self._play("하트", HEART_SEC, busy=True, restart=True)
-        self._hearts = [now + i * HEART_EVERY for i in range(HEART_N)]
 
     def _give_up(self) -> None:
         """자꾸 눌러 체념했다. 한동안 축 처져 아무 반응 안 하다 회복한다."""
@@ -630,7 +619,6 @@ class Buddy:
         if self.fun is not None:
             self.fun.fold()
         self._end_look()
-        self._clear_yum()
         self.held = self.busy = self._grabbed = self._then_home = False
         self.mode = ""
         self.target = self._ret = None
@@ -941,7 +929,6 @@ class Buddy:
             # 끌기로 판정된 순간 곧바로 끌림 하나 (누를 때 받아 둔 누르기·꾹 누름은 버린다, 11-21 1모션)
             if self.fun is not None:
                 self.fun.grabbed()
-            self._clear_yum()
             self._end_look()
             self._out_press = False
             self._squash_at = None
@@ -1358,15 +1345,13 @@ class Buddy:
     # -------------------------------------------------- 냠냠 (사용량 막대 위에 놓음)
     def _eat(self) -> None:
         """사용량 막대 위에 놓였다: 먹기 그림 하나를 `EAT_SEC` 튼다. 먹기 칸이 비었으면 냠냠
-        (서기 그림을 쭈그렸다 폈다 굽고 「냠」 글자를 띄운다)."""
+        (서기 그림을 쭈그렸다 폈다 굽는다)."""
         self.mode = "냠냠"
         self.target = None
         now = self.now()
-        self._yum_next = None
         if self._own("먹기"):
             self._play("먹기", EAT_SEC, busy=True, restart=True)
         else:
-            self._yum_next = now
             frames = self._chew_frames()
             if frames:
                 self._play_frames("냠냠", frames, EAT_SEC)
@@ -1396,46 +1381,8 @@ class Buddy:
             self._cache[key] = out
         return self._cache[key]
 
-    def _float_texts(self, now: float) -> bool:
-        """오르는 글자(「냠」·「♥」)를 올리고 다 된 것은 지운다. 띄울 「♥」가 남았으면 띄운다."""
-        moved = bool(self._yum)
-        for item, born in list(self._yum):
-            if now - born > YUM_LIFE:
-                self._drop_item(item)
-                self._yum.remove((item, born))
-            else:
-                try:
-                    self.c.move(item, 0, -0.8)
-                    for canvas, twin in self._twins.get(item, ()):
-                        canvas.move(twin, 0, -0.8)
-                except tk.TclError:
-                    pass
-        while self._hearts and now >= self._hearts[0]:
-            self._hearts.pop(0)
-            if self.motion == "하트" and self._carry is None:
-                self._pop_text("♥", HEART_COLOR, now)
-                moved = True
-        return moved
-
-    def _pop_text(self, text: str, color: str, now: float, at: tuple | None = None) -> None:
-        """`at` 은 가운데에서의 옆 자리와 머리 꼭대기에서 내려온 자리."""
-        try:
-            top = self.y1 + self.y - self.height
-            dx, dy = at or (random.uniform(-self.w / 3, self.w / 3), 6)
-            item = self.c.create_text(self.x + dx, top + dy,
-                                      text=text, fill=color, font=("Malgun Gothic", 8, "bold"),
-                                      tags=FX_TAG)
-            self._yum.append((item, now))
-            if at is not None:      # 알림 칸에 걸친 데도 이어 보이게 거기에도 하나
-                self._twins[item] = [(canvas, canvas.create_text(self.x + dx - ox, top + dy - oy, text=text, fill=color,
-                                                                 font=("Malgun Gothic", 8, "bold"), tags=FX_TAG))
-                                     for canvas, ox, oy in self._views() if canvas is not self.c]
-        except tk.TclError:
-            pass
-
     def _eating(self, now: float) -> bool:
         if now >= self._eat_until:  # 다 먹었다: 그대로 뛰어 돌아간다
-            self._clear_yum()
             self.mode = ""
             self.vy += POKE_VY * 0.8
             if abs(self.x - self.home_x) > 2:
@@ -1444,27 +1391,7 @@ class Buddy:
                 self.busy = False
                 self.until = 0
             return True
-        if self._yum_next is not None and now >= self._yum_next:  # 먹기 그림이면 글자 없이
-            self._yum_next = now + YUM_EVERY
-            self._pop_text("냠", P.title, now)
         return True
-
-    def _drop_item(self, item) -> None:
-        for canvas, twin in self._twins.pop(item, ()):
-            try:
-                canvas.delete(twin)
-            except tk.TclError:
-                pass
-        try:
-            self.c.delete(item)
-        except tk.TclError:
-            pass
-
-    def _clear_yum(self) -> None:
-        for item, _ in self._yum:
-            self._drop_item(item)
-        self._yum = []
-        self._hearts = []
 
     # -------------------------------------------------- 휠 → 빙글
     def wheel(self, x: float | None, y: float | None, delta: int) -> None:
@@ -1670,7 +1597,6 @@ class Buddy:
             if self.mode in ("기절", "끌림", "날기", "던짐", "꽈당", "헉헉", "앉음", "냠냠"):
                 return  # 지금 손에 잡혀 있거나 뻗어 있거나 바 밖이다. 다음에 앱이 다시 알려 준다
             self._ret = None
-            self._clear_yum()
             self._end_look()
             self.mode = "자리비움"
             self.held = False
@@ -2072,7 +1998,6 @@ class Buddy:
         self.held = False
         self.target = None
         self._ret = None
-        self._clear_yum()
         self._end_look()
         self._pending = self._hold_show = self._hop_at = None
         if motion != "기절":
@@ -2162,8 +2087,6 @@ class Buddy:
                 self.mode = ""
                 self._return_home()
             return True
-        if self._yum or self._hearts:
-            dirty = self._float_texts(now) or dirty
         if self.mode == "냠냠":
             dirty = self._eating(now) or dirty
         if self.mode != "끌림" and (abs(self.y) > 0.05 or abs(self.vy) > 0.05):
@@ -2337,7 +2260,6 @@ class Buddy:
                     canvas.tag_lower(item)  # 알림 칸에서는 글자 아래에 깐다
                 else:
                     canvas.tag_raise(item)
-                    canvas.tag_raise(FX_TAG)  # 오르는 글자(「냠」·「♥」)는 그림 위에
             except tk.TclError:
                 pass
 

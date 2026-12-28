@@ -2,9 +2,10 @@
 바 옆 빈 자리에 내리는 비: 팩의 빗줄기 · 튀는 물방울 · 웅덩이 그림(`놀이.json` 의 「비」)을 창 하나에 그린다.
 
 - 비가 올 때마다 빗줄기와 웅덩이를 하나씩 고른다(지난번과 다르게). 목록에서 줄을 빼면 그 모양은 안 나온다.
-- ★ 바의 높이를 안 넘는다: 빗줄기 그림은 아랫부분만 보인다.
+- ★ 비는 바의 높이를 안 넘는다: 빗줄기 그림은 아랫부분만 보인다. 구름만 그 위로 조금 올라간다.
 - 창은 빈 자리에 붙어 있고 캐릭터 뒤에 선다. 캐릭터가 움직이면 구름 아래로 퍼지는 자리(가리개 모양)만 따라가서
-  빗줄기가 끌려 보이지 않는다. 웅덩이는 비가 시작된 자리에 남아 조금씩 커지고, 비가 그치면 옅어진다.
+  빗줄기가 끌려 보이지 않는다. 웅덩이는 비가 내리는 가운데에 생겨 조금씩 커진다.
+  비가 그치면 마지막 줄기가 떨어져 내린 다음 웅덩이가 옅어진다.
 - ★ 누름은 통과한다: 빗줄기가 캐릭터나 뒤 창을 누르는 것을 막지 않는다.
 - 비가 오지 않으면 창도 그림도 없다.
 """
@@ -20,8 +21,9 @@ import cooldown_pack as pack
 from . import carry
 from . import things as th
 
-TOP, LOW = 17, 42           # 구름 바로 아래와 바닥에서 비가 내리는 폭의 절반
+TOP, LOW = 22, 44           # 구름 바로 아래와 바닥에서 비가 내리는 폭의 절반
 LEAN = 40                   # 구름이 캐릭터 옆으로 비켜 있는 한도
+TAIL = 0.35                 # 그친 뒤 마지막 줄기가 다 떨어지는 초
 ALPHA = 80                  # 가는 빗줄기가 끊기지 않게 낮게 자른다
 FRAMES = 12                 # 한 그림에서 쓰는 장면 수의 한도
 POOL_LATE, POOL_GROW, POOL_DRY = 1.5, 6.0, 4.0     # 웅덩이: 늦게 생김 · 커짐 · 마름 (초)
@@ -45,7 +47,9 @@ class Rain:
         self.last: dict = {}                # 지난번에 고른 것
         self.pics: dict = {}
         self.ids: dict = {}
-        self.pool_x = self.t = 0.0
+        self.pool_x: float | None = None
+        self.t = 0.0
+        self.at = (0.0, 0.0, 0.0)           # 마지막으로 비가 내린 자리 (x, 구름 아래, 구름 가운데)
         self.dry: float | None = None       # 그친 지
         self.room = True                    # 이번 틱에 그림을 한 장 더 옮겨도 되나
 
@@ -82,30 +86,40 @@ class Rain:
 
     # ------------------------------------------------ 한 틱
     def tick(self, dt: float, rows: dict, raining: bool, field, x: float, head: float, cloud: float,
-             dark: bool, under=None, cover=None) -> bool:
+             pool: float, dark: bool, under=None, cover=None) -> bool:
         """비가 오거나 웅덩이가 마르는 동안 부른다. 빗줄기를 그렸으면 참(거짓이면 부른 쪽이 물방울로 대신한다).
 
-        `x` 캐릭터 가운데, `head` 비가 시작되는 높이, `cloud` 구름 가운데(모두 화면 좌표), `under` 는 이 창이
+        `x` 캐릭터 가운데, `head` 비가 시작되는 높이, `cloud` 구름 가운데,
+        `pool` 웅덩이가 생길 데(모두 화면 좌표), `under` 는 이 창이
         뒤에 설 창, `cover` 는 비가 안 떨어지는 네모(우산 아래)."""
         if raining and (self.kind is None or self.dry is not None):
             self.kind = self._pick("빗줄기", rows["빗줄기"])
             if self.kind is None:
                 return False
             self.pool = self._pick("웅덩이", rows["웅덩이"])
-            self.pool_x, self.t, self.dry, self.pics = x, 0.0, None, {}
+            self.pool_x, self.t, self.dry, self.pics = None, 0.0, None, {}
         elif not raining:
             if self.kind is None:
                 return False
             self.dry = (self.dry or 0.0) + dt
-            if self.dry >= POOL_DRY or self.pool is None or self.t < POOL_LATE:
+            if self.dry >= (TAIL if self.pool is None or self.t < POOL_LATE else POOL_DRY):
                 self.close()
                 return False
         self.t += dt if raining else 0.0
+        if self.pool_x is None and self.t >= POOL_LATE:
+            self.pool_x = pool
+        falling = raining or self.dry < TAIL
+        if raining:
+            self.at = x, head, cloud
+        else:                           # 끊긴 줄기의 윗자락이 바닥까지 내려간다
+            x, head, cloud = self.at
+            head += (field.floor - head) * min(1.0, self.dry / TAIL)
         self.room = True
         look = "어두운 바" if dark else "밝은 바"
-        lines = self._frames(("비", look), self.kind[look], self.kind["키"]) if raining else []
-        if lines is None:               # 그림을 옮기는 중: 곧 내린다
+        lines = self._frames(("비", look), self.kind[look], self.kind["키"]) if falling else []
+        if lines is None and raining:   # 그림을 옮기는 중: 곧 내린다
             return True
+        lines = lines or []
         if raining and not lines:       # 깨진 그림: 목록에서 빼고 다음 틱에 다른 것을 고른다
             rows["빗줄기"] = tuple(r for r in rows["빗줄기"] if r is not self.kind)
             self.close()
@@ -113,11 +127,11 @@ class Rain:
         try:
             self._show(field, under)
             self._draw(rows, look, lines, field, x, head, cloud, cover)
-            self.top.attributes("-alpha", 1.0 if raining else max(0.01, round(1 - self.dry / POOL_DRY, 2)))
+            self.top.attributes("-alpha", 1.0 if falling else max(0.01, round(1 - self.dry / POOL_DRY, 2)))
         except tk.TclError:
             self.close()
             return False
-        return raining
+        return falling
 
     def _show(self, field, under) -> None:
         new = self.top is None
@@ -165,7 +179,8 @@ class Rain:
             if "웅덩이" not in self.ids:
                 self.ids["웅덩이"] = c.create_image(0, 0, anchor="s")
             c.itemconfigure(self.ids["웅덩이"], image=self._now(pool))
-            c.coords(self.ids["웅덩이"], round(self.pool_x - left), high)
+            half = pool[0][0].width() / 2       # 빈 자리 끝에서 잘리지 않게
+            c.coords(self.ids["웅덩이"], round(th.clamp(self.pool_x - left, half, max(half, wide - half))), high)
             c.tag_raise(self.ids["웅덩이"])
 
     def _now(self, frames):

@@ -10,6 +10,7 @@
   던져진 순간 어디로 뛸지 안다(`Act.land_x`·`land_in`).
 - 옷장은 둘이다(12-28 사용자). 닫힌 작은 장은 바의 높이 안에서 `Field.dock` 자리에 올라오는 단추다. 누르면 큰 장이
   바 위로 열린다. 옷은 끌어서 입히거나 눌러서 입고, 서랍을 누르면 열리고 속의 물건도 끌거나 눌러서 준다.
+  서랍에는 물건이 늘 다 들어 있다. 팩이 적은 칸보다 많으면 같은 서랍 그림을 이어 2단으로 만든다(`two_tier`).
   문이나 × 를 누르면 닫히고, 한동안 안 누르면 스스로 닫혀 내려간다.
 - ★ 화면에 남는 창이 없어야 한다: 바가 안 보이면 다 거두고, 깨진 창 하나가 나머지를 막지 않는다(`tick`).
   주인을 잃은 창은 `sweep` 이 치운다. 놀이 창을 새로 만드는 곳은 `owned` 표시를 단다.
@@ -56,8 +57,8 @@ CLOSET_BYE = 0.9        # 손으로 닫으면 이만큼 뒤 내려간다
 CLOSET_UP = 4           # 큰 장과 바 사이의 틈
 CLOSE_R = 9             # 닫기 × 동그라미의 반지름
 CLOSET_KEY, CLOSET_OPEN_KEY = 44, 126   # 닫힌 장과 큰 장의 높이
-GOODS_FULL, GOODS_WIDE = 1.25, 0.85     # 칸이 다 찼을 때의 키(팩이 적은 칸의 배수)와 폭(칸 사이의 몫)
-GOODS_K = 1.6           # 서랍 속 물건은 팩이 적은 칸보다 이만큼까지 크게 (칸이 비어 자리가 남을 때)
+GOODS_K, GOODS_WIDE = 1.5, 1.35     # 서랍 속 물건의 키(팩이 적은 칸의 배수)와 폭(키의 배수)의 한도
+GOODS_GAP = 3           # 서랍 속 물건 사이의 틈
 HOME_SEC = 0.22         # 꺼낸 옷이 옷장으로 돌아가는 시간
 # 주기 (틱 수)
 COVER_CHECK = 6
@@ -277,6 +278,29 @@ def pick_slot(slots, x: float, y: float, pad: float = 4.0) -> int | None:
                                               (slots[i][1] + slots[i][3]) / 2 - y)) if near else None
 
 
+def shelve(ratios, rows: int, wide: float, tall: float) -> tuple[float, list]:
+    """물건을 `rows` 줄에 나눠 놓는다. `ratios` = [폭 ÷ 높이]. (한 줄의 키, [(줄, 가운데 x, 폭, 높이)]). 줄마다 폭이
+    비슷하게 나누고, 넓은 물건은 낮게 줄이고, 다 들어갈 때까지 키를 낮춘다."""
+    n, high = len(ratios), max(4.0, tall)
+    order = sorted(range(n), key=lambda i: -ratios[i])
+    line = [min(k % (2 * rows), 2 * rows - 1 - k % (2 * rows)) for k in range(n)]       # 0 1 2 2 1 0 …
+    of = dict(zip(order, line))
+    while True:
+        size = [(min(high * r, high * GOODS_WIDE), min(high, high * GOODS_WIDE / r)) for r in ratios]
+        used = [[i for i in range(n) if of[i] == k] for k in range(rows)]
+        if high <= 4 or all(sum(size[i][0] + GOODS_GAP for i in row) <= wide for row in used):
+            break
+        high -= 0.25
+    out: list = [None] * n
+    for k, row in enumerate(used):
+        gap = (wide - sum(size[i][0] for i in row)) / max(1, len(row))
+        x = gap / 2
+        for i in row:
+            out[i] = k, x + size[i][0] / 2, *size[i]
+            x += size[i][0] + gap
+    return high, out
+
+
 def ease(p: float, full: bool = True) -> float:
     """나온 몫을 부드럽게: 멎는 데(0 · 1, 빼꼼이면 `PEEK` 도)마다 살며시 선다."""
     lo, hi = (0.0, 1.0) if full else (0.0, PEEK) if p < PEEK else (PEEK, 1.0)
@@ -379,6 +403,48 @@ def plain_closet(clothes: int | None = None) -> Image.Image:
         for x in (w / 2 - 5, w / 2 + 5):
             d.ellipse(s(x - 1.7, h / 2 - 1.7, x + 1.7, h / 2 + 1.7), fill=P.label)
     return im.resize((w, h), Image.LANCZOS)
+
+
+def two_tier(im: Image.Image, spot, floor: float = 0, deep: float = 0) -> Image.Image:
+    """서랍 한 단짜리 큰 장 그림을 2단으로. `spot` 은 서랍 네모 (x, y, 폭, 높이). `floor`(서랍 속 바닥의 y)를 주면
+    서랍이 열린 그림이고, 단마다 속을 `deep` 높이로 늘린다. 옆으로 열린 문은 그대로 둔다."""
+    x, y, w, h = (round(v) for v in spot)
+    side = max(1, round(w * 0.05))              # 장의 옆판과 서랍 앞판이 네모 밖으로 나온 만큼
+    x0, x1, bottom = max(0, x - side), min(im.width, x + w + side), im.height
+
+    def body(top, low, tall):
+        return im.crop((x0, top, x1, low)).resize((x1 - x0, max(1, tall)), Image.LANCZOS if tall != low - top else 0)
+
+    def clean(part, top, low):
+        """옆판에 걸친 문 자락을 깨끗한 줄(top~low)의 것으로 덮는다."""
+        for a, b in ((x0, x), (x + w, x1)):
+            if b > a:
+                part.paste(im.crop((a, top, b, low)).resize((b - a, part.height)), (a - x0, 0))
+        return part
+
+    if not deep:
+        band, low = clean(body(y, y + h, h), y + h * 6 // 10, y + h * 7 // 10 + 1), y + h
+        out = Image.new("RGBA", (im.width, bottom + h), (0, 0, 0, 0))
+        out.paste(im.crop((0, 0, im.width, low)), (0, 0))
+        out.paste(band, (x0, low))
+        out.paste(im.crop((0, low, im.width, bottom)), (0, low + h))
+        return out
+    floor, deep = round(floor), round(deep)
+    rim = y + max(1, round((floor - y) * 0.45))             # 서랍 안쪽 윗턱
+    inside, front = body(rim, floor, deep), body(floor, bottom, bottom - floor)
+    lap = (bottom - y) // 10                                # 윗단 앞판이 아랫단 윗턱을 덮는 만큼
+    second = rim + deep + front.height - lap
+    out = Image.new("RGBA", (im.width, second + rim - y + deep + front.height), (0, 0, 0, 0))
+    out.paste(clean(body(y, rim, rim - y), rim, floor), (x0, second))
+    at = second + rim - y
+    for top in (at, rim):
+        out.alpha_composite(inside, (x0, top))
+        out.alpha_composite(front, (x0, top + deep))
+    out.paste(im.crop((0, 0, im.width, rim)), (0, 0))
+    for a, b in ((0, x0), (x1, im.width)):
+        if b > a:
+            out.paste(im.crop((a, rim, b, bottom)), (a, rim))
+    return out
 
 
 # ================================================================ 창
@@ -528,6 +594,7 @@ class Thing:
         self.zone = SIDE        # 서 있거나 가고 있는 자리 (IN · SIDE)
         self.loose = False      # 캐릭터에게 놓아 준 것: 임자가 없으면 바닥에 닿은 뒤 빈자리로 간다
         self.aloft = False      # 바닥이 아니라 바 윗변에 붙어 뜬다 (비구름)
+        self.lift = 0.0         # 뜬 것이 바 윗변보다 더 올라간 px (비를 뿌리는 구름)
         self.shift = 0          # 그림만 옆으로 비키는 px (흔들림)
         self.home = None        # 돌아감: (시작 때, 시작 점, 끝 점)
         g = (lambda x, y: owner._down(self, x, y), owner._move, owner._up)
@@ -562,7 +629,7 @@ class Closet:
         self.hover: tuple | None = None     # 커서가 있는 곳 (`at`)
         self.drawer: dict | None = None     # 서랍 자료 {"그림", "누르는 곳", "칸"}
         self.stock: Callable[[], list] = list   # 서랍을 열 때 들어 있는 물건들
-        self.taken: Callable[[str], None] = lambda _name: None
+        self.tiers = 1                      # 서랍의 단
         self.pulled = False                 # 서랍이 열려 있다
         self.goods: list = []               # 서랍 속 물건 [(Outfit, 그림, 네모)]
         self.shut_im = self.open_im = self.pulled_im = None
@@ -589,19 +656,24 @@ class Closet:
         return self.shut_im
 
     def board(self) -> Image.Image:
-        """옷을 걸 바탕: 큰 장, 서랍이 열렸으면 서랍까지 열린 장 (왼쪽 위가 같은 자리다)."""
+        """옷을 걸 바탕: 큰 장, 서랍이 열렸으면 서랍까지 열린 장 (왼쪽 위가 같은 자리다). 2단이면 아래로 더 길다."""
         if self.open_im is None:
             _shut, opened, _, key = self.art
             self.open_im = load(opened, key) if opened is not None else None
             self.plain = self.open_im is None
             self.scale = 1.0 if self.plain else key / self._tall(opened)
             self.open_im = self.open_im or plain_closet(0)
-        if not self.pulled:
-            return self.open_im
-        if self.pulled_im is None:
-            pic = self.drawer["그림"]
-            self.pulled_im = load(pic, self._tall(pic) * self.scale) or self.open_im
-        return self.pulled_im
+            if self.tiers > 1 and not self.plain:
+                self.open_im = self._stretch(opened) or self.open_im
+        return self.pulled_im if self.pulled else self.open_im
+
+    def _stretch(self, picture, deep: float = 0) -> Image.Image | None:
+        """2단으로 이은 그림을 지금 크기로. `deep` 은 열린 서랍 속의 높이(지금 크기)."""
+        im = load(picture, self._tall(picture))
+        if im is None:
+            return None
+        im = two_tier(im, self.drawer["누르는 곳"], self.drawer["칸"][0][1], deep / self.scale)
+        return load(im, im.height * self.scale)
 
     @staticmethod
     def _tall(picture) -> int:
@@ -615,24 +687,37 @@ class Closet:
 
     def pull(self, on: bool) -> None:
         """서랍을 열거나 닫는다."""
-        self.pulled, self.goods, self.look = on, [], None
+        self.pulled, self.goods, self.look = False, [], None
         if not on:
             return
         self.board()
-        cells = [tuple(v * self.scale for v in c) for c in self.drawer["칸"]]
-        stock = self.stock()[:len(cells)]
-        n, m = len(stock), len(cells)
-        spots = [cells[min(m - 1, round((i + 0.5) * m / n - 0.5))] for i in range(n)]
-        gap = min((abs(a[0] - b[0]) for a, b in zip(spots, spots[1:])), default=1e9) * GOODS_WIDE
-        for o, (x, y, tall) in zip(stock, spots):       # 칸이 남으면 띄엄띄엄 놓고 그만큼 크게
-            im = load(o.picture, tall * min(GOODS_K, max(GOODS_FULL, m / n)))
-            if im is not None and im.width > gap:
-                im = load(o.picture, im.height * gap / im.width)
-            if im is not None:
-                self.goods.append((o, im, (x - im.width / 2, y - im.height, x + im.width / 2, y)))
+        cells, stock = self.drawer["칸"], self.stock()
+        rows = self.tiers * max(1, math.ceil(len(stock) / len(cells) / self.tiers))
+        first, last = cells[0][0], cells[-1][0]
+        step = (last - first) / max(1, len(cells) - 1) or self.drawer["누르는 곳"][2]
+        left, wide = (first - step / 2) * self.scale, (last - first + step) * self.scale
+        pics = [(o, load(o.picture, 100)) for o in stock]
+        pics = [(o, im) for o, im in pics if im is not None]
+        high, spots = shelve([im.width / im.height for _o, im in pics], rows, wide, cells[0][2] * self.scale * GOODS_K)
+        per, floor, pic = rows // self.tiers, cells[0][1] * self.scale, self.drawer["그림"]
+        deep = per * (high + GOODS_GAP) + GOODS_GAP
+        im = self._stretch(pic, deep) if self.tiers > 1 else load(pic, self._tall(pic) * self.scale)
+        self.pulled_im, self.pulled = im or self.open_im, True
+        for (o, pic), (row, x, w, h) in zip(pics, spots):
+            tier, line = divmod(row, per)
+            y = floor
+            if self.tiers > 1:          # 윗단은 위에서, 아랫단은 바닥에서 잰다
+                rim = self.drawer["누르는 곳"][1] + (cells[0][1] - self.drawer["누르는 곳"][1]) * 0.45
+                y = rim * self.scale + deep if tier == 0 else self.pulled_im.height - (
+                    self._tall(self.drawer["그림"]) * self.scale - floor)
+            y -= (per - 1 - line) * (high + GOODS_GAP)
+            self.goods.append((o, pic.resize((max(1, round(w)), max(1, round(h))), Image.LANCZOS),
+                               (left + x - w / 2, y - h, left + x + w / 2, y)))
 
     def fill(self, outfits, worn: str) -> None:
         """걸 옷과 입은 옷을 받는다."""
+        if self.tiers == 1 and self.drawer is not None and len(self.stock()) > len(self.drawer["칸"]):
+            self.tiers, self.open_im = 2, None
         self.board()
         outfits = [o if isinstance(o, Outfit) else Outfit(*o) for o in outfits]
         self.worn = worn or ""
@@ -682,7 +767,7 @@ class Closet:
         if self.drawer is None:
             return None
         x, y, w, h = (v * self.scale for v in self.drawer[name])
-        return x, y, x + w, y + h
+        return x, y, x + w, y + h * self.tiers
 
     def _in_drawer(self, x: float, y: float) -> bool:
         """서랍 위인가. 열려 있으면 바닥까지."""
@@ -1002,14 +1087,13 @@ class Things:
             t.pane.fade(0.15)
 
     def closet_art(self, shut=None, opened=None, key: float = CLOSET_KEY, open_key: float = CLOSET_OPEN_KEY,
-                   drawer: dict | None = None, stock: Callable[[], list] = list,
-                   taken: Callable[[str], None] = lambda _name: None) -> None:
+                   drawer: dict | None = None, stock: Callable[[], list] = list) -> None:
         """닫힌 장과 큰 장 그림을 받는다. 안 주면 수수한 네모 장. `drawer` 는 서랍 자료, `stock()` 은 서랍을 열 때 들어 있는
-        물건들([Outfit]), `taken(이름)` 은 서랍에서 하나를 꺼냈을 때 부를 것."""
+        물건들([Outfit])."""
         self.closet.close()
         self.closet = Closet(self)
         self.closet.art = (shut, opened, key, open_key)
-        self.closet.drawer, self.closet.stock, self.closet.taken = drawer, stock, taken
+        self.closet.drawer, self.closet.stock = drawer, stock
         self.has_closet = True
 
     def shut_width(self, high: float) -> int:
@@ -1139,8 +1223,8 @@ class Things:
                 if t not in but and t.mode == "섬" and t.zone == SIDE and t.fade_to > 0]
 
     def _rest(self, t: Thing) -> float:
-        """놓았을 때 멎는 높이: 바닥, 떠 있는 것은 바 윗변 바로 아래."""
-        return self.field.top + t.body.h if t.aloft else self.field.floor
+        """놓았을 때 멎는 높이: 바닥, 떠 있는 것은 바 윗변 바로 아래(와 `lift`)."""
+        return self.field.top + t.body.h - t.lift if t.aloft else self.field.floor
 
     def _drop(self, t: Thing) -> None:
         if t in self.things:
@@ -1319,7 +1403,6 @@ class Things:
             self.things.append(t)
             h["t"], h["off"] = t, (0, im.height / 2)
             del c.goods[i]
-            c.taken(o.name)
             self._redraw_closet()
             return True
         o, s = c.outfits[i], c.slots[i]

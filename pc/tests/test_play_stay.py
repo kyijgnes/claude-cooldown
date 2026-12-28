@@ -32,11 +32,10 @@ def quick(monkeypatch, **kw):
 @pytest.mark.parametrize("gap", [GAP, None, (OX - 60, OX - 8), (OX + W + 8, OX + W + 300)])
 @pytest.mark.parametrize("mood", ["여유", "허둥"])
 def test_never_leaves_by_itself(world, monkeypatch, gap, mood):  # noqa: F811
-    """손을 안 대면 거닐기·물건·옷장·비구름·알림·자리 바뀜이 무엇이든 캐릭터는 바 안에만 있다."""
-    quick(monkeypatch, SPAWN_FIRST=20.0, SPAWN_EVERY=(20.0, 40.0), WARDROBE_GAP=30.0, SPAWN_STAY=15.0)
+    """손을 안 대면 거닐기·옷장·비구름·알림·자리 바뀜이 무엇이든 캐릭터는 바 안에만 있다."""
+    quick(monkeypatch, WARDROBE_GAP=30.0, THING_STAY=15.0)
     r = world(gap=gap)
     b, f = r.b, r.f
-    f.mem = cp.next_spawn(None, r.clock.t, f.rng)
     b.set_mood(mood)
     seen, lines = set(), 0
     for i in range(900):
@@ -45,12 +44,24 @@ def test_never_leaves_by_itself(world, monkeypatch, gap, mood):  # noqa: F811
         assert b._carry is None and not f.out, (i, b.mode, f.state)
         assert 0 <= b.x - b.w / 2 and b.x + b.w / 2 <= W
         if i % 97 == 50:
-            f.put("구름" if i % 2 else "비구름", OX - 100)        # 저절로 떠오른 구름
+            f.put("구름" if i % 2 else "비구름", OX - 100)        # 놓아둔 구름
         if i % 131 == 60 and gap:
             r.gap = None if r.gap else gap                       # 아이콘이 늘었다 줄었다
         if i % 211 == 100:
             b.celebrate()
-    assert len(seen) >= (3 if gap else 1), seen
+    assert len(seen) >= (2 if gap else 1), seen
+
+
+def test_nothing_appears_by_itself(world):  # noqa: F811
+    """가만히 두면 여섯 시간이 지나도 물건이 안 생긴다. 물건은 옷장 서랍에서 꺼낼 때만 나온다."""
+    r = world()
+    peeked = 0
+    for _ in range(6 * 3600 * 2):
+        r.clock.t += 0.5
+        r.b.step()
+        assert not r.f.things.things and not r.f.up
+        peeked += r.f.closet_on
+    assert peeked                       # 옷장은 그사이에도 내다본다
 
 
 def test_room_moves_and_he_stays_in_it(world):  # noqa: F811

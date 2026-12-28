@@ -31,7 +31,7 @@ def test_file_has_every_part(made, saved):
     assert list(saved) == list(made), AGAIN
 
 
-@pytest.mark.parametrize("part", ["낱말", "놀이", "놀이 몸", "놀이 짝", "놀이 짝 몸", "표", "이어 하기", "생김", "그림", "선 그림",
+@pytest.mark.parametrize("part", ["낱말", "놀이", "놀이 몸", "놀이 짝", "놀이 짝 몸", "표", "이어 하기", "차례", "그림", "선 그림",
                                   "전수", "그림 이름"])
 def test_file_is_up_to_date(made, saved, part):
     got, want = made[part], saved[part]

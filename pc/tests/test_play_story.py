@@ -71,7 +71,6 @@ class Rig:
             f.bar = lambda: ((OX, OY, OX + W, OY + H), SCREEN)
             f.side = lambda bar: self.gap
             f.beside = lambda bar: self.right
-            f.wall = lambda: self.clock.t
             f.things.pressed = lambda: True
         b._play("서기", 3.0)
         self.pics, self.modes = [], []      # 화면에 나온 그림과 큰 일의 차례
@@ -100,9 +99,12 @@ class Rig:
         word = b.word_left()
         free = [(OX + b.x0, OX + (b.x1 if word is None else word)), *[z for z in (self.gap, self.right) if z]]
 
-        def look(what, geo, wide=True):
+        for c in (self.canvas, b._carry and b._carry.canvas):       # 떠오르는 글자는 어디에도 없다
+            assert c is None or not [i for i in c.find_all() if c.type(i) == "text"]
+
+        def look(what, geo, wide=True, up=0):
             x, y, w, h = geo
-            assert OY <= y and y + h <= OY + H, (what, geo)
+            assert OY - up <= y and y + h <= OY + H, (what, geo)
             assert not wide or any(lo - 1 <= x and x + w <= hi + 1 for lo, hi in free), (what, geo, free)
 
         for t in f.things.things:
@@ -113,7 +115,7 @@ class Rig:
                     self.fell.add(id(t))
                 assert id(t) not in self.fell or t.pane.geo[1] >= OY - 1, t.pane.geo
             else:
-                look(t.name, t.pane.geo, wide=t.mode != "쥠" or f.up)
+                look(t.name, t.pane.geo, wide=t.mode != "쥠" or f.up, up=cp.TUNE.OUT_UP if t.lift else 0)
         shut, big = f.things.closet.shut_pane, f.things.closet.open_pane
         if shut is not None and shut.top.state() != "withdrawn":
             look("옷장", shut.geo, wide=False)
@@ -433,40 +435,14 @@ def test_seat_stays_when_he_never_got_there(world):
     assert r.f.thing("덤불")
 
 
-# ================================================================ 저절로 생김
-def test_spawns_rarely_and_leaves(world):
+# ================================================================ 안 쓰는 물건은 거둔다
+def test_untouched_thing_is_put_away(world):
     r = world()
     r.f.racks = False
-    r.f.mem = cp.replace(r.f.mem, at=r.f.mem.at - 1700)      # 켜고 30분 뒤. 기다리는 앞쪽은 건너뛴다
-    r.run(90)
-    assert not r.f.things.names()
-    r.until(lambda: r.f.things.names(), 60)
-    name = r.f.things.names()[0]
-    assert r.f.thing(name).body.x > OX + r.b.home_x
-    r.run(110)
-    assert r.f.things.names()
+    r.put("책", OX - 200)
+    r.run(cp.TUNE.THING_STAY - 10)
+    assert r.f.things.names() == ["책"]
     r.run(20)
-    assert not r.f.things.names()
-    assert r.f.mem.at - r.clock.t > 5000                     # 다음 것은 1시간 반이 넘어야
-    r.run(600)
-    assert not r.f.things.names()
-
-
-def test_play_now(world, monkeypatch):
-    monkeypatch.setenv(stage.NOW, "1")
-    r = world()
-    r.until(lambda: r.f.things.names(), 3)
-
-
-def test_not_near_cursor_or_fullscreen(world, monkeypatch):
-    monkeypatch.setenv(stage.NOW, "1")
-    r = world()
-    r.b.set_behind(True)
-    r.run(5)
-    assert not r.f.things.names()
-    r.b.set_behind(False)
-    monkeypatch.setattr(r.f, "_clear_of_cursor", lambda *_: False)
-    r.run(10)
     assert not r.f.things.names()
 
 
@@ -557,7 +533,6 @@ def test_closet_by_itself(world, monkeypatch):
     """★ 옷장을 보러 간 길이 아니어도, 거닐다 오른쪽 끝에 닿으면 나온다. 그 뒤로는 쉬는 시간이 있다."""
     monkeypatch.setattr(cp.TUNE, "WARDROBE_P", 0.0)
     r = world()
-    r.f.mem = cp.replace(r.f.mem, at=1e9)
     r.run(55)
     assert not r.f.closet_on
     r.until(lambda: r.f.closet_on, 900)
@@ -576,7 +551,6 @@ def test_closet_by_itself(world, monkeypatch):
 def test_closet_on_purpose(world, monkeypatch):
     monkeypatch.setattr(cp.TUNE, "WARDROBE_P", 1.0)
     r = world()
-    r.f.mem = cp.replace(r.f.mem, at=1e9)
     r.until(lambda: r.f.closet_on, 200)
     assert abs(r.b.x - r.f.look_x()) < 3
 
@@ -587,7 +561,6 @@ def test_closet_only_after_reaching_the_right_end(world, monkeypatch):
     r = world(box=(300, 0, 450, H), gap=None)
     r.b.word_left = lambda: 400
     r.f._word_box = lambda: (400, 26, 450, 46)
-    r.f.mem = cp.replace(r.f.mem, at=1e9)
     far = []
     r.until(lambda: far.append(r.b.x + r.b.w / 2) or r.f.closet_on, 300)
     assert max(far[-80:]) > 440 and r.b.x + r.b.w / 2 <= 402
@@ -680,7 +653,6 @@ def test_crown_rice_cracker(world):
 
 def test_time_driven_steps(world):
     r = world()
-    r.f.mem = cp.replace(r.f.mem, at=1e9)
     r.dress("갓")
     r.until(lambda: r.role == "덜덜", 60)
     r.until(lambda: r.role == "", 5)
@@ -868,11 +840,67 @@ def test_rain_bare(world):
     assert r.f.state.rain and r.f.state.wet > 30
     cloud = r.f.thing("비구름")
     r.run(3)
-    assert cloud.mode == "뜸" and cloud.pane.geo[1] == OY and abs(cloud.body.x - r.f.x) < 60
-    assert not th.touch(cloud.body.box, r.f.who(), -9)          # 얼굴을 안 덮고 옆에 떠 있다
+    assert cloud.mode == "뜸" and cloud.pane.geo[1] == OY - cp.TUNE.OUT_UP       # 바 위로 조금 올라가
+    assert cloud.body.h > r.f.play.items()["비구름"].height     # 커진 채
+    spots = []
+    for _ in range(100):
+        r.run(DT)
+        spots.append(r.f.x)
+        assert abs(cloud.body.x - r.f.x) < 25                   # 머리 위를 따라다닌다
+    assert max(spots) - min(spots) > 40 and max(spots) - min(spots) <= stage.PACE_RAIN * 2 + 14
     r.until(lambda: not r.f.state.rain, 20)
     r.until(lambda: r.b.mode == "", 30)
     assert not r.f.things.names()
+
+
+@pytest.mark.parametrize("left", [OX - 90, OX - 130, OX - 420])
+def test_running_in_the_rain_turns_round_at_the_edge(world, left):
+    """자리 끝에 몰려도 제자리에서 뛰지 않고 돌아선다. 좁은 자리에서도 그렇다."""
+    r = world(gap=(left, OX - 8))
+    rain(r, x=OX - 40)
+    r.until(lambda: r.role == "허겁지겁" and r.f.run.on, 8)
+    r.run(1)
+    lo, hi = r.f.yard()
+    still, last = 0, r.f.x
+    turns, way = 0, r.f.run.way
+    while r.role == "허겁지겁" and r.f.run is not None and r.f.state.rain:
+        r.run(DT)
+        if r.f.run is None:
+            break
+        still, last = still + 1 if abs(r.f.x - last) < 0.5 else 0, r.f.x
+        turns, way = turns + (r.f.run.way != way), r.f.run.way
+        assert still < 3 and lo - 1 <= r.f.x <= hi + 1
+    assert turns >= 8
+
+
+def test_rain_stops_soon_when_he_is_carried_home(world):
+    r = world()
+    rain(r)
+    r.until(lambda: r.role == "허겁지겁" and r.f.run.on, 6)
+    r.run(1)
+    r.grab()
+    r.haul(OX + r.b.home_x, OY + 30)
+    r.let()
+    r.until(lambda: not r.f.state.rain, 3.5)
+    r.run(5)
+    assert r.f.rain.top is None and not r.f.things.names()
+
+
+def test_wet_drops_stay_off_the_face(world):
+    r = world()
+    rain(r)
+    r.until(lambda: r.role == "허겁지겁" and r.f.run.on, 6)
+    r.until(lambda: not r.f.state.rain, 20)
+    seen = 0
+    for _ in range(100):
+        r.run(DT)
+        w, h = r.f.size()
+        if r.f.up and r.f.state.wet and not r.f.state.rain:
+            for s in r.f.sprites:
+                if s["vx"] == 0 and s["vy"] < 60:
+                    seen += 1
+                    assert abs(s["x"]) > w * 0.2 and s["y"] >= -h * 0.45
+    assert seen
 
 
 def test_rain_with_umbrella_and_shake_dry(world):
@@ -1147,12 +1175,13 @@ def test_rain_pictures_from_the_pack(world):
         left, top, wide, high = w.geo
         assert top + high == FLOOR and w.canvas is not r.b._carry.canvas
         r.run(4)
-        assert w.pool_x and "웅덩이" in w.ids and w.ids["튐"] and not any(s["pic"] == ("물",) for s in r.f.sprites)
+        assert w.pool_x and "웅덩이" in w.ids and w.ids["튐"] and not r.f.sprites
         at = w.canvas.coords(w.ids["비"][0])
         r.run(1)
         assert w.canvas.coords(w.ids["비"][0]) == at        # 캐릭터가 뛰어다녀도 빗줄기는 바에 붙어 있다
         r.until(lambda: not r.f.state.rain, 40)
-        r.run(DT)
+        assert w.ids["비"]                 # 마지막 줄기는 떨어져 내린다
+        r.run(0.5)
         assert not r.f.pouring and "비" not in w.ids and w.top is not None   # 웅덩이만 남아 마른다
         r.run(5)
         assert w.top is None and not w.pics
@@ -1213,7 +1242,7 @@ def test_broken_rain_picture_falls_back(world, tmp_path):
     row = {"밝은 바": str(bad), "어두운 바": str(bad), "키": 60}
     r.f.play.rain = {**rain_rows(r, "책"), "빗줄기": (row,)}
     rain(r)
-    r.until(lambda: any(s["pic"] == ("물",) for s in r.f.sprites), 12)     # 남은 빗줄기가 없으면 물방울
+    r.until(lambda: r.f.sprites, 12)     # 남은 빗줄기가 없으면 물방울
     assert not r.f.pouring and r.f.rain.top is None
 
 
@@ -1473,7 +1502,6 @@ def test_anything_goes(world, monkeypatch, seed):
     r.down = False
     b.set_behind(False)
     b.unmorph()
-    f.mem = cp.replace(f.mem, at=1e9)
     f.closet_at = r.clock.t
     r.until(lambda: b.mode == "" and not f.up and not f.things.names(), 200)
     assert carry._open == [] and not f.gone and f.state.held == "" and not f.state.rain
@@ -1832,46 +1860,39 @@ def pull_drawer(r):
     """서랍을 누른다 (열려 있으면 닫힌다)."""
     c = r.f.things.closet
     box = c._spot("누르는 곳")
+    y = c.at_open[1] + (c.board().height if c.pulled else box[3]) - 1
     x = next(x for x in range(round(box[0]) + 1, round(box[2]))      # 물건이 없는 데
-             if c.at(c.at_open[0] + x, c.at_open[1] + box[3] - 1) == ("서랍", 0))
-    c.press_open(c.at_open[0] + x, c.at_open[1] + box[3] - 1)
+             if c.at(c.at_open[0] + x, y) == ("서랍", 0))
+    c.press_open(c.at_open[0] + x, y)
     return [o.name for o, *_ in c.goods]
 
 
-def test_drawer_goes_round_and_skips_only_what_was_taken(world):
-    """열 때마다 다음 여섯이라 몇 번 열면 다 본다. 꺼낸 것만 한참 동안 빠진다. 껐다 켜도 이어진다."""
+def test_drawer_holds_everything_that_is_not_worn(world):
+    """입는 것이 아닌 물건은 하나도 안 빠지고 다 들어 있다. 저마다 다 보이고, 눌러서 집힌다."""
     r = with_drawer(world)
-    names, n = cp.in_turn(r.f.play, wear=False), cp.TUNE.DRAWER_N
-    cp.note_set(td.CHAR, {"서랍": ["우산"], "서랍 때": r.clock.t})      # 앞 버전이 적어 둔 것은 안 본다
-    look = lambda: [o.name for o in r.f._drawer()]  # noqa: E731
-    seen = []
-    for _ in range(-(-len(names) // n)):
-        got = look()
-        assert len(got) == n == 6
-        seen += got
-    assert seen[:len(names)] == names
-    r.f._taken(names[0])
-    r.f._taken(names[3])
-    r.clock.t += cp.TUNE.DRAWER_FILL - 60
-    seen = [x for _ in range(6) for x in look()]
-    assert set(seen) == set(names) - {names[0], names[3]}
-    assert cp.note_get(td.CHAR, "서랍", []) == []
-    r.clock.t += 120
-    assert set(names) == {x for _ in range(6) for x in look()}
+    open_closet(r)
+    got, c = pull_drawer(r), r.f.things.closet
+    names = [n for n, i in r.f.play.items().items() if cp.WEAR not in i.props]
+    assert got == names and len(names) > 5 and c.tiers == 2
+    boxes = [s for _o, _im, s in c.goods]
+    for i, (x0, y0, x1, y1) in enumerate(boxes):
+        assert 0 <= x0 and x1 <= c.board().width and 0 <= y0 and y1 <= c.board().height
+        assert not any(x0 < b[2] and b[0] < x1 and y0 < b[3] and b[1] < y1 for b in boxes[i + 1:])
+        x, y = c.at_open[0] + (x0 + x1) / 2, c.at_open[1] + (y0 + y1) / 2
+        assert c.at(x, y) == ("물건", i)
 
 
 def test_drawer_opens_and_shuts(world):
     r = with_drawer(world)
     open_closet(r)
     got = pull_drawer(r)
-    assert len(got) == 5 and r.f.things.closet.slots     # 칸 다섯 짜리 서랍
+    assert got and r.f.things.closet.slots
     assert pull_drawer(r) == [] and not r.f.things.closet.pulled
-    assert len(pull_drawer(r)) == 5 != got               # 다시 열면 다음 것들
+    assert pull_drawer(r) == got
 
 
 def from_drawer(world):
     r = with_drawer(world)
-    cp.note_set(td.CHAR, {"서랍 차례": cp.in_turn(r.f.play, wear=False)[-1]})
     open_closet(r)
     assert pull_drawer(r)[0] == "사과"
     c = r.f.things.closet
@@ -1886,9 +1907,11 @@ def test_pressing_a_thing_in_the_drawer_gives_it(world):
     r.until(lambda: r.role == "먹음" and r.f.run.on, 5)
     assert not r.f.up and "사과" not in r.f.things.names()
     r.until(lambda: r.f.run is None, 10)
-    if not c.pulled:
+    if not c.state.open:
+        open_closet(r)
+    if c.pulled:
         pull_drawer(r)
-    assert "사과" not in [o.name for o, *_ in c.goods]    # 바로 다시 안 채워진다
+    assert "사과" in pull_drawer(r)                       # 다음에 열면 다시 채워져 있다
 
 
 def test_thing_from_the_drawer_can_be_given(world):

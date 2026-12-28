@@ -1,5 +1,5 @@
 """놀이 규칙 사례 (`pc/tests/play_cases.json`).
-★ 폰은 아직 앞선 규칙(물건이 남고 자주 생김)이라 제 사례 파일(`android/app/src/test/resources/play_cases.json`)을 따로 본다.
+★ 폰은 아직 앞선 규칙(물건이 남고 저절로 생김)이라 제 사례 파일(`android/app/src/test/resources/play_cases.json`)을 따로 본다.
   폰의 `PlayRules.kt` 를 지금 규칙으로 맞출 때 이 파일을 그리로 옮긴다.
 
     python pc/tests/play_cases.py                     파일을 다시 만든다. ★ `cooldown_play.py` 를 고쳤으면 꼭 돌린다
@@ -15,7 +15,7 @@ PC 시험(`test_play_cases.py`)은 사례를 다시 만들어 파일과 같은�
 - `표`: 상태 + 한 일 + 주사위 → `장면` 과 `뒤`(`settle` 뒤 상태). `물건 자료` 는 전부 `놀이`.
 - `이어 하기`: `일` 을 차례로 한 것. `한 일`(장면의 「이어짐」 을 다섯까지 따라간다) · `지남`(`fade` 초) · `끌기`(`grab`) ·
   `입은 초`(`due` 의 앞, 뒤, 시각. 때가 됐으면 그 일도 한다). `나온 것` 은 일마다 줄 여럿, `끝` 은 마지막 상태.
-- `생김`: `다음`(`next_spawn`) · `되나`(`may_spawn`) · `고름`(`pick_spawn`) · `차례`(`in_turn`).
+- `차례`: 물건을 차례로 다 만나는 줄(`in_turn`).
 - `그림`: [구실, 차림, 물건, 단계, [차례로 세 번 고른 그림]] (`Play.clip`) · `선 그림`: [상태, 그림] (`Play.stand`).
 - `전수`: 자료마다 `차림 → 젖음 → 배부름 → 형편 → 물건 → 다른 것` 차례로 다 돌려(뒤의 것이 먼저 돈다. 다른 것은 「물건끼리」 만)
   장면 글자 한 줄마다 줄바꿈을 붙여 이은 UTF-8 의 SHA-1, 한 일마다 하나.
@@ -391,28 +391,8 @@ def _todo_json(one) -> dict:
     return {one[0]: True if len(one) == 1 else one[1] if len(one) == 2 else list(one[1:])}
 
 
-def spawns(p) -> dict:
-    def mem(s):
-        return None if s is None else [s.at, s.last]
-
-    S = play.Spawn
-    nexts = []
-    for was, now, u in ((None, 50.0, 0.3), (S(600.0), 700.0, 0.0), (S(600.0), 700.0, 0.5), (S(600.0, "사과"), 700.0, 0.9)):
-        nexts.append({"앞": mem(was), "지금": now, "주사위": u, "뒤": mem(play.next_spawn(was, now, Dice(u)))})
-    may = []
-    for state in (State(), ST, State(yard=("책",)), State(mood="오류"), State(mood="잠", outfit="곰")):
-        for now, on in ((99.0, ""), (100.0, ""), (100.0, "전체 화면"), (100.0, "자리 비움"), (100.0, "바쁨"), (100.0, "공룡")):
-            key = {"전체 화면": "fullscreen", "자리 비움": "away", "바쁨": "busy", "공룡": "dino"}.get(on)
-            got = play.may_spawn(S(100.0), now, state=state, **({key: True} if key else {}))
-            may.append({"때": 100.0, "지금": now, "상태": state_json(state), "막는 것": on, "되나": got})
-    picks = []
-    for outfit in ("", "곰", "왕관", "우비"):
-        for last in ("", "사과", "국수", "센베이"):
-            for u in (0.0, 0.2, 0.45, 0.55, 0.62, 0.8, 0.99):
-                picks.append({"차림": outfit, "마지막": last, "주사위": u,
-                              "고름": play.pick_spawn(p, State(outfit), S(last=last), Dice(u))})
-    return {"다음": nexts, "되나": may, "고름": picks,
-            "차례": {"다": play.in_turn(p), "입는 것 빼고": play.in_turn(p, wear=False)}}
+def turns(p) -> dict:
+    return {"다": play.in_turn(p), "입는 것 빼고": play.in_turn(p, wear=False)}
 
 
 def pictures(p, names: Names) -> list:
@@ -508,7 +488,7 @@ def cases(home: str) -> dict:
         lines, end = play_story(p, state, u, todo)
         out["이어 하기"].append({"이름": name, "상태": state_json(state), "주사위": u, "일": [_todo_json(x) for x in todo],
                              "나온 것": lines, "끝": state_text(end)})
-    out["생김"] = spawns(p)
+    out["차례"] = turns(p)
     out["그림"] = pictures(p, names["놀이"])
     out["선 그림"] = stands(p, names["놀이"])
     out["전수"] = {key: {"차례": grid(key, q), "한 일마다": digests(key, q)} for key, q in got.items()}

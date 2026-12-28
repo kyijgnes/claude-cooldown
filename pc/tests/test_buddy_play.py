@@ -282,10 +282,8 @@ def test_drop_on_gauge_eats_then_runs_home(tkroot, basic):
     b.put_down()
     assert b.mode == "냠냠" and b.motion == "냠냠" and len(b.frames) > 4
     run(b, clock, 1.0)
-    assert b.c.find_withtag("buddy_fx")                             # 「냠」 글자가 오른다
-    assert b.c.itemcget(b.c.find_withtag("buddy_fx")[0], "text") == "냠"
+    assert not [i for i in b.c.find_all() if b.c.type(i) == "text"]    # 글자는 안 뜬다
     run(b, clock, EAT_SEC)
-    assert not b.c.find_withtag("buddy_fx")
     assert b.motion == "뛰기"                                         # 다 먹으면 곧장 뛰어 돌아간다 (축하를 안 끼운다)
     until_home(b, clock)
     assert b.mode == "" and b.x == pytest.approx(b.home_x)
