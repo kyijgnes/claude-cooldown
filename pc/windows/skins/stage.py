@@ -1273,8 +1273,10 @@ class Stage:
         b._carry.move(self._x, self._y)
 
     def _make_way(self) -> None:
-        """바 안에 물건이 서면 캐릭터는 그 앞까지만 거닌다. 제자리는 그대로다."""
-        b, left = self.b, self.things.nook_left()
+        """바 안에 물건이나 닫힌 옷장이 서면 캐릭터는 그 앞까지만 거닌다. 제자리는 그대로다."""
+        b, left, f = self.b, self.things.nook_left(), self.things.field
+        if self.things.closet_up() and not self.things.closet.state.open and f.dock is not None and f.dock.kind == "안":
+            left = f.dock.left if f.dock.cover is None else f.dock.cover[0]
         keep = 0.0 if left is None else b.x1 - (left - (self.here()[0] - b.x))
         same = abs(keep - b.keep) < 0.5
         b.keep = b.keep if same else keep

@@ -191,8 +191,9 @@ class Rig:
             x, y = b._carry.at
             b._pad_down(x, y - 10)
         else:
-            assert b.catch(b.x, b.y1 - 10)
-            b.react(b.x, b.y1 - 10)
+            y = b.y1 + b.y - 10             # 깡충 뛰는 중이면 그만큼 위
+            assert b.catch(b.x, y), (b.mode, b.motion, b.y)
+            b.react(b.x, y)
 
     def haul(self, x, y, sec=0.4):
         b = self.b
