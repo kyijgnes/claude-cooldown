@@ -123,13 +123,14 @@ def test_rack_and_pick():
 @pytest.mark.parametrize("bar", [BAR, (300, 0, 760, 48), (1000, 100, 1460, 148), (0, 1070, 460, 1118)])
 def test_big_closet_opens_above_the_bar_and_stays_on_screen(bar, right):
     f = th.field_of(bar, BOX if bar[3] <= 1080 else (0, 0, 1920, 1118))
-    box = th.open_box(th.Dock(right - 40, right), 184, 126, f)
+    beside = th.open_box(th.Dock(right - 40, right), 184, 126, f)
+    box = th.open_box(th.Dock(right - 40, right, None, "안", right + 2), 184, 126, f)      # 바 안에 선 장
     assert 0 <= box[0] and box[2] <= 1920 and 0 <= box[1] and box[3] <= f.box[3]
     assert box[3] <= bar[1] or box[1] >= bar[3]                 # 숫자를 안 가린다
     if bar[1] > 200:
         assert box[3] == bar[1] - th.CLOSET_UP                  # 바로 위
-    if right > 184:
-        assert box[2] == right
+    assert box[0] == min(right + 2, 1920 - 184)                 # 바의 오른쪽 옆. 화면 끝이 가까우면 안 잘리는 데까지
+    assert beside == (max(0, min(right - 40, 1920 - 184)), box[1], beside[0] + 184, box[3])     # 바 옆에 선 장은 그 자리
 
 
 # ---------------------------------------------------------------- 옷장 오르내림
@@ -154,6 +155,26 @@ def test_closet_rises_waits_and_leaves():
     assert left and not st.on
     now, _ = run(st, now, 0.6)
     assert st.p == 0
+
+
+def test_closet_peeks_and_comes_out_under_the_cursor():
+    st = th.ClosetState()
+    st.show(peek=True)
+    seen, now = [], 0.0
+    for _ in range(60):
+        now, _ = run(st, now, DT)
+        seen.append(th.ease(st.p, st.full))
+    assert seen == sorted(seen) and seen[-1] == st.p == th.PEEK     # 반쯤에서 멎는다
+    assert max(b - a for a, b in zip([0, *seen], seen)) < 0.08      # 부드럽게
+    now, _ = run(st, now, 0.6, over=True)
+    assert st.p == 1
+    now, _ = run(st, now, 0.6)
+    assert st.p == th.PEEK                                          # 커서가 떠나면 다시 반쯤
+    st.press(now)
+    assert st.open
+    st.press(now)
+    now, left = run(st, now, 2.0)
+    assert left and st.p == 0
 
 
 def test_open_closet_counts_from_last_press_and_waits_while_busy():
@@ -532,7 +553,7 @@ def test_big_closet_sits_right_above_and_shuts_when_left(rig):
     rig.run(DT)
     c, w = rig.t.closet, rig.t.closet.board().width
     g = c.open_pane.geo
-    assert g[1] + g[3] == -3000 - th.CLOSET_UP and g[0] + g[2] == -4408 and g[2] == w
+    assert g[1] + g[3] == -3000 - th.CLOSET_UP and g[0] == -4408 - rig.t.shut_width(48) and g[2] == w
     assert c.shut_pane.top.state() == "withdrawn"
     rig.dock = ""                       # 펼친 동안 자리가 없어져도 고르던 것은 마저 고른다
     rig.run(1)

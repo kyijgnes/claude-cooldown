@@ -116,7 +116,10 @@ class Rig:
                 look(t.name, t.pane.geo, wide=t.mode != "쥠" or f.up)
         shut, big = f.things.closet.shut_pane, f.things.closet.open_pane
         if shut is not None and shut.top.state() != "withdrawn":
-            look("옷장", shut.geo)
+            look("옷장", shut.geo, wide=False)
+            x, w = shut.geo[0], shut.geo[2]     # 바의 오른쪽 끝까지는 써도 된다 (장이 그 뒤에서 나온다)
+            ends = [*free, (OX + b.x0, OX + W), *([(OX + W, self.right[1])] if self.right else [])]
+            assert any(lo - 1 <= x and x + w <= hi + 1 for lo, hi in ends), (shut.geo, ends)
         if big is not None and big.top.state() != "withdrawn":      # 큰 장은 바 바로 위, 화면 안
             x, y, w, h = big.geo
             assert SCREEN[0] <= x and x + w <= SCREEN[2] and SCREEN[1] <= y and y + h <= OY, big.geo
@@ -578,13 +581,47 @@ def test_closet_on_purpose(world, monkeypatch):
     assert abs(r.b.x - r.f.look_x()) < 3
 
 
+def test_closet_only_after_reaching_the_right_end(world, monkeypatch):
+    """오른쪽 끝까지 걸어간 다음에만 나온다. 늘 떠 있는 글자 자리에 설 때는 비켜 선 다음에."""
+    monkeypatch.setattr(cp.TUNE, "WARDROBE_P", 1.0)
+    r = world(box=(300, 0, 450, H), gap=None)
+    r.b.word_left = lambda: 400
+    r.f._word_box = lambda: (400, 26, 450, 46)
+    r.f.mem = cp.replace(r.f.mem, at=1e9)
+    far = []
+    r.until(lambda: far.append(r.b.x + r.b.w / 2) or r.f.closet_on, 300)
+    assert max(far[-80:]) > 440 and r.b.x + r.b.w / 2 <= 402
+    c = r.f.things.closet
+    r.run(1.5)
+    full = r.f.things.shut_width(H)
+    seen = lambda: c.seen[2] - c.seen[0]  # noqa: E731
+    assert c.state.p == th.PEEK and full * 0.45 <= seen() <= full * 0.8 and c.seen[2] == OX + W   # 바의 끝에서 반쯤
+    r.b.pointer = lambda: (OX + W - 5, OY + 20)
+    r.run(0.8)
+    assert abs(seen() - full) <= 1 and not c.state.open
+    r.run(7)
+    r.b.pointer = lambda: (OX - 900, OY - 900)
+    r.run(0.8)
+    assert c.state.p == th.PEEK
+    r.until(lambda: not r.f.things.closet_up(), 12)
+    r.until(lambda: r.b.mode == "", 3)
+
+
+def test_resting_cursor_does_not_keep_the_closet(world):
+    r = world()
+    r.b.mode = "놀이"
+    r.f.open_closet(peek=True)
+    r.b.pointer = lambda: (OX + 445, OY + 20)
+    r.until(lambda: not r.f.things.closet_up(), cp.TUNE.WARDROBE_WAIT + 3)
+
+
 def test_closet_stands_right_beside_the_bar_when_there_is_room(world):
     r = world()
     r.right = (OX + W + 4, OX + W + 60)
     open_closet(r)
     d = r.f.things.field.dock
     assert d.kind == "옆" and d.left == OX + W + 4 and d.cover is None
-    assert r.f.things.closet.at_open[2] == d.right
+    assert d.edge == r.f.things.closet.at_open[0] == OX + W      # 큰 장은 바의 오른쪽 옆에서 열린다
 
 
 def test_closet_covers_the_word_but_never_a_notice(world):
@@ -1462,6 +1499,70 @@ def test_plain_pack_is_untouched(tkroot, tmp_path, monkeypatch):
 PLAIN_DRAW = 0.9750995631442353
 
 
+def highest(r):
+    """지금 그려진 것 가운데 바 윗변 위로 가장 높이 나온 px. 손에 들렸거나 돌아가는 물건과 큰 장은 뺀다."""
+    f, b = r.f, r.b
+    up = [OY - t.body.box[1] for t in f.things.things if not t.hidden and t.mode not in ("듦", "돌아감", "낢")]
+    if f.rain.top is not None and f.rain.geo:
+        up.append(OY - f.rain.geo[1])
+    if b._carry is not None and not f.gone:
+        up.append(OY - b._carry.at[1] + b._out_size()[1])
+        if b._carry.band is not None and b._carry.at[1] <= FLOOR:       # 창에 잘려서 맞는 것이 아니다
+            assert b._carry.at[1] - b._out_size()[1] >= OY - 1, (b.motion, b._out_size())
+    return max(up, default=0)
+
+
+HANDS = ("끌림", "날기", "던짐", "앉음", "기절")       # 끌거나 던지는 동안과 돌아오는 길
+
+
+@pytest.mark.parametrize("name", [*td.THINGS])
+def test_nothing_sticks_out_with_any_thing(world, tmp_path, name):
+    d = td.data()
+    d["그림"] = {**d.get("그림", {}), **{k: {**v, "크기": 2.4} for k, v in d.get("그림", {}).items()}}
+    td.write(str(tmp_path / "팩"), d)
+    r = world()
+    if name not in r.f.play.items():
+        pytest.skip("이 자료에 없는 물건")
+    top = []
+    note = lambda: top.append(highest(r)) if r.b.mode not in HANDS else None  # noqa: E731
+    r.give(name)
+    r.run(20, lambda: note() or False)
+    r.put("비구름")
+    r.run(6, lambda: note() or False)
+    assert top and max(top) <= cp.TUNE.OUT_UP
+
+
+def test_nothing_sticks_out_with_any_outfit(world, tmp_path, monkeypatch):
+    """큰 갓을 쓴 차림도 누르기·비·책·떨어져 눕기·던져진 뒤 숨 고르기까지 한도 안이다."""
+    r = world()
+    monkeypatch.setattr(bm.pack.Clip, "size", 2.4, raising=False)
+    top = {}
+    for outfit in r.f.play.outfits():
+        r.dress(outfit)
+
+        def note():
+            if r.b.mode not in HANDS:
+                key = r.b.mode or r.b.motion
+                top[key] = max(top.get(key, -99), highest(r))
+        for act in (r.tap, lambda: r.give("비구름"), lambda: r.give("책")):
+            act()
+            r.run(6, lambda: note() or False)
+        for mode in ("꽈당", "헉헉"):
+            r.f.fold()
+            r.run(4)
+            r.grab()
+            r.haul(OX + 100, OY - 200)
+            r.down, r.b._grabbed = False, False
+            r.b._carry.move(OX + 100, FLOOR)
+            (r.b._kapow_land if mode == "꽈당" else r.b._pant)(r.clock.t)
+            assert r.b.mode == mode
+            r.run(0.5)                           # 끌던 크기에서 돌아온 다음
+            r.run(2, lambda: note() or False)
+            r.until(lambda: r.b.mode == "", 30)
+    assert max(top.values()) <= cp.TUNE.OUT_UP, top
+    assert top["꽈당"] > 8                       # 바 높이로 줄여 버리지는 않는다
+
+
 def test_picture_size_only_when_dragged_out(world, tmp_path):
     """크기가 적힌 그림도 바 안과 바 옆에서는 바의 높이를 안 넘는다. 끌려 나갔을 때만 제 크기다."""
     d = td.data()
@@ -1737,31 +1838,35 @@ def pull_drawer(r):
     return [o.name for o, *_ in c.goods]
 
 
-def test_drawer_holds_two_and_fills_again_much_later(world):
-    """꺼낸 만큼 비고, 처음 꺼낸 지 한참 뒤에야 다음 물건들로 찬다. 그렇게 다 한 번씩 나온다. 껐다 켜도 이어진다."""
+def test_drawer_goes_round_and_skips_only_what_was_taken(world):
+    """열 때마다 다음 여섯이라 몇 번 열면 다 본다. 꺼낸 것만 한참 동안 빠진다. 껐다 켜도 이어진다."""
     r = with_drawer(world)
-    r.f.start = lambda *_a, **_k: False                 # 받는 장면은 여기서 안 본다
-    names, seen = cp.in_turn(r.f.play, wear=False), []
-    while len(seen) < len(names):
-        got = [o.name for o in r.f._drawer()]
-        assert len(got) == cp.TUNE.DRAWER_N == 2 and got == [o.name for o in r.f._drawer()]
+    names, n = cp.in_turn(r.f.play, wear=False), cp.TUNE.DRAWER_N
+    cp.note_set(td.CHAR, {"서랍": ["우산"], "서랍 때": r.clock.t})      # 앞 버전이 적어 둔 것은 안 본다
+    look = lambda: [o.name for o in r.f._drawer()]  # noqa: E731
+    seen = []
+    for _ in range(-(-len(names) // n)):
+        got = look()
+        assert len(got) == n == 6
         seen += got
-        r.f._taken(got[0])
-        assert [o.name for o in r.f._drawer()] == got[1:]
-        r.f._taken(got[1])
-        r.clock.t += cp.TUNE.DRAWER_FILL - 60
-        assert r.f._drawer() == []
-        r.clock.t += 120
-    assert set(seen) == set(names) and seen[:len(names)] == names
+    assert seen[:len(names)] == names
+    r.f._taken(names[0])
+    r.f._taken(names[3])
+    r.clock.t += cp.TUNE.DRAWER_FILL - 60
+    seen = [x for _ in range(6) for x in look()]
+    assert set(seen) == set(names) - {names[0], names[3]}
+    assert cp.note_get(td.CHAR, "서랍", []) == []
+    r.clock.t += 120
+    assert set(names) == {x for _ in range(6) for x in look()}
 
 
 def test_drawer_opens_and_shuts(world):
     r = with_drawer(world)
     open_closet(r)
     got = pull_drawer(r)
-    assert len(got) == 2 and r.f.things.closet.slots
+    assert len(got) == 5 and r.f.things.closet.slots     # 칸 다섯 짜리 서랍
     assert pull_drawer(r) == [] and not r.f.things.closet.pulled
-    assert pull_drawer(r) == got                        # 안 꺼냈으면 그대로 있다
+    assert len(pull_drawer(r)) == 5 != got               # 다시 열면 다음 것들
 
 
 def from_drawer(world):

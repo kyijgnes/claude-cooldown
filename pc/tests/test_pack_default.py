@@ -2,6 +2,7 @@
 다섯 디자인 · 고르는 칸 · 위젯 모양 작은 그림 · 팩 넣기와 빼기. 팩 폴더는 conftest 가 준 임시 폴더."""
 import os
 import shutil
+import time
 import tkinter as tk
 from types import SimpleNamespace
 
@@ -26,8 +27,23 @@ def put(name, root=pack.PACK_DIR):
         _png(os.path.join(root, name, motion, "1.png"), (90, 120, 200, 255), size=(40, 40))
 
 
+def gone(path):
+    """시험이 만든 것을 지운다. 백신이나 색인이 막 만든 파일을 잠깐 붙들면(WinError 32) 조금 뒤 다시 한다."""
+    for wait in (0.05, 0.2, 0.5, 1.0, 2.0, None):
+        try:
+            shutil.rmtree(path) if os.path.isdir(path) else os.remove(path)
+            return
+        except FileNotFoundError:
+            if not os.path.exists(path):
+                return
+        except PermissionError:
+            if wait is None:
+                raise
+        time.sleep(wait or 0)
+
+
 def drop(name):
-    shutil.rmtree(os.path.join(pack.PACK_DIR, name))
+    gone(os.path.join(pack.PACK_DIR, name))
 
 
 @pytest.fixture
@@ -38,7 +54,7 @@ def packs():
     def clear():
         for n in os.listdir(root):
             p = os.path.join(root, n)
-            shutil.rmtree(p) if os.path.isdir(p) else os.remove(p)
+            gone(p)
 
     clear()
     yield root
@@ -67,7 +83,7 @@ def test_who_stands(tkroot, packs, key):  # noqa: F811
     put("나비")
     assert who(tkroot, key) == "나비"               # 클로디로 저장돼 있어도 넣자마자
     put("가지")
-    os.remove(os.path.join(packs, "설정.json"))
+    gone(os.path.join(packs, "설정.json"))
     assert who(tkroot, key) == "가지"               # 고른 것 없음: 첫 캐릭터
     pack.set_active("나비")
     assert who(tkroot, key) == "나비"               # 고른 것

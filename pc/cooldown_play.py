@@ -38,8 +38,10 @@ TUNE = SimpleNamespace(
     SPAWN_CLEAR=150, THINGS_MAX=2, PLAY_LEAVE=6.0,
     # 물건은 한 번 쓰면 없어진다. 쥐고 놀기 · 타기 · 앉기 · 숨기처럼 이어지는 움직임은 이만큼까지
     KEEP=15.0,
-    # 옷장. 서랍은 꺼낸 만큼 비고, 처음 꺼낸 지 DRAWER_FILL 뒤에 열면 다시 차 있다
-    WARDROBE_P=0.2, WARDROBE_GAP=600.0, WARDROBE_WAIT=8.0, WARDROBE_OPEN=10.0, DRAWER_N=2, DRAWER_FILL=7200.0,
+    # 옷장. 서랍은 열 때마다 다음 DRAWER_N 가지가 들어 있고, 꺼낸 것만 DRAWER_FILL 동안 안 나온다
+    WARDROBE_P=0.2, WARDROBE_GAP=300.0, WARDROBE_WAIT=8.0, WARDROBE_OPEN=10.0, DRAWER_N=6, DRAWER_FILL=7200.0,
+    # 그림이 바 윗변 위로 나와도 되는 높이 (버섯 갓이 나오는 만큼). 끌거나 던지는 동안과 돌아오는 길, 큰 옷장은 빼고
+    OUT_UP=16.0,
     # 상태
     WET=40.0, FULL_MAX=3, FULL_STEP=180.0, MEMORY=8, FORGET=300.0, GRUDGE=120.0,
     TEASE=12.0,
@@ -695,6 +697,7 @@ def due(state: State, play: Play, before: float, now: float, at: float = 0.0) ->
 class Spawn:
     at: float = 0.0         # 다음에 생길 때
     last: str = ""          # 마지막에 생긴 물건
+    seen: tuple = ()        # 나왔던 물건들 (오래된 것부터). 고르게 돌아가게 요즘 나온 것은 뺀다
 
 
 def next_spawn(mem: Spawn | None, now: float, rng: random.Random) -> Spawn:
@@ -712,16 +715,22 @@ def may_spawn(mem: Spawn, now: float, *, state: State, fullscreen: bool = False,
 
 
 def pick_spawn(play: Play, state: State, mem: Spawn, rng: random.Random) -> str:
-    """생길 물건 이름. 먹을 것 6 : 그 밖 4, 같은 것은 잇달아 안 나온다. 낼 것이 없으면 빈 글자."""
-    fav = [n for n in play.favorites(state.outfit) if n != mem.last]
+    """생길 물건 이름. 먹을 것 6 : 그 밖 4, 같은 것은 잇달아 안 나오고 요즘 나온 것은 쉰다. 낼 것이 없으면 빈 글자."""
+    fav = _rested([n for n in play.favorites(state.outfit) if n != mem.last], mem.seen)
     if fav and rng.random() < 0.5:
         return rng.choice(fav)
     pool = [i for i in play.items().values() if i.auto]
     pool = [i for i in pool if i.name != mem.last] or pool
-    food = [i.name for i in pool if FOOD in i.props]
-    rest = [i.name for i in pool if FOOD not in i.props]
+    food = _rested([i.name for i in pool if FOOD in i.props], mem.seen)
+    rest = _rested([i.name for i in pool if FOOD not in i.props], mem.seen)
     first, second = (food, rest) if rng.random() < TUNE.SPAWN_MIX else (rest, food)
     return rng.choice(first or second) if pool else ""
+
+
+def _rested(names: list, seen: tuple) -> list:
+    """`names` 에서 요즘 나온 절반을 뺀 것."""
+    late = [n for n in dict.fromkeys(reversed(seen)) if n in names][:len(names) // 2]
+    return [n for n in names if n not in late]
 
 
 def in_turn(play: Play, wear: bool = True) -> list:
@@ -763,7 +772,7 @@ def alone_set(char: str, sec: float, path: str | None = None) -> None:
 
 
 def note_get(char: str, key: str, default, path: str | None = None):
-    """캐릭터마다 적어 둔 것 하나: 차림 · 단계 · 그대로 · 벗는 때 · 왼쪽 차례 · 서랍 차례 · 서랍 · 서랍 때. 꼴이 다르면 `default`."""
+    """캐릭터마다 적어 둔 것 하나: 차림 · 단계 · 그대로 · 벗는 때 · 왼쪽 차례 · 서랍 차례 · 꺼낸 때 · 나온 차례. 꼴이 다르면 `default`."""
     got = _dict(_read(path or play_file()).get(key)).get(char)
     return got if type(got) is type(default) else default
 

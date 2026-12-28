@@ -46,6 +46,8 @@ ENTER = 70              # 가지러 온 물건에서 이만큼 떨어진 데로 
 CLOSET_EDGE = 24        # 오른쪽 끝에서 이만큼 안에 놓으면 옷장
 LEFT_OUT = 90           # 바 왼쪽 끝에서 이만큼 바깥까지도 왼쪽 끝에 놓은 것
 CLOSET_K = 0.84         # 큰 장은 팩이 적은 높이보다 이만큼 작게 (12-28 사용자)
+SEEN_MAX = 40           # 저절로 나온 물건을 이만큼 기억한다
+LEAN = 9                # 옷장 앞에 설 때 왼쪽으로 넘어도 되는 폭
 NEAR_END = 0.15         # 거닐다 오른쪽 끝에 닿은 것으로 치는 폭 (거니는 폭의 몫)
 HAND_SEC = 20.0         # 사용자가 물건이나 캐릭터에 손댄 지 이만큼 안의 일이면 바 옆에 나가도 된다
 STRAY_SEC = 8.0         # 옷장에서 꺼낸 옷이 임자 없이 이만큼 있으면 돌려보낸다
@@ -97,6 +99,7 @@ class Stage:
         self.room = taskroom.TaskRoom()
         self.things = th.Things(buddy.c, self.field, self.heard)
         self.things.clock = lambda: self.b.now()
+        self.things.pointer = lambda: buddy.pointer() if buddy.pointer is not None else buddy.c.winfo_pointerxy()
         self.things.outside = lambda n: bool(self.play.props(n) & {cp.RIDE, cp.HIDE, cp.WETS})
         self._x = self._y = 0.0
         self.reach = 0
@@ -113,7 +116,8 @@ class Stage:
         self.gone = False           # 숨어서 안 보인다
         self.quiet: set = set()     # 다음 「놓임」을 흘려들을 물건
         self.touched: dict = {}
-        self.closet_on = self.to_closet = self.near_closet = False
+        self.closet_on = self.near_closet = False
+        self.to_closet = ""         # 옷장을 꺼내러 가는 길: 끝(오른쪽 끝까지) · 비킴(장이 설 자리를 비켜 선다)
         self.behind = self.folded = self.closed = False
         self.cloud_t = self.off_head = 0.0
         self.stood = (None, None)
@@ -143,7 +147,8 @@ class Stage:
             after = cp.note_get(buddy.name, "벗는 때", 0)
             if not self.hurry and T.STRIP_AFTER[0] <= after <= T.STRIP_AFTER[1]:
                 self.strip_after = float(after)
-            self.mem = cp.next_spawn(None, now, self.rng)
+            seen = tuple(n for n in cp.note_get(buddy.name, "나온 차례", []) if n in play.items())
+            self.mem = replace(cp.next_spawn(None, now, self.rng), last=seen[-1] if seen else "", seen=seen)
             self.wear, self.closet_at = 0.0, now + 60.0 - T.WARDROBE_GAP      # 켜고 곧 나올 수 있다
             self.alone = cp.alone_get(buddy.name) if self.state.outfit else 0.0   # 차림을 입은 채 손대지 않은 초
         self.alone_kept = self.alone
@@ -190,16 +195,16 @@ class Stage:
         w, b = self.things.shut_width(bar[3] - bar[1]), self.b
         gap = self.beside(bar) if kind in ("", "옆") else None
         if gap is not None and gap[1] - gap[0] >= w:
-            return th.Dock(gap[0], gap[0] + w, None, "옆")
+            return th.Dock(gap[0], gap[0] + w, None, "옆", bar[2])
         if kind in ("", "안"):
             if nook is not None:
                 if nook[1] - nook[0] >= w and not any(t.zone == th.IN and t.fade_to > 0 for t in self.things.things):
-                    return th.Dock(nook[1] - w, nook[1], None, "안")
+                    return th.Dock(nook[1] - w, nook[1], None, "안", bar[2])
             else:
                 spot = self._word_box()
                 if spot is not None and spot[2] - b.x0 >= w + b.height * 0.8:
                     x0, y0, x1, y1 = (v + bar[i % 2] for i, v in enumerate(spot))
-                    return th.Dock(min(x0, x1 - w), x1, (x0, y0, x1, y1), "안")
+                    return th.Dock(min(x0, x1 - w), x1, (x0, y0, x1, y1), "안", bar[2])
         if kind in ("", th.SIDE) and side is not None and side[1] - side[0] >= max(w, taskroom.WIDE):
             left = side[1] <= bar[0]
             return th.Dock(side[1] - w, side[1], None, th.SIDE) if left else th.Dock(side[0], side[0] + w, None, th.SIDE)
@@ -956,7 +961,8 @@ class Stage:
         """놀이를 바로 접는다 (자리비움 · 전체 화면 · 변신 등): 물건을 거두고 바 안으로."""
         self.stop()
         self.hop = self.wait = None
-        self.reacting = self.closet_on = self.to_closet = self.near_closet = False
+        self.reacting = self.closet_on = self.near_closet = False
+        self.to_closet = ""
         self.things.close_all()
         self.rain.close()
         self.quiet.clear()
@@ -1035,7 +1041,8 @@ class Stage:
         self.hand_at = self.b.now()
         self.stop()
         self.hop = self.wait = None
-        self.reacting = self.to_closet = self.near_closet = False
+        self.reacting = self.near_closet = False
+        self.to_closet = ""
         self.stood = (None, None)
         self.out = False                # 이제부터는 손을 따라 어디로든 간다
         if self.up:
@@ -1097,31 +1104,31 @@ class Stage:
         if self.put(got[0], x):
             self.had = True
 
-    def _after_note(self, note: str, names: list, n: int) -> list:
-        """적어 둔 이름 다음부터 `n` 개. 이미 나와 있는 것은 건너뛴다."""
+    def _after_note(self, note: str, names: list, n: int, skip=()) -> list:
+        """적어 둔 이름 다음부터 `n` 개. `skip` 과 이미 나와 있는 것은 건너뛴다."""
         last = cp.note_get(self.b.name, note, "")
         at = names.index(last) + 1 if last in names else 0
-        out = [x for x in names[at:] + names[:at] if self.thing(x) is None][:n]
+        out = [x for x in names[at:] + names[:at] if x not in skip and self.thing(x) is None][:n]
         if out:
             cp.note_set(self.b.name, {note: out[-1]})
         return out
 
     def _drawer(self) -> list:
-        """서랍에 들어 있는 물건들 (입는 것은 위에 걸려 있다). 꺼낸 만큼 비어 있고, 처음 꺼낸 지 `DRAWER_FILL` 뒤에야
-        다음 물건들로 다시 찬다. 앱을 껐다 켜도 이어진다."""
-        items, name, now = self.play.items(), self.b.name, self.wall()
-        inside, since = [n for n in cp.note_get(name, "서랍", []) if n in items], cp.note_get(name, "서랍 때", 0.0)
-        if since and not 0 <= now - since < (60.0 if self.hurry else T.DRAWER_FILL) or not since and not inside:
-            inside = self._after_note("서랍 차례", cp.in_turn(self.play, wear=False), T.DRAWER_N)
-            cp.note_set(name, {"서랍": inside, "서랍 때": 0.0})
+        """서랍을 열 때 들어 있는 물건들 (입는 것은 위에 걸려 있다): 열 때마다 다음 `DRAWER_N` 가지. 꺼낸 것은
+        `DRAWER_FILL` 동안 빠진다. 앱을 껐다 켜도 이어진다."""
+        items = self.play.items()
+        inside = self._after_note("서랍 차례", cp.in_turn(self.play, wear=False), T.DRAWER_N, self._used_up())
         return [th.Outfit(n, items[n].image, items[n].height) for n in inside]
+
+    def _used_up(self) -> dict:
+        """서랍에서 꺼낸 지 얼마 안 된 물건 {이름: 꺼낸 때}."""
+        now, sec = self.wall(), 60.0 if self.hurry else T.DRAWER_FILL
+        return {n: t for n, t in cp.note_get(self.b.name, "꺼낸 때", {}).items()
+                if isinstance(t, (int, float)) and 0 <= now - t < sec}
 
     def _taken(self, item: str) -> None:
         """서랍에서 하나를 꺼냈다."""
-        name = self.b.name
-        inside = cp.note_get(name, "서랍", [])
-        cp.note_set(name, {"서랍": [n for n in inside if n != item],
-                           "서랍 때": cp.note_get(name, "서랍 때", 0.0) or self.wall()})
+        cp.note_set(self.b.name, {"꺼낸 때": {**self._used_up(), item: self.wall()}, "서랍": [], "서랍 때": 0})
 
     def _mount(self, name: str, nx: float) -> bool:
         """캐릭터를 물건 위에 놓았다: 그 물건이 선 무대에 내려서 장면을 시작한다."""
@@ -1142,12 +1149,12 @@ class Stage:
 
     # ================================================ 옷장
     def stroll(self, now: float) -> bool:
-        """거닐 곳을 고를 때: 가끔 일부러 오른쪽 끝으로 가서 옷장을 꺼낸다."""
-        self.to_closet = False
+        """거닐 곳을 고를 때: 가끔 일부러 오른쪽 끝까지 간다. 거기 닿으면 옷장이 내다본다."""
+        self.to_closet = ""
         if self.things.names() or not self._closet_due(now) or self.rng.random() >= T.WARDROBE_P:
             return False
-        self.to_closet = True
-        self.b.target = self.look_x()
+        self.to_closet = "끝"
+        self.b.target = max(self.b._bounds())
         return True
 
     def _closet_due(self, now: float) -> bool:
@@ -1166,21 +1173,25 @@ class Stage:
         stops = [b.word_left()]
         if f is not None and f.dock is not None and f.dock.kind == "안":
             stops.append(f.dock.left - f.bar)
-        return max(lo, min([hi, *(x - b.w / 2 for x in stops if x is not None)]))
+        # 자리가 몸보다 좁으면 왼쪽 구분선에 조금 기댄다 (옷장이 덮는 데서 손이 안 잘리게)
+        return max(lo - LEAN, min([hi, *(x - b.w / 2 for x in stops if x is not None)]))
 
     def arrived(self) -> None:
-        """거닐던 곳에 닿았다: 옷장을 보러 온 길이거나 우연히 오른쪽 끝이면 옷장이 나온다."""
+        """거닐던 곳에 닿았다. 오른쪽 끝이면 장이 설 자리를 비켜 선 다음 옷장이 반쯤 내다본다."""
         b, now = self.b, self.b.now()
-        meant, self.to_closet = self.to_closet, False
+        way, self.to_closet = self.to_closet, ""
         if b.mode or b._mood in ("잠", "오류") or not self._closet_due(now):
             return
         lo, hi = b._bounds()
-        end = min(hi, self.look_x())
-        if b.x >= end - max(3.0, (hi - lo) * NEAR_END) and (meant or hi - lo > 6):
+        spot = self.look_x()
+        end = b.x >= hi - max(3.0, (hi - lo) * NEAR_END) and (way or hi - lo > 6)
+        if end and way != "비킴" and b.x > spot + 1:
+            self.to_closet, b.target = "비킴", spot
+        elif end or way == "비킴" and abs(b.x - spot) <= b.w / 2:   # 뛰던 그림과 폭이 달라 설 자리가 조금 다르다
             b.mode = "놀이"
-            self.open_closet()
+            self.open_closet(peek=True)
 
-    def open_closet(self) -> None:
+    def open_closet(self, peek: bool = False) -> None:
         self.closet_at = self.b.now()
         if not self._closet_fits():
             return
@@ -1188,15 +1199,15 @@ class Stage:
         self.closet_on = True
         self.b.target = self.b._ret = None
         self.stood = (None, None)
-        self._show_closet()
+        self._show_closet(peek)
 
-    def _show_closet(self) -> None:
+    def _show_closet(self, peek: bool = False) -> None:
         items, outfits = self.play.items(), self.play.outfits()
         spots = (self.play.wardrobe or {}).get("자리") or {}
         hung = [th.Outfit(o.item, items[o.item].image, max(32, items[o.item].height), spots.get(o.item))
                 for o in outfits.values()]
         worn = outfits[self.state.outfit].item if self.state.outfit in outfits else ""
-        self.things.wardrobe(True, hung, worn)
+        self.things.wardrobe(True, hung, worn, peek)
 
     # ================================================ 늘 도는 것
     def pulse(self, now: float) -> None:
@@ -1422,7 +1433,9 @@ class Stage:
             self.mem = replace(self.mem, at=now + 5.0)
             return
         if self.put(name, x, inside=True):
-            self.mem = replace(self._next_spawn(), last=name)
+            seen = (*self.mem.seen, name)[-SEEN_MAX:]
+            self.mem = replace(self._next_spawn(), last=name, seen=seen)
+            cp.note_set(self.b.name, {"나온 차례": list(seen)})
             self.had = True
         else:                       # 설 자리가 없다: 한참 뒤에 다시 본다
             self.mem = replace(self.mem, at=now + 60.0)

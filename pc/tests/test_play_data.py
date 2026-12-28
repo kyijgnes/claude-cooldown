@@ -306,6 +306,24 @@ def test_may_spawn():
         assert not play.may_spawn(m, 60, state=bad)
 
 
+def test_spawns_go_round(root):
+    """요즘 나온 것은 쉬어서 한두 가지로 안 쏠린다."""
+    p = play.load(CHAR, root)
+    auto = [n for n, i in p.items().items() if i.auto]
+    count = {n: 0 for n in auto}
+    for seed in range(40):
+        rng, mem = random.Random(seed), play.Spawn()
+        for i in range(40):
+            n = play.pick_spawn(p, play.State(), mem, rng)
+            assert n not in mem.seen[-2:]
+            mem = play.replace(mem, last=n, seen=(*mem.seen, n))
+            count[n] += 1
+    food = [count[n] for n in auto if play.FOOD in p.props(n)]
+    rest = [count[n] for n in auto if play.FOOD not in p.props(n)]
+    for group in (food, rest):
+        assert min(group) > max(group) * 0.75, count
+
+
 def test_pick_spawn_mix(root):
     p, rng = play.load(CHAR, root), random.Random(5)
     got, last = [], ""

@@ -124,6 +124,7 @@ JOY_P = 0.06                    # 여유일 때 평소 고르기에서 점프(�
 WELCOME_SEC = 2.4   # 돌아온 사람을 반기는 시간
 WIDE_FX = ("쓰러짐", "빙글")  # 옆으로 눕거나 도는 효과는 폭을 더 준다 (안 주면 작아진다)
 WIDE_K = 1.7
+ASIDE_K = 4         # 옷장이 나올 자리를 비킬 때는 걷기보다 이만큼 빠르게
 CARRY_K = 1.3       # 잡고 끄는 동안은 이만큼 크게 (손에 든 느낌, 잘 보이게)
 DOUBLE_SEC = 0.35   # 둘째 누름이 이 안이면 두 번 누르기 (깡충)
 STREAK_GAP = 1.0    # 이 안에 또 누르면 같은 연타 (그림을 바꾸지 않고 이어 둔다)
@@ -1737,8 +1738,11 @@ class Buddy:
         return self._cache[key]
 
     def _size(self, clip: pack.Clip) -> float:
-        """그림에 적힌 크기. 바 안과 바 옆에서 노는 동안은 바의 높이를 못 넘는다."""
+        """그림에 적힌 크기. 바 안과 바 옆에서 노는 동안은 바의 높이를, 떨어져 바에 누웠거나 숨을 고르는 동안은
+        `OUT_UP` 을 더한 높이를 못 넘는다."""
         free = self._carry is not None and not (self.fun is not None and self.fun.out)
+        if free and self.mode in ("꽈당", "헉헉"):
+            return min(clip.size, (self.y1 - self.y0 + cooldown_play.TUNE.OUT_UP + 0.01) / self.height)
         return clip.size if free else min(1.0, clip.size)
 
     def _reel(self, clip: pack.Clip, big: float, size: float | None = None) -> tuple:
@@ -2024,7 +2028,7 @@ class Buddy:
 
     def _walk_motion(self) -> str:
         """걸어 움직일 때 틀 동작. 돌아갈 때·허둥댈 때는 뛰기(그림이 없으면 pack 이 걷기·서기를 빌린다)."""
-        if self.mode == "복귀":
+        if self.mode == "복귀" or self._aside():
             return "뛰기"
         if self._mood == "허둥":
             if self._own("뛰기"):
@@ -2035,7 +2039,11 @@ class Buddy:
     def _walk_speed(self) -> float:
         if self._mood == "허둥":
             return HURRY
-        return STYLE.get(self._mood, STYLE["여유"])[3]
+        return STYLE.get(self._mood, STYLE["여유"])[3] * (ASIDE_K if self._aside() else 1)
+
+    def _aside(self) -> bool:
+        """오른쪽 끝에서 옷장이 나올 자리를 비켜 주는 길인가."""
+        return self.fun is not None and self.fun.to_closet == "비킴"
 
     def _advance(self, ms: float) -> bool:
         if len(self.frames) < 2:
