@@ -343,17 +343,15 @@ class Buddy:
         self._strip_from: float | None = None  # 차림을 입은 캐릭터를 누른 때 (바 안팎 모두. 떼거나 끌면 없앤다)
         self.morph_press = False  # 지금 누른 손이 변신에 쓰였다: 뗄 때 앱이 클릭으로 안 친다 (다음 누름까지)
         self._egg_dirty = False  # 알을 다시 그릴 것 (알이 없어진 틱에 한 번 더 지운다)
-        # 바 위 놀이 (12-27): 놀이 자료가 있는 캐릭터만 (`open_play`). 없으면 둘 다 None 이고 전과 똑같이 돈다
+        # 바 안팎 놀이 (12-27): 놀이 자료가 있는 캐릭터만 (`open_play`). 없으면 둘 다 None 이고 전과 똑같이 돈다
         self.fun = None     # stage.Stage
         self._reels = None  # reels.Reels: 그림을 눌러 쥐고 상한을 둔다
         self._img = None    # 지금 보이는 그림 (창고가 버려도 화면에서 안 사라지게 쥔다)
-        self.roofed = False  # 바 위에 자리가 있다: 차림 그림이 바보다 크면 윗부분을 바 위 창(`_brim`)에 이어 그린다
-        self._brim = None    # things.Pane
-        self._brim_held = False  # 그 창을 누르고 있다 (떼기 전에 거두면 끌기가 끊긴다)
-        self.on_poke = None  # 앱이 건다: 바 위에서 노는 캐릭터를 눌렀다 (바를 누른 것처럼 새로 고침)
+        self.keep = 0.0     # 바 안에 선 물건에게 내준 왼쪽 폭
+        self.on_poke = None  # 앱이 건다: 바 옆에서 노는 캐릭터를 눌렀다 (바를 누른 것처럼 새로 고침)
 
     def open_play(self, inline: bool = False) -> None:
-        """놀이 자료가 있으면 바 위 놀이를 켠다."""
+        """놀이 자료가 있으면 물건과 옷장을 켠다."""
         play = cooldown_play.load(self.name, self.root)
         if play is None:
             return
@@ -393,7 +391,7 @@ class Buddy:
 
     def _wide(self, k: float = 1.0) -> int:
         """눕거나 도는 그림의 폭 한도. 상자를 못 넘을 때는 보통 그림만큼 (바 밖에 나가 있으면 그대로)."""
-        return int(self.max_w * k * (1 if self.fenced and self._carry is None else WIDE_K))
+        return int(self.max_w * k * (1 if self._carry is None and (self.fenced or self.mode == "놀이") else WIDE_K))
 
     def _fence(self) -> None:
         """그림이 상자를 못 넘을 때: 넘친 만큼 안으로 당긴다 (끝에 선 채 더 넓은 그림으로 바뀌었을 때).
@@ -824,44 +822,6 @@ class Buddy:
             except tk.TclError:
                 pass
 
-    def _tall(self) -> float:
-        """바 안에 선 지금 그림의 높이."""
-        return self.height * max(1.0, self._size(self.clip)) if self.clip is not None else self.height
-
-    def _brim_sync(self) -> None:
-        """바 안에 선 차림 그림이 바보다 크면, 넘친 윗부분을 바로 위의 투명한 창에 이어 그린다."""
-        roof = self.fun.roof()
-        if roof is not None and (roof[2] != self.roofed):
-            self.roofed = roof[2]
-            self._refresh_frames()
-            self._dirty = True
-        show = (roof is not None and self.roofed and self._carry is None and self._dino_at is None and self.frames
-                and self._tall() > self.height + 1)
-        if not show:
-            if self._brim is not None:
-                self._brim.draw("") if self._brim_held else self._brim.hide()
-            return
-        from .things import COVER_CHECK, Pane, frame_of
-
-        cel = self._frames_for(self.clip, self._flip(), solid=True)[0]
-        img = cel[self.fi % len(cel)][0]
-        if self._brim is None:
-            self._brim = Pane(self.c, tuple(lambda x, y, name=name: self._brim_hand(name, x, y) for name in (
-                "<Button-1>", "<B1-Motion>", "<ButtonRelease-1>")))
-        w, h = max(img.width(), int(self.max_w * self._size(self.clip)) + 8), round(self._tall())
-        x, foot = math.floor(self.x + 0.5), math.floor(self.y1 + self.y + (2 if self.held else 0) + 0.5)
-        self._brim.draw(img, w // 2 - img.width() // 2, h + foot - img.height())
-        self._brim.put(roof[0] + x - w // 2, roof[1] - h, w, h)
-        if self._ticks % COVER_CHECK == 0:
-            self._brim.solid_at = w // 2, h - 2
-            self._brim.keep_above(frame_of(self.c.winfo_toplevel()))
-
-    def _brim_hand(self, name: str, x: float, y: float) -> None:
-        """바 위로 나온 부분을 눌렀다: 바에서 캐릭터를 누른 것과 똑같이 앱에 넘긴다."""
-        self._brim_held = name != "<ButtonRelease-1>"
-        left, top = self.c.winfo_rootx(), self.c.winfo_rooty()
-        self.c.event_generate(name, x=x - left, y=y - top, rootx=x, rooty=y)
-
     def _views(self) -> list:
         """그릴 캔버스들: (캔버스, 본체에서 본 x 어긋남, y 어긋남). 알림 칸(`mirror`)이 있으면 그것도."""
         views = [(self.c, 0, 0)]
@@ -1104,8 +1064,6 @@ class Buddy:
         if found:
             self._sit(found)
             return
-        if self.fun is not None and self.fun.dropped():
-            return
         if self._flail_drop():
             return
         self._return_home()
@@ -1129,7 +1087,11 @@ class Buddy:
         return True
 
     def _return_home(self) -> None:
-        """지금 자리에서 제자리로 뛰어간다. 떠 있는 창에 타 있으면 곧은 줄로(화면 위), 아니면 바 안에서."""
+        """지금 자리에서 제자리로 뛰어간다. 떠 있는 창에 타 있으면 곧은 줄로(화면 위), 아니면 바 안에서.
+        놀러 바 옆에 나가 있었으면 나간 길로 돌아온다(숫자 위를 안 지난다)."""
+        if self.fun is not None and self.fun.out and self._carry is not None:
+            self.fun.descend()
+            return
         self._toss = None
         self._perch = None
         if self._carry is None:
@@ -1756,8 +1718,9 @@ class Buddy:
         return self._cache[key]
 
     def _size(self, clip: pack.Clip) -> float:
-        """그림에 적힌 크기. 바 안에서는 바 높이를 못 넘는다. 차림은 넘쳐도 된다(머리에 쓴 것이 바 위로 나온다)."""
-        return clip.size if self._carry is not None or self.roofed and self._layer() else min(1.0, clip.size)
+        """그림에 적힌 크기. 바 안과 바 옆에서 노는 동안은 바의 높이를 못 넘는다."""
+        free = self._carry is not None and not (self.fun is not None and self.fun.out)
+        return clip.size if free else min(1.0, clip.size)
 
     def _reel(self, clip: pack.Clip, big: float, size: float | None = None) -> tuple:
         """창고에서 찾을 이름과, 없으면 그림을 푸는 일 (다른 스레드에서 돈다: 여기서 Tk 를 부르지 않는다)."""
@@ -1849,8 +1812,6 @@ class Buddy:
             if not old or not new:
                 return
             a, b = old[old_fi % len(old)][0], new[0][0]
-            if max(a.height, b.height) > self.height + 2:   # 바 위로 나온 그림은 그냥 바꾼다
-                return
             w, h = max(a.width, b.width), max(a.height, b.height)
 
             def on_board(im):
@@ -1947,7 +1908,7 @@ class Buddy:
         bottom = self.y1 + self.y
         pad = GRAB_BAR if self.mode == "복귀" else 2  # 뛰어 돌아가는 동안은 넉넉하게
         return (abs(x - self.x) <= self.w / 2 + pad
-                and bottom - self._tall() - pad <= y <= bottom + pad)
+                and bottom - self.height - pad <= y <= bottom + pad)
 
     def _area(self) -> tuple[float, float]:
         """끌어서 갈 수 있는 곳 = 바 캔버스 전체 (캐릭터가 통째로 안에 남게 가둔다)."""
@@ -1961,7 +1922,8 @@ class Buddy:
 
     # -------------------------------------------------- 움직임
     def _bounds(self) -> tuple[float, float]:
-        return self.x0 + self.w / 2, self.x1 - self.w / 2
+        lo, hi = self.x0 + self.w / 2, self.x1 - self.w / 2
+        return (min(hi, lo + self.keep) if self.keep else lo), hi
 
     def _choose(self, now: float) -> None:
         lo, hi = self._bounds()
@@ -2205,7 +2167,7 @@ class Buddy:
                 self.busy = False
                 self.until = 0
                 dirty = True
-                if self._carry is not None:  # 바 위에서 놀다 체념했다
+                if self._carry is not None:  # 바 옆에서 놀다 체념했다
                     self._return_home()
         elif self.mode in ("끌림", "냠냠") or self.held:
             pass
@@ -2292,22 +2254,16 @@ class Buddy:
             if self.fun is not None:
                 self.fun.close()
                 self._reels.close()
-                if self._brim is not None:
-                    self._brim.close()
             return
         if self.step() or self._dirty or not self._items:
             self._dirty = False
             self._draw()
-        elif self.fun is not None:
-            self._brim_sync()       # 바를 옮기거나 접으면 같이 간다
         if self._egg_dirty:
             self._egg_dirty = self._egg is not None or self._dino_at is not None
             self._draw_egg()
         self.c.after(TICK_MS, lambda: self._tick(gen))
 
     def _draw(self) -> None:
-        if self.fun is not None:
-            self._brim_sync()
         if not self.frames:
             return
         if self._carry is not None:

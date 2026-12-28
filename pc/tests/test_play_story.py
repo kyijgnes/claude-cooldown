@@ -1,5 +1,6 @@
-"""바 위 놀이가 엔진까지 이어지는지(`skins/stage.py` · `buddy.py`): 가짜 시계로 물건을 주고 장면을 끝까지 튼다.
-그림은 `test_play_data` 가 만든 시험 팩이고 창은 전부 화면 밖 자리에 뜬다."""
+"""바 안팎 놀이가 엔진까지 이어지는지(`skins/stage.py` · `buddy.py`): 가짜 시계로 물건을 주고 장면을 끝까지 튼다.
+그림은 `test_play_data` 가 만든 시험 팩이고 창은 전부 화면 밖 자리에 뜬다.
+★ 틱마다 `in_band` 가 본다: 물건 · 옷장 · 비 · 노는 캐릭터가 바의 높이를 안 넘고 숫자와 아이콘을 안 가린다."""
 import os
 import random
 import sys
@@ -16,6 +17,7 @@ import cooldown_play as cp  # noqa: E402
 import test_play_data as td  # noqa: E402
 from skins import buddy as bm  # noqa: E402
 from skins import carry, stage, wins  # noqa: E402
+from skins import things as th  # noqa: E402
 from skins.base import set_palette  # noqa: E402
 from skins.buddy import TICK_MS, Buddy  # noqa: E402
 
@@ -23,7 +25,8 @@ DT = TICK_MS / 1000
 W, H = 460, 48
 OX, OY = -4400, -3000                       # 바의 왼쪽 위 (화면 밖)
 SCREEN = (-5400, -4000, -3000, -2900)
-FLOOR = OY
+FLOOR = OY + H
+GAP = (OX - 420, OX - 8)                    # 바 옆 작업표시줄의 빈 자리
 
 
 @pytest.fixture(scope="module")
@@ -45,8 +48,8 @@ class Clock:
 class Rig:
     """캐릭터 하나와 가짜 손."""
 
-    def __init__(self, tkroot, root, monkeypatch, box=(200, 0, 450, H), name=td.CHAR):
-        self.down = False
+    def __init__(self, tkroot, root, monkeypatch, box=(368, 0, 450, H), name=td.CHAR, gap=GAP):
+        self.down, self.gap, self.fell = False, gap, set()
         monkeypatch.setattr(carry, "screen_of", lambda c, x, y: (OX + x, OY + y))
         monkeypatch.setattr(carry, "button_down", lambda: self.down)
         monkeypatch.setattr(wins, "screen_box", lambda *_: SCREEN)
@@ -65,6 +68,7 @@ class Rig:
         if f is not None:
             f.rng = random.Random(3)
             f.bar = lambda: ((OX, OY, OX + W, OY + H), SCREEN)
+            f.side = lambda bar: self.gap
             f.things.pressed = lambda: True
         b._play("서기", 3.0)
         self.pics, self.modes = [], []      # 화면에 나온 그림과 큰 일의 차례
@@ -75,6 +79,7 @@ class Rig:
             self.clock.t += DT
             self.b.step()
             self.b._draw()
+            self.in_band()
             key = pic(self.b)
             if not self.pics or self.pics[-1] != key:
                 self.pics.append(key)
@@ -84,8 +89,41 @@ class Rig:
                 return True
         return not until
 
+    def in_band(self):
+        """바의 높이를 넘거나 가려선 안 되는 데를 가린 것이 없다 (손에 든 물건과 원래 반응은 빼고)."""
+        f, b = self.f, self.b
+        if f is None or f.things.field is None:
+            return
+        word = b.word_left()
+        free = [(OX + b.x0, OX + (b.x1 if word is None else word)), *([self.gap] if self.gap else [])]
+
+        def look(what, geo, wide=True):
+            x, y, w, h = geo
+            assert OY <= y and y + h <= OY + H, (what, geo)
+            assert not wide or any(lo - 1 <= x and x + w <= hi + 1 for lo, hi in free), (what, geo, free)
+
+        for t in f.things.things:
+            if t.pane.top.state() == "withdrawn" or t.pane.geo is None or t.mode in ("듦", "돌아감"):
+                self.fell.discard(id(t))
+            elif t.mode == "낢":            # 손에서 떨어지는 길: 한번 들어오면 다시 안 나간다
+                if t.pane.geo[1] >= OY - 1:
+                    self.fell.add(id(t))
+                assert id(t) not in self.fell or t.pane.geo[1] >= OY - 1, t.pane.geo
+            else:
+                look(t.name, t.pane.geo, wide=t.mode != "쥠" or f.up)
+        for pane in (f.things.closet.shut_pane, f.things.closet.open_pane):
+            if pane is not None and pane.top.state() != "withdrawn":
+                look("옷장", pane.geo)
+        if f.rain.top is not None and f.rain.geo:
+            look("비", f.rain.geo)
+        if f.out and f.up:
+            look("바 옆", b._carry.geo, wide=False)
+            assert self.gap is None or self.gap[0] - 1 <= f.x - b.w / 2 or b.w > self.gap[1] - self.gap[0]
+        elif b.mode == "놀이" and b.frames:
+            assert b.frames[0][0].height() <= H and b.x - b.w / 2 >= b.x0 - 1, (b.x, b.w, b.x0)
+
     # ------------------------------------------------ 손
-    def put(self, name, x=OX + 100):
+    def put(self, name, x=OX - 100):
         assert self.f.put(name, x)
         self.run(0.8)
         return self.f.thing(name)
@@ -109,20 +147,26 @@ class Rig:
         f = self.f
         return (f.x, f.y) if f.up else f.here()
 
-    def give(self, name, x=OX + 100):
+    def give(self, name, x=OX - 100):
         """생긴 물건을 끌어다 캐릭터에게 준다."""
         if self.f.thing(name) is None:
             self.put(name, x)
         self.lift(name)
-        self.run(0.7)                       # 폴짝 올라올 때까지
+        self.run(0.7)
         t = self.f.thing(name)
-        for _ in range(12):                 # 캐릭터가 마중 나오니 따라가며 놓는다
+        for _ in range(12):                 # 캐릭터를 따라가며 놓는다
             x, y = self.at()
             self.f.things._move(self.f.things.hand["from"][0] + x - t.body.x + (t.body.x - self.start(t)[0]),
                                 self.f.things.hand["from"][1] + y - 12 - self.start(t)[1])
             self.run(DT)
         self.run(0.2)
         self.drop()
+
+    def go_out(self, item="책", x=OX - 380):
+        """바 옆의 물건을 가지러 나가 서 있게 한다."""
+        self.put(item, x)
+        assert self.f.start(cp.Act(cp.GIVE, item, cp.FLOOR))
+        self.until(lambda: self.f.up and self.f.run is None and self.f.hop is None, 25)
 
     def start(self, t):
         h = self.f.things.hand
@@ -214,7 +258,7 @@ def world(tkroot, tmp_path, monkeypatch):
 
 
 # ================================================================ 1단계: 주기 · 쥐기 · 앉기 …
-def test_give_food_climbs_eats_and_goes_home(world):
+def test_give_food_eats_inside_the_bar(world):
     r = world()
     r.put("사과")
     r.until(lambda: r.role == "쳐다봄", 2)    # 생긴 것을 바 안에서 쳐다본다
@@ -222,7 +266,7 @@ def test_give_food_climbs_eats_and_goes_home(world):
     r.give("사과")
     r.until(lambda: r.role == "먹음", 3)
     r.run(0.2)
-    assert r.f.up and "놀이/장면/사과 먹기.png" in r.shown()[-1]
+    assert not r.f.up and "놀이/장면/사과 먹기.png" in r.shown()[-1]
     assert r.f.thing("사과") is None and r.f.state.full == 1
     r.until(lambda: r.b.mode == "", 20)
     assert not r.f.up and abs(r.b.x - r.b.home_x) < 1
@@ -300,40 +344,45 @@ def test_refusing_three_times(world):
     assert seen == ["쳐다봄", "갸웃", "거절"]
 
 
-def test_near_drop_is_walked_to(world):
-    """바 위에 있을 때 먹을 것을 바닥에 놓으면 걸어가서 먹는다."""
+def test_food_put_beside_the_bar_is_fetched(world):
+    """먹을 것을 바 옆에 놓으면 발밑으로 내려가 바 옆에서 솟아올라 걸어가서 먹고, 같은 길로 돌아온다."""
     r = world()
     r.put("사과")
-    r.lift("사과", OX + 150, OY - 60)
-    r.run(0.6)
-    assert r.f.up
-    r.f.things.hand and r.lift("사과", OX + 40, OY - 40, sec=0.2)
-    r.run(0.1)
-    r.f.x = OX + 320
+    r.lift("사과", OX - 300, OY - 60)
+    r.run(1.0)
+    assert not r.f.up and r.b.mode == "놀이"      # 들고 있는 동안 바 안에서 바라본다
     r.drop()
-    r.until(lambda: r.role == "걷기", 3)
+    r.until(lambda: r.f.hop is not None, 2)
+    seen = []
+    r.until(lambda: (seen.append((r.f.up, r.b.x)), r.role == "걷기" and r.f.run.on)[1], 3)
+    assert r.f.up and len({x for up, x in seen if not up}) == 1   # 숫자 위를 지나지 않는다
     r.until(lambda: r.role == "먹음", 12)
+    assert abs(r.f.x - (OX - 300)) < 30
+    r.modes.clear()
+    r.until(lambda: r.b.mode == "", 20)
+    assert not r.f.up and set(r.modes) <= {"놀이", ""}
 
 
 def test_follows_food_in_hand_but_not_when_full(world):
     r = world()
-    r.put("사과")
-    r.lift("사과", OX + 40, OY - 60)
+    r.go_out()
+    r.put("사과", OX - 200)
+    r.lift("사과", OX - 60, OY - 60)
     r.run(4.0)
-    assert abs(r.f.x - (OX + 40)) <= stage.CHASE_FAR
+    assert abs(r.f.x - (OX - 60)) <= stage.CHASE_FAR
     r.f.state = cp.replace(r.f.state, full=3)
-    r.f.x = OX + 300
+    r.f.x = OX - 300
     r.run(2.0)
-    assert r.f.x == OX + 300
+    assert r.f.x == OX - 300
 
 
 def test_put_on_thing_rides(world):
     """캐릭터를 끌어다 그루터기 위에 놓으면 앉고, 누르면 내린다."""
     r = world()
-    r.put("그루터기", OX + 60)
+    r.put("그루터기", OX - 200)
     r.until(lambda: r.b.mode == "", 8)
     r.grab()
-    r.haul(OX + 60, FLOOR - 2)
+    r.haul(OX - 200, FLOOR - 2)
     r.let()
     r.until(lambda: r.role == "앉음", 2)
     r.run(1.0)
@@ -345,8 +394,9 @@ def test_put_on_thing_rides(world):
 def test_steps_aside_after_sitting(world):
     """일어난 뒤 그루터기 뒤에 가려 서 있지 않는다."""
     r = world()
-    r.give("그루터기")
-    r.until(lambda: r.role == "앉음", 6)
+    r.put("그루터기", OX - 200)
+    r.f.start(cp.Act(cp.GIVE, "그루터기", cp.FLOOR))
+    r.until(lambda: r.role == "앉음", 10)
     r.until(lambda: r.f.run is None, 30)
     r.run(2)
     t = r.f.thing("그루터기")
@@ -487,16 +537,16 @@ def test_closet_by_itself(world):
 def test_closet_beside_the_word_that_stays(world):
     """오른쪽 끝에 늘 떠 있는 글자가 있으면 그 왼쪽에 서서 본다."""
     r = world()
-    r.b.word_left = lambda: r.b.x1 - 60
+    r.b.word_left = lambda: r.b.x1 - 30
     r.grab()
     r.haul(OX + r.b.x1 - 4, OY + r.b.y1 - 2)
     r.let()
     seen = r.b.x + r.b.w / 2
-    assert seen > r.b.x1 - 59 and not r.f.things.closet_up()     # 놓인 자리에서는 글자와 겹친다
+    assert seen > r.b.x1 - 29 and not r.f.things.closet_up()     # 놓인 자리에서는 글자와 겹친다
     r.until(r.f.things.closet_up, 3)
-    assert r.b.x + r.b.w / 2 <= r.b.x1 - 58                      # 비켜 선 다음에 나온다
+    assert r.b.x + r.b.w / 2 <= r.b.x1 - 28                      # 비켜 선 다음에 나온다
     r.run(1)
-    assert r.b.x + r.b.w / 2 <= r.b.x1 - 58
+    assert r.b.x + r.b.w / 2 <= r.b.x1 - 28
 
 
 def test_outfit_combos(world):
@@ -613,52 +663,44 @@ def test_pulling_it_away_stops_the_begging(world):
     assert r.role not in ("올려다봄", "조름") and not r.f.state.memory
 
 
-def test_food_on_a_window_is_looked_up_at(world):
+def test_thing_let_go_on_a_window_falls_into_the_bar(world):
+    """다른 창 제목 줄에 얹히지 않고 바 안으로 떨어진다."""
     r = world()
-    r.put("사과")
-    r.titles = (7, (OX, OY - 400, OX + 300, OY - 200))
-    r.lift("사과", OX + 100, OY - 400)
-    r.run(0.3)
-    r.drop()
-    r.until(lambda: r.role == "올려다봄", 8)
-    r.run(5)
-    assert r.role == "올려다봄" and abs(r.f.x - r.f.thing("사과").body.x) < 20
-    r.titles = None                              # 창을 닫으면 떨어지고, 주워 먹는다
-    r.until(lambda: r.role == "먹음", 12)
-
-
-def test_wings_fetch_from_high(world):
-    r = world()
-    r.dress("날개")
     r.put("책")
-    r.f.things.remove("책", fade=False)
-    r.put("사과")
-    r.titles = (7, (OX, OY - 300, OX + 300, OY - 200))
-    r.lift("사과", OX + 100, OY - 300)
+    r.titles = (7, (OX - 300, OY - 400, OX, OY - 200))
+    r.lift("책", OX - 200, OY - 400)
     r.run(0.3)
     r.drop()
-    r.until(lambda: r.f.up and r.f.y < OY - 200, 20)
-    r.until(lambda: r.f.run is None, 20)
-    assert r.f.y == FLOOR and r.f.thing("사과").mode in ("낢", "섬")
+    r.until(lambda: r.f.thing("책").mode == "섬", 2)
+    assert r.f.thing("책").body.y == FLOOR and abs(r.f.thing("책").body.x - (OX - 200)) < 2
 
 
-def test_umbrella_floats_down(world):
+def test_things_never_fly_above_the_bar_after_a_throw(world):
+    r = world()
+    r.put("책", OX - 100)
+    r.lift("책", OX - 150, OY + 40, sec=0.1)
+    tops = []
+    throw(r, "책", -900, -3000)
+    r.until(lambda: (tops.append(r.f.thing("책").body.box[1]), r.f.thing("책").mode == "섬")[1], 2)
+    assert all(a <= b + 0.01 for a, b in zip(tops, tops[1:]))        # 놓은 뒤로는 한 번도 안 솟는다
+
+
+@pytest.mark.parametrize("vx, vy", [(0, 0), (-60, 0)])
+def test_held_umbrella_stays_behind_when_dragged(world, vx, vy):
+    """쥔 물건은 바 옆이나 바 안에 두고 캐릭터만 끌려 가고, 놓으면 원래대로 돌아온다."""
     r = world()
     r.give("우산")
     r.until(lambda: r.f.state.held == "우산", 5)
     r.grab()
     r.haul(OX + 200, OY - 260)
-    assert r.f.state.held == "우산" and not r.f.thing("우산").hidden   # 쥔 채로 끌려 간다
+    assert r.f.state.held == "" and r.f.thing("우산").mode == "섬" and not r.f.thing("우산").hidden
+    r.modes.clear()
     r.let()
-    r.until(lambda: r.role == "쥐고 놂", 1)
-    y = r.f.y
-    r.run(1.0)
-    assert 40 < r.f.y - y < 160
-    r.until(lambda: r.f.y == FLOOR, 8)
     r.until(lambda: r.b.mode == "", 20)
+    assert "놀이" not in r.modes[:2]
 
 
-def test_wings_drift_when_thrown(world):
+def test_wings_do_not_drift_above_the_bar(world):
     r = world()
     r.dress("날개")
     r.grab()
@@ -669,8 +711,7 @@ def test_wings_drift_when_thrown(world):
         r.clock.t += 0.02
         r.b.drag(x - OX - 40 * i, y - OY - 10)
     r.let()
-    r.until(lambda: r.role == "뜸", 1)
-    r.until(lambda: r.role == "내려앉음", 12)
+    assert r.b.mode == "던짐" and r.f.run is None        # 원래 던지기
     r.until(lambda: r.b.mode == "", 20)
 
 
@@ -687,9 +728,9 @@ def test_bush_hides_and_tap_brings_out(world):
 
 def test_food_into_the_bush_brings_out(world):
     r = world()
-    r.put("덤불", OX + 80)
-    r.put("사과", OX + 160)
-    r.lift("사과", OX + 80, OY - 14)
+    r.put("덤불", OX - 200)
+    r.put("사과", OX - 100)
+    r.lift("사과", OX - 200, FLOOR - 6)
     r.run(0.6)
     r.drop()
     r.until(lambda: r.role == "숨음", 12)
@@ -697,7 +738,7 @@ def test_food_into_the_bush_brings_out(world):
     assert r.f.state.full == 1 and r.f.thing("사과") is None
 
 
-def rain(r, x=OX + 100):
+def rain(r, x=OX - 150):
     """구름을 흔들어 비구름으로 바꾸고 캐릭터 옆에 놓는다."""
     r.put("구름", x)
     t = r.lift("구름", x, OY - 90)
@@ -715,12 +756,13 @@ def rain(r, x=OX + 100):
 def test_rain_bare(world):
     r = world()
     rain(r)
-    r.until(lambda: r.role == "허겁지겁", 6)
+    r.until(lambda: r.role == "허겁지겁" and r.f.run.on, 6)
     r.run(0.5)
     assert r.f.state.rain and r.f.state.wet > 30
     cloud = r.f.thing("비구름")
     r.run(3)
-    assert cloud.mode == "뜸" and cloud.body.y < FLOOR - 40 and abs(cloud.body.x - r.f.x) < 60
+    assert cloud.mode == "뜸" and cloud.pane.geo[1] == OY and abs(cloud.body.x - r.f.x) < 60
+    assert not th.touch(cloud.body.box, r.f.who(), -9)          # 얼굴을 안 덮고 옆에 떠 있다
     r.until(lambda: not r.f.state.rain, 20)
     r.until(lambda: r.b.mode == "", 30)
     assert not r.f.things.names()
@@ -749,8 +791,8 @@ def test_rain_in_clothes(world, outfit, role):
 
 def test_rain_with_bush(world):
     r = world()
-    r.put("덤불", OX + 30)
-    rain(r, OX + 160)
+    r.put("덤불", OX - 300)
+    rain(r)
     r.until(lambda: r.role == "숨음", 15)
     r.until(lambda: r.role == "나옴", 25)
     assert not r.f.state.rain
@@ -758,8 +800,8 @@ def test_rain_with_bush(world):
 
 def test_umbrella_given_in_the_rain(world):
     r = world()
-    r.put("우산", OX + 40)
-    rain(r, OX + 160)
+    r.put("우산", OX - 300)
+    rain(r)
     r.until(lambda: r.role == "허겁지겁", 8)
     r.run(0.3)
     r.f.things._down(r.f.thing("우산"), r.f.thing("우산").body.x, FLOOR - 5)
@@ -774,8 +816,10 @@ def test_umbrella_given_in_the_rain(world):
 def test_who_stands_before_things_on_the_floor(world):
     """바닥의 물건은 얼굴을 안 가린다. 사용자가 들고 있는 물건은 그보다 앞이다."""
     r = world()
-    r.put("책", OX + 60)
-    r.give("사과")
+    r.go_out("물음표", OX - 100)
+    r.put("책", OX - 380)
+    r.put("사과", OX - 200)
+    r.f.start(cp.Act(cp.GIVE, "사과", cp.FLOOR))
     lifted = []
     top = r.b._carry.top
     real = top.lift
@@ -785,20 +829,16 @@ def test_who_stands_before_things_on_the_floor(world):
     r.until(lambda: r.role == "먹음" and r.f.run.on, 12)
     assert "몸" in lifted
     lifted.clear()
-    r.lift("책", OX + 60, OY - 60)
+    r.lift("책", OX - 380, OY - 60)
     r.f._to_front()
     assert lifted[-2:] == ["몸", "책"]
 
 
-def test_treat_by_the_closet_calls_it(world):
+def test_treat_beside_the_closet_end_does_not_call_it(world):
     r = world()
-    r.put("사과")
-    r.lift("사과", OX + 420, OY - 60)
-    r.run(0.4)
-    r.f.x = OX + 200
-    r.drop()
+    r.put("사과", OX - 60)
+    r.f.start(cp.Act(cp.GIVE, "사과", cp.FLOOR))
     r.until(lambda: r.role == "먹음" and r.f.run.on, 12)
-    assert r.f.things.closet_up()
     r.until(lambda: r.b.mode == "", 40)
     assert not r.f.things.closet_up()
 
@@ -806,10 +846,10 @@ def test_treat_by_the_closet_calls_it(world):
 @pytest.mark.parametrize("item, role", [("덤불", "숨음"), ("구름", "탐")])
 def test_mount_the_others(world, item, role):
     r = world()
-    r.put(item, OX + 60)
+    r.put(item, OX - 200)
     r.until(lambda: r.b.mode == "", 8)
     r.grab()
-    r.haul(OX + 60, FLOOR - 2)
+    r.haul(OX - 200, FLOOR - 2)
     r.let()
     r.until(lambda: r.role == role, 2)
     r.run(1)
@@ -867,9 +907,7 @@ def test_long_press_bare_is_as_before(world):
 def test_long_press_on_the_yard_undresses(world):
     r = world()
     r.dress("곰")
-    r.put("책", OX + 60)
-    r.give("책")
-    r.until(lambda: r.f.up and r.f.run is None and r.f.hop is None, 20)
+    r.go_out()
     r.press(1.1)
     assert r.f.state.outfit == "곰"
     r.until(lambda: r.role == "벗음", 0.4)
@@ -1118,10 +1156,10 @@ def test_wet_shakes_off(world):
 
 def test_sprout_grows_under_the_cloud(world):
     r = world()
-    r.put("새싹", OX + 60)
-    r.put("비구름", OX + 160)
+    r.put("새싹", OX - 300)
+    r.put("비구름", OX - 150)
     assert r.f.thing("비구름").mode == "뜸"
-    r.lift("비구름", OX + 60, OY - 50)
+    r.lift("비구름", OX - 300, OY - 50)
     r.run(0.6)
     r.drop()
     r.until(lambda: r.f.thing("꽃") is not None, 4)
@@ -1253,8 +1291,7 @@ def test_poke_tells_the_app(world):
     r = world()
     got = []
     r.b.on_poke = lambda: got.append(1)
-    r.give("책")
-    r.until(lambda: r.role == "쥐고 놂", 5)
+    r.go_out()
     r.tap()
     assert got == [1]
 
@@ -1270,13 +1307,13 @@ def test_anything_goes(world, monkeypatch, seed):
         names = [n for n in f.things.names() if n != f.state.held]
         if names and f.things.hand is None:
             n = dice.choice(names)
-            r.lift(n, OX + dice.uniform(-60, 460), OY - dice.uniform(0, 220), sec=dice.uniform(0.1, 0.6))
+            r.lift(n, OX + dice.uniform(-460, 460), OY - dice.uniform(-40, 220), sec=dice.uniform(0.1, 0.6))
 
     def haul():
         if b.mode in ("", "복귀", "놀이", "봄") and not f.gone and f.hop is None and b._dino_at is None:
             r.grab()
             if b._grabbed:
-                r.haul(OX + dice.uniform(-60, 460), OY - dice.uniform(-40, 260), sec=dice.uniform(0.08, 0.5))
+                r.haul(OX + dice.uniform(-460, 460), OY - dice.uniform(-40, 260), sec=dice.uniform(0.08, 0.5))
                 if dice.random() < 0.3:
                     x, y = b._held_at
                     for k in range(12):
@@ -1315,8 +1352,8 @@ def test_anything_goes(world, monkeypatch, seed):
             b.mode = "놀이"
 
     doing = [hand, hand, drop, drop, drop, haul, haul, tap, tap, title, away, closet, closet,
-             lambda: f.put(dice.choice(list(td.THINGS)), OX + dice.uniform(-60, 300)),
-             lambda: f.put(dice.choice(["사과", "구름", "비구름", "우산", "덤불"]), OX + dice.uniform(-60, 300)),
+             lambda: f.put(dice.choice(list(td.THINGS)), OX + dice.uniform(-420, 460)),
+             lambda: f.put(dice.choice(["사과", "구름", "비구름", "우산", "덤불"]), OX + dice.uniform(-420, 460)),
              lambda: b.set_mood(dice.choice(cp.MOODS)), b.celebrate,
              lambda: b.set_behind(dice.random() < 0.3)]
     for _ in range(220):
@@ -1340,7 +1377,7 @@ def test_plain_pack_is_untouched(tkroot, tmp_path, monkeypatch):
     root = str(tmp_path)
     for m in td.BODY:
         td.png(root, f"{m}/1.png")
-    r = Rig(tkroot, root, monkeypatch)
+    r = Rig(tkroot, root, monkeypatch, box=(200, 0, 450, H))
     assert r.f is None and r.b._reels is None
     random.seed(5)
     tops = lambda: [w for w in r.canvas.winfo_children() if isinstance(w, tk.Toplevel)]  # noqa: E731
@@ -1355,22 +1392,24 @@ def test_plain_pack_is_untouched(tkroot, tmp_path, monkeypatch):
 PLAIN_DRAW = 0.9750995631442353
 
 
-def test_picture_size_only_outside_the_bar(world, tmp_path):
-    """크기가 적힌 그림은 바 위에서만 바 높이를 넘고, 바 안으로 오면 바 높이로 돌아온다."""
+def test_picture_size_only_when_dragged_out(world, tmp_path):
+    """크기가 적힌 그림도 바 안과 바 옆에서는 바의 높이를 안 넘는다. 끌려 나갔을 때만 제 크기다."""
     d = td.data()
     d["그림"]["장면/책 읽기.png"] = {"크기": 1.5}
     td.write(str(tmp_path / "팩"), d)
     r = world()
     clip = r.f.play.clip("쥐고 놂", item="책")
     assert r.b._size(clip) == 1.0
-    r.b.clip = clip
-    r.b._refresh_frames()
-    assert r.b.frames[0][0].height() <= r.b.height
-    r.give("책")
-    r.until(lambda: r.role == "쥐고 놂", 6)
+    r.put("책")
+    r.f.start(cp.Act(cp.GIVE, "책", cp.FLOOR))
+    r.until(lambda: r.role == "쥐고 놂" and r.f.run.on, 12)
     r.run(0.2)
-    assert r.b._size(clip) == 1.5 and r.b._out_size()[1] == int(r.b.height * 1.5)
-    r.b._land()
+    assert r.f.up and r.b._size(clip) == 1.0 and r.b._out_size()[1] <= H
+    r.grab()
+    r.haul(OX - 200, OY - 200)
+    assert r.b._size(clip) == 1.5
+    r.let()
+    r.until(lambda: r.b.mode == "", 20)
     assert r.b.frames[0][0].height() <= r.b.height
 
 
@@ -1453,17 +1492,16 @@ def test_bitten_stage_is_there_after_restart(world):
     assert r.f is not None
 
 
-def test_bites_on_top_of_the_bar_and_on_the_way_home(world):
+def test_bites_beside_the_bar(world):
     td.bitten(world.root)
     r = world()
+    r.go_out()
+    r.f.put_held()
     r.dress("찐빵")
-    r.put("책")
-    r.lift("책")
     r.run(1)
     assert r.f.up
     bite(r)
     assert r.f.state.stage == "1" and r.f.up
-    r.drop()
 
 
 def slow_bite(r):
@@ -1505,9 +1543,9 @@ def test_drag_while_putting_on_lets_go_of_the_scene(world):
     assert r.f.state.stage == "1"
 
 
-@pytest.mark.parametrize("room, up", [(200, False), (50, True)])
-def test_wide_putting_on_does_not_cover_the_words(world, room, up):
-    """옷장 앞에서 펄럭이는 넓은 그림: 자리가 있으면 비켜 서고, 없으면 바 위에 올라가서 처음부터 튼다."""
+@pytest.mark.parametrize("room", [200, 40])
+def test_wide_putting_on_does_not_cover_the_numbers(world, room):
+    """옷장 앞에서 펄럭이는 넓은 그림: 바 안에서 틀고 왼쪽 숫자를 안 덮는다 (오른쪽 글자는 그림 위에 보인다)."""
     path = td.png(world.root, "차림/찐빵/장면/입음.png")
     td.Image.new("RGBA", (200, 100), (200, 90, 90, 255)).save(path)
     d = td.data()
@@ -1518,8 +1556,8 @@ def test_wide_putting_on_does_not_cover_the_words(world, room, up):
     r.b.word_left = lambda: r.b.x0 + room
     wear(r, "찐빵 옷")
     r.until(lambda: r.role == "입음" and r.f.run.on, 4)
-    assert r.f.up is up and r.f.run.t < 0.2
-    assert up or r.b.x <= r.f.look_x() + 0.01
+    assert not r.f.up and r.f.run.t < 0.2
+    assert r.b.x - r.b.w / 2 >= r.b.x0 - 0.01
     r.until(lambda: r.f.run is None, 10)
 
 
@@ -1532,45 +1570,23 @@ def big_hat(world, size=1.6):
     cp.pack._write_json(os.path.join(pack_dir, "움직임.json"), {"그림": {"1.png": {"크기": size}}})
 
 
-def test_big_hat_sticks_out_above_the_bar(world, tkroot):
+def test_big_hat_fits_in_the_bar(world):
+    """머리에 쓴 것이 큰 차림도 바 안에서는 바의 높이로 줄고, 끌려 나갔을 때만 제 크기다."""
     big_hat(world)
     r = world()
-    r.run(0.5)
-    assert r.b._brim is None                                     # 맨몸은 그대로
     r.dress("갓")
     r.b._play("서기", 3.0)
     r.run(0.2)
-    b, brim = r.b, r.b._brim
-    tall = b.frames[0][0].height()
-    assert tall == int(b.height * 1.6) and brim.top.state() == "normal"
-    x, y, w, h = brim.geo
-    assert y + h == OY and abs(x + w / 2 - (OX + b.x)) <= 1       # 바 윗변에 맞닿고 가운데가 같다
-    top = brim.canvas.coords(brim.image)[1]
-    assert abs((y + top) - (OY + b.y1 + b.y - tall)) <= 1         # 두 창의 그림이 이어진다
-    assert b.catch(b.x, b.y1 - tall + 4)                          # 바 위로 나온 데도 캐릭터다
-    r.f.behind = True                                             # 전체 화면
-    r.run(0.1)
-    assert brim.top.state() == "withdrawn"
-    r.f.behind = False
-    r.run(0.2)
-    assert brim.top.state() == "normal"
+    b = r.b
+    assert b.frames[0][0].height() <= b.height and not [
+        w for w in r.canvas.winfo_children() if isinstance(w, tk.Toplevel)]
     r.grab()
     r.haul(OX + 200, OY - 200)
-    assert brim.top.state() == "withdrawn"
     assert b._carry.h >= b._out_size()[1]                         # 떠 있는 창에서도 안 잘린다
     r.let()
     r.until(lambda: b.mode == "", 10)
     r.run(0.2)
-    assert brim.top.state() == "normal"
-
-
-def test_no_room_above_means_fits_in_the_bar(world):
-    big_hat(world)
-    r = world()
-    r.f.bar = lambda: ((OX, OY, OX + W, OY + H), (OX - 500, OY - 10, OX + 900, OY + 700))
-    r.dress("갓")
-    r.run(0.5)
-    assert r.b.frames[0][0].height() <= r.b.height + 1 and (r.b._brim is None or r.b._brim.top.state() == "withdrawn")
+    assert b.frames[0][0].height() <= b.height
 
 
 # ------------------------------------------------ 왼쪽 끝에 놓으면 물건이 차례로
@@ -1586,7 +1602,7 @@ def trial(world, on=True):
     return world()
 
 
-@pytest.mark.parametrize("x", [OX + 10, OX - 50, OX + 205])
+@pytest.mark.parametrize("x", [OX + 10, OX - 50, OX + 375])
 def test_left_end_brings_the_next_thing(world, x):
     r = trial(world)
     names = cp.in_turn(r.f.play)
@@ -1618,7 +1634,7 @@ def test_left_end_is_off_without_the_value(world):
 
 def test_middle_of_the_bar_is_as_before(world):
     r = trial(world)
-    left_drop(r, OX + 120)
+    left_drop(r, OX + 180)
     assert r.f.things.names() == [] and r.b.mode == "냠냠"
 
 
@@ -1627,7 +1643,7 @@ def test_closing_the_closet_sends_it_away(world):
     r = world()
     open_closet(r)
     c = r.f.things.closet
-    c.press_open(c.at_open[0] + c.board().width - 6, c.at_open[1] + 6)
+    c.press_open(c.at_open[0] + c.row.w - 6, c.at_open[1] + 6)
     r.until(lambda: not r.f.things.closet_up(), 2)
     r.until(lambda: r.b.mode == "", 1)
     assert not r.f.closet_on
@@ -1641,10 +1657,11 @@ def with_drawer(world):
     return world()
 
 
-def pull_drawer(r):
+def pull_drawer(r, i=1):
+    """[물건] 을 누른다."""
     c = r.f.things.closet
-    k = c.scale
-    c.press_open(c.at_open[0] + 1.2 * k, c.at_open[1] + 21.8 * k)
+    t = c.row.tabs[i]
+    c.press_open(c.at_open[0] + (t[0] + t[2]) / 2, c.at_open[1] + (t[1] + t[3]) / 2)
     return [o.name for o, *_ in c.goods]
 
 
@@ -1656,7 +1673,7 @@ def test_drawer_shows_everything_by_turns(world):
         got = pull_drawer(r)
         assert len(got) == 5
         seen += got
-        assert pull_drawer(r) == []                              # 다시 누르면 닫힌다
+        assert pull_drawer(r, 0) == [] and r.f.things.closet.slots   # [옷] 을 누르면 옷으로
     assert set(seen) == set(names) and seen[:len(names)] == names
 
 
@@ -1673,7 +1690,7 @@ def test_thing_from_the_drawer_can_be_given(world):
         r.f.things._move(x - 12 * i, y - 4 * i)
         r.run(DT)
     r.run(0.8)
-    assert r.f.things.held() == "사과" and r.f.up                    # 캐릭터가 마중 나온다
+    assert r.f.things.held() == "사과" and not r.f.up
     t = r.f.thing("사과")
     for _ in range(12):
         ax, ay = r.at()
@@ -1688,8 +1705,8 @@ def test_thing_from_the_drawer_can_be_given(world):
 
 def test_left_end_brings_one_even_onto_a_thing(world):
     r = trial(world)
-    r.put("책", x=OX + 215)
-    left_drop(r, OX + 215)
+    r.put("책", x=OX + 375)
+    left_drop(r, OX + 375)
     assert "사과" in r.f.things.names() and r.b.motion == "뛰기"
 
 

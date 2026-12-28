@@ -20,34 +20,35 @@ from PIL import Image  # noqa: E402
 from skins import things as th  # noqa: E402
 
 BOX = (0, 0, 1920, 1080)
-FIELD = th.field_of((1000, 1032, 1460, 1080), BOX)
+BAR = (1000, 1032, 1460, 1080)
+FIELD = th.field_of(BAR, BOX, nook=(1368, 1406), yard=(580, 992))
 DT = 0.04
 
 
 def go(b, field=FIELD, n=200):
-    """바닥에 설 때까지 걸린 초. 그동안 화면 위·옆으로 안 나간다."""
+    """바닥에 설 때까지 걸린 초. 그동안 바 윗변보다 위로는 안 솟는다 (그 위에서 놓았으면 내려오기만 한다)."""
+    top = min(b.box[1], field.top)
     for i in range(n):
         if th.step_body(b, DT, field.floor):
             return (i + 1) * DT
-        assert b.box[1] >= field.box[1] - 1 and field.box[0] <= b.x <= field.box[2]
+        assert b.box[1] >= top - 1
+        top = min(field.top, max(top, b.box[1]))
     raise AssertionError("안 멎음")
 
 
 # ---------------------------------------------------------------- 마당과 자리
-def test_floor_is_bar_top_or_bottom_when_bar_is_at_screen_top():
-    assert FIELD == (1032, 1000, 1460, BOX)
-    assert th.field_of((300, 0, 760, 48), BOX).floor == 48
-    left = (-1920, 100, 0, 1180)  # 왼쪽 모니터
-    f = th.field_of((-1950, 1132, -1490, 1180), left)
-    assert f.floor == 1132 and f.left == -1920 and f.right == -1490
+def test_floor_and_ceiling_are_the_bar():
+    assert (FIELD.floor, FIELD.top, FIELD.high) == (1080, 1032, 48)
+    assert th.field_of((300, 0, 760, 48), BOX).floor == 48          # 화면 맨 위에 붙은 바
+    f = th.field_of(BAR, BOX, nook=(1400, 1400), yard=None)          # 폭이 없는 자리는 없는 것
+    assert f.nook is None and f.yard is None
 
 
 def test_closet_end_is_kept_clear():
-    lo, hi = th.yard(FIELD, 30, 38)
-    assert hi + 15 + th.CLOSET_GAP <= th.closet_box(FIELD, 38, 44)[0]
-    assert th.yard(FIELD, 30) == (1015, 1445)
-    tiny = th.Field(0, 0, 40, BOX)
-    lo, hi = th.yard(tiny, 30, 38)
+    lo, hi = th.span(FIELD.yard, 30, 38)
+    assert hi + 15 + th.CLOSET_GAP <= th.closet_box(FIELD, 38)[0]
+    assert th.span(FIELD.yard, 30) == (595, 977)
+    lo, hi = th.span((0, 40), 30, 38)
     assert lo == hi
 
 
@@ -60,14 +61,14 @@ def test_clear_x():
 
 # ---------------------------------------------------------------- 몸
 @pytest.mark.parametrize("vx,vy", [(0, 0), (-3000, -900), (4000, -2000), (900, 300), (-4000, 4000), (0, -4000)])
-@pytest.mark.parametrize("y", [40, 700, 1060])  # 화면 위 · 가운데 · 바 안
+@pytest.mark.parametrize("y", [40, 700, 1070, 1200])  # 화면 위 · 가운데 · 바 안 · 바 아래
 def test_lands_where_and_when_it_was_told(vx, vy, y):
-    b = th.Body(1200, y, 24, 26)
-    sec = th.launch(b, FIELD, lambda x: th.clamp(x, 1015, 1380), vx, vy)
+    b = th.Body(800, y, 24, 26)
+    sec = th.launch(b, FIELD, lambda x: th.clamp(x, 595, 977), vx, vy)
     land = b.land
-    assert 1015 <= land <= 1380
+    assert 595 <= land <= 977
     assert go(b) == pytest.approx(sec, abs=2 * DT)
-    assert (b.x, b.y, b.vx, b.vy) == (land, 1032, 0, 0)
+    assert (b.x, b.y, b.vx, b.vy) == (land, 1080, 0, 0)
 
 
 def test_plain_drop_is_straight_down():
@@ -104,28 +105,18 @@ def test_near_and_over_head():
     assert not th.over_head((1100, 930, 1124, 956), who)
 
 
-def test_rack_and_pick():
-    slots = th.rack([(0.8, 32)] * 7, 218, 150)
-    assert len(slots) == 7
-    for i, s in enumerate(slots):
-        assert s[0] >= 0 and s[1] >= 0 and s[2] <= 218 and s[3] <= 150
-        assert all(not th.touch(s, o) for o in slots[i + 1:])
-        assert th.pick_slot(slots, (s[0] + s[2]) / 2, (s[1] + s[3]) / 2) == i
-    assert th.pick_slot(slots, 1, 1) is None
-    assert th.rack([(1.0, 32)], 218, 150, [(50, 90, 40)]) == [(30, 50, 70, 90)]
-    assert th.rack([], 218, 150) == []
-
-
-def test_open_box_stays_on_screen_and_off_the_character():
-    shut = th.closet_box(FIELD, 38, 44)
-    assert shut == (1422, 988, 1460, 1032)
-    assert th.open_box(shut, 218, 150, BOX) == (1422, 882, 1640, 1032)
-    edge = th.closet_box(th.field_of((1460, 1032, 1920, 1080), BOX), 38, 44)
-    who = (1840, 986, 1880, 1032)
-    box = th.open_box(edge, 218, 150, BOX, who)
-    assert box[2] == 1920 and box[3] <= who[1] and not th.touch(box, who)
-    top = th.closet_box(th.field_of((300, 0, 760, 48), BOX), 38, 44)
-    assert th.open_box(top, 218, 150, BOX)[1] == 0
+@pytest.mark.parametrize("cells, tabs, room", [(7, True, 412), (7, True, 245), (6, False, 400), (1, True, 412)])
+def test_open_closet_is_one_row_inside_the_bar(cells, tabs, room):
+    row = th.row_of(cells, tabs, 39, 48, room)
+    assert th.least(cells, tabs, 39) <= room and row.w <= room
+    boxes = [*row.tabs, *row.cells, row.door]
+    assert all(0 <= b[0] and 0 <= b[1] and b[2] <= row.w and b[3] <= 48 for b in boxes)
+    assert all(a[2] <= b[0] + 0.01 for a, b in zip(row.cells, row.cells[1:])) and row.cells[-1][2] <= row.door[0]
+    assert min(c[2] - c[0] for c in row.cells) >= th.CELL_MIN - 0.01
+    for size in ((52, 32), (14, 32), (30, 90)):
+        b = th.fit(size, row.cells[0])
+        assert row.cells[0][0] <= b[0] and b[2] <= row.cells[0][2] and b[1] >= row.cells[0][1]
+        assert (b[2] - b[0]) / (b[3] - b[1]) == pytest.approx(size[0] / size[1])
 
 
 # ---------------------------------------------------------------- 옷장 오르내림
@@ -172,16 +163,19 @@ class Rig:
 
     def __init__(self, root):
         self.canvas = tk.Canvas(root)
-        self.at = [-4400, -3000]
+        self.at = [-4400, -3000]        # 바의 왼쪽 위. 아랫변은 -2952
+        self.gap = (-420, -8)           # 바 옆 빈 자리 (바 왼쪽 끝에서)
+        self.word = 40                  # 바 안 빈 자리의 폭
         self.said, self.now = [], 0.0
-        self.who = (-4060, -3046, -4020, -3000)
+        self.who = (-4640, -2998, -4600, -2952)
         self.reply = None
         self.t = th.Things(self.canvas, self.field, self.act)
         self.t.pressed = lambda: True
 
     def field(self):
         x, y = self.at
-        return th.field_of((x, y, x + 460, y + 48), (-5000, -4000, -3000, -2900))
+        return th.field_of((x, y, x + 460, y + 48), (-5000, -4000, -3000, -2900), (x + 368, x + 368 + self.word),
+                           self.gap and (x + self.gap[0], x + self.gap[1]))
 
     def act(self, a):
         self.said.append(a)
@@ -192,11 +186,14 @@ class Rig:
         for _ in range(round(sec / DT)):
             self.now += DT
             self.t.tick(self.now, self.who)
+            for t in self.t.things:         # 손에 들었거나 떨어지는 중이 아니면 바의 높이 안
+                if t.mode in ("섬", "뜸", "쥠") and t.pane.top.state() != "withdrawn":
+                    assert self.at[1] <= t.pane.geo[1] and t.pane.geo[1] + t.pane.geo[3] <= self.at[1] + 48, t.name
 
     def kinds(self):
         return [a.kind for a in self.said]
 
-    def put(self, name="공", x=-4300):
+    def put(self, name="공", x=-4500):
         assert self.t.spawn(name, Image.new("RGBA", (30, 40), (200, 60, 60, 255)), 24, x)
         self.run(0.8)
         return self.t._get(name)
@@ -235,7 +232,59 @@ def rig(tkroot):
 def test_spawn_fades_in_and_says_once(rig):
     t = rig.put()
     assert t.pane.alpha == 1 and rig.kinds() == ["놓임"] and rig.said[0].item == "공"
-    assert t.body.y == -3000
+    assert t.body.y == -2952
+
+
+def test_inside_the_bar_first_then_beside_then_not_at_all(rig):
+    pic = Image.new("RGBA", (30, 40), "red")
+    assert rig.t.spawn("하나", pic, 24, -4500, inside=True) and rig.t._get("하나").zone == th.IN
+    assert rig.t.spawn("둘", pic, 24, -4500, inside=True) and rig.t._get("둘").zone == th.SIDE
+    assert rig.t.nook_right() == -4400 + 368 + 18
+    rig.t.close_all()
+    rig.gap = None                          # 작업표시줄이 꽉 찼다
+    assert rig.t.spawn("하나", pic, 24, -4500) and rig.t._get("하나").zone == th.IN
+    assert not rig.t.spawn("둘", pic, 24, -4500) and rig.t.names() == ["하나"]
+    rig.t.close_all()
+    rig.t.outside = lambda name: name == "덤불"     # 캐릭터가 들어가 노는 것은 바 안에 못 선다
+    assert not rig.t.spawn("덤불", pic, 24, -4500)
+    assert not rig.t.spawn("큰 것", Image.new("RGBA", (90, 40), "red"), 40, -4500)      # 글자를 덮는 폭
+    rig.t.outside = lambda _n: False
+    assert rig.t.spawn("키 큰 것", Image.new("RGBA", (10, 80), "red"), 90, -4500)
+    assert rig.t._get("키 큰 것").im.height == 48 - th.HEAD
+
+
+def test_thing_leaves_when_its_place_is_taken(rig):
+    t = rig.put()
+    n = rig.put("나", -4030)
+    assert (t.zone, n.zone) == (th.SIDE, th.IN)
+    rig.word = 4                            # 글자가 길어져 바 안 자리가 없어졌다: 바 옆으로
+    rig.run(1)
+    assert n.zone == th.SIDE and not th.touch(n.body.box, t.body.box)
+    rig.gap = None                          # 앱 아이콘이 늘었다: 거둔다
+    rig.run(1.5)
+    assert not rig.t.things
+
+
+def test_thing_on_the_words_goes_aside_without_crossing(rig):
+    """바 위 숫자에 내려놓은 물건은 그 자리에서 사라져 빈자리에 나타난다."""
+    t = rig.put()
+    rig.drag(t, -4300, -2960)
+    rig.drop()
+    seen = set()
+    for _ in range(40):
+        rig.run(DT)
+        seen.add(round(t.body.x))
+    assert len(seen) == 1 and t.mode == "섬" and rig.said[-1].kind == "놓임"
+
+
+def test_cloud_hangs_from_the_top_of_the_bar(rig):
+    t = rig.put("비구름")
+    rig.t.float_at("비구름")
+    assert t.mode == "뜸" and t.pane.geo[1] == -3000
+    rig.drag(t, -4600, -3200)
+    rig.drop()
+    rig.run(2)
+    assert t.mode == "뜸" and t.body.box[1] == -3000 and rig.said[-1].place == "공중"
 
 
 def test_bad_picture_makes_no_window(rig):
@@ -245,7 +294,7 @@ def test_bad_picture_makes_no_window(rig):
 
 def test_only_three_live(rig):
     for i in range(4):
-        rig.put(str(i), -4380 + i * 50)
+        rig.put(str(i), -4780 + i * 50)
     rig.run(1)
     assert rig.t.names() == ["1", "2", "3"] and len(rig.canvas.winfo_children()) == 3
 
@@ -253,7 +302,7 @@ def test_only_three_live(rig):
 def test_give_by_drag_then_engine_removes(rig):
     t = rig.put()
     rig.reply = lambda a: a.kind == "줌" and rig.t.remove(a.item)
-    rig.drag(t, -4040, -3010)
+    rig.drag(t, -4620, -2962)
     rig.drop()
     assert rig.kinds()[-1] == "줌"
     rig.run(1)
@@ -262,36 +311,36 @@ def test_give_by_drag_then_engine_removes(rig):
 
 def test_give_with_no_answer_just_falls(rig):
     t = rig.put()
-    rig.drag(t, -4040, -3020)
+    rig.drag(t, -4620, -2972)
     rig.drop()
     rig.run(3)
-    assert t.mode == "섬" and t.body.y == -3000
+    assert t.mode == "섬" and t.body.y == -2952
 
 
 def test_click_is_give(rig):
     t = rig.put()
-    rig.t._down(t, -4300, -3010)
-    rig.t._move(-4298, -3009)  # 손 떨림
+    rig.t._down(t, -4500, -2962)
+    rig.t._move(-4498, -2961)  # 손 떨림
     rig.drop()
     assert (rig.said[-1].kind, rig.said[-1].place) == ("줌", "바닥")
 
 
 def test_grab_is_told_at_once(rig):
     t = rig.put()
-    rig.t._down(t, -4300, -3010)
+    rig.t._down(t, -4500, -2962)
     assert rig.kinds() == ["놓임"]
-    rig.t._move(-4290, -3020)
+    rig.t._move(-4490, -2972)
     assert rig.kinds() == ["놓임", "잡음"]
-    rig.t._move(-4280, -3030)
+    rig.t._move(-4480, -2982)
     assert rig.kinds() == ["놓임", "잡음"]
 
 
 def test_throw_tells_where_to_run_then_that_it_landed(rig):
     t = rig.put()
-    rig.drag(t, -4600, -3300, sec=0.12, wait=0)
+    rig.drag(t, -4700, -3300, sec=0.12, wait=0)
     rig.drop()
     a = rig.said[-1]
-    assert a.kind == "던져짐" and a.vx < -1000 and a.land_in > 0.3
+    assert a.kind == "던져짐" and a.vx < -1000 and a.land_in > 0.2
     start = rig.now
     rig.run(3)
     b = rig.said[-1]
@@ -303,10 +352,10 @@ def test_throw_tells_where_to_run_then_that_it_landed(rig):
 def test_character_catches_a_throw(rig):
     """쫓아간 캐릭터가 나는 물건에 닿으면 받은 것. 한 번만 알린다."""
     t = rig.put()
-    rig.drag(t, -4250, -3300, sec=0.12, wait=0)
+    rig.drag(t, -4450, -3300, sec=0.12, wait=0)
     rig.drop()
     x = rig.said[-1].land_x
-    rig.who = (x - 20, -3046, x + 20, -3000)
+    rig.who = (x - 20, -2998, x + 20, -2952)
     rig.run(3)
     got = [a for a in rig.said if a.kind == "줌"]
     assert len(got) == 1 and got[0].thrown and got[0].x == pytest.approx(x, abs=60) and t.mode == "섬"
@@ -314,7 +363,7 @@ def test_character_catches_a_throw(rig):
 
 def test_throwing_away_from_the_character_is_not_a_catch(rig):
     t = rig.put()
-    rig.drag(t, -4040, -3030, wait=0.3)
+    rig.drag(t, -4620, -2982, wait=0.3)
     x, y = t.body.x, t.body.y - 8
     for i in range(1, 4):  # 캐릭터 몸에서 왼쪽으로 휙
         rig.run(DT)
@@ -326,19 +375,19 @@ def test_throwing_away_from_the_character_is_not_a_catch(rig):
 
 def test_over_head_once_per_hold(rig):
     t = rig.put()
-    rig.drag(t, -4040, -3070, wait=2)
+    rig.drag(t, -4620, -3022, wait=2)
     assert rig.kinds().count("머리 위에 듦") == 1
     assert rig.t.held() == "공"
     rig.t._move(-4300, -3100)
     rig.run(0.2)
-    rig.t._move(-4040, -3080)
+    rig.t._move(-4620, -3032)
     rig.run(1)
     assert rig.kinds().count("머리 위에 듦") == 2
 
 
 def test_shake(rig):
     t = rig.put()
-    rig.t._down(t, -4300, -3010)
+    rig.t._down(t, -4500, -2962)
     for i in range(80):
         rig.run(DT)
         rig.t._move(-4300 + (70 if i // 3 % 2 else -70), -3200)
@@ -346,40 +395,35 @@ def test_shake(rig):
 
 
 def test_thing_on_thing_then_stands_beside(rig):
-    a, b = rig.put("공", -4350), rig.put("잎", -4250)
-    rig.drag(a, b.body.x + 3, -3004)
+    a, b = rig.put("공", -4550), rig.put("잎", -4450)
+    rig.drag(a, b.body.x + 3, -2956)
     rig.drop()
     assert (rig.said[-1].kind, rig.said[-1].item, rig.said[-1].other) == ("물건끼리", "공", "잎")
     rig.run(3)
     assert a.mode == "섬" and not th.touch(a.body.box, b.body.box)
 
 
-def test_perch_and_fall_when_window_goes(rig, monkeypatch):
-    rect = (-4500, -3400, -4100, -3100)
-    wins = [(7, rect)]
-    monkeypatch.setattr(th.wins, "rect_of", lambda h: dict(wins).get(h))
-    monkeypatch.setattr(th.wins, "title_bar_at", lambda x, y: th.wins.pick(wins, x, y))
+def test_other_windows_are_not_a_shelf(rig, monkeypatch):
+    """다른 창 제목 줄에 놓아도 얹히지 않고 바 안까지 떨어진다."""
+    monkeypatch.setattr(th.wins, "title_bar_at", lambda x, y: (7, (-4700, -3400, -4300, -3100)))
     t = rig.put()
-    rig.drag(t, -4300, -3390)
+    rig.drag(t, -4500, -3390)
     rig.drop()
-    assert rig.said[-1].kind == "높이 있음" and t.mode == "얹힘" and t.body.y == -3399
-    rig.run(1)
-    assert t.mode == "얹힘"
-    wins.clear()
-    rig.run(3)
-    assert t.mode == "섬" and rig.said[-1].kind == "놓임"
+    rig.run(2)
+    assert t.mode == "섬" and t.body.y == -2952 and rig.said[-1].kind == "놓임"
 
 
 def test_things_follow_the_bar(rig):
-    t = rig.put()
+    t, side = rig.put(x=-4030), rig.put("나")
     rig.at = [-4350, -3100]
     rig.run(DT)
-    assert (t.body.x, t.body.y) == (-4250, -3100)
+    assert (t.body.x, t.body.y) == (-4350 + 368 + 9, -3052)
+    assert side.body.y == -3052
 
 
 def test_lost_release_puts_it_down(rig):
     t = rig.put()
-    rig.drag(t, -4200, -3200)
+    rig.drag(t, -4500, -3200)
     rig.t.pressed = lambda: False
     rig.run(3)
     assert rig.t.hand is None and t.mode == "섬"
@@ -389,10 +433,12 @@ def test_swap_pin_hide_put_back(rig):
     t = rig.put()
     assert rig.t.swap("공", Image.new("RGBA", (10, 10), "red"), 30, "꽃")
     assert rig.t.names() == ["꽃"] and t.body.h == 30
-    rig.t.pin("꽃", -4040, -3060)
+    rig.t.pin("꽃", -4540, -2960)
     rig.run(0.5)
-    assert (t.body.x, t.body.y) == (-4040, -3060)
-    rig.t._down(t, -4040, -3065)
+    assert (t.body.x, t.body.y) == (-4540, -2960)
+    rig.t.pin("꽃", -4540, -3060)            # 손에 쥐어도 바 윗변을 안 넘는다
+    assert t.body.box[1] == -3000
+    rig.t._down(t, -4540, -2965)
     assert rig.t.hand is None  # 엔진이 쥔 것은 안 잡힌다
     rig.t.hide("꽃")
     assert t.pane.top.state() == "withdrawn"
@@ -403,7 +449,7 @@ def test_swap_pin_hide_put_back(rig):
 
 def test_under(rig):
     rig.put()
-    assert rig.t.under((-4320, -3046, -4280, -3000)) == "공"
+    assert rig.t.under((-4520, -2998, -4480, -2952)) == "공"
     assert rig.t.under(rig.who) == ""
 
 
@@ -438,8 +484,7 @@ def test_closet_shuts_from_the_door_or_the_mark_and_leaves(rig):
     for spot in ("표시", "문"):
         open_closet(rig)
         c = rig.t.closet
-        w, h = c.board().size
-        x, y = (w - 8, 8) if spot == "표시" else (3, h - 3)
+        x, y = (c.row.w - 8, 8) if spot == "표시" else (c.row.door[0] + 5, 40)
         assert c.at(c.at_open[0] + x, c.at_open[1] + y) == ("닫기", 0)
         c.press_open(c.at_open[0] + x, c.at_open[1] + y)
         assert not c.state.open and c.shut_pane.top.state() == "normal"
@@ -449,10 +494,26 @@ def test_closet_shuts_from_the_door_or_the_mark_and_leaves(rig):
         assert not c.state.on and c.state.p == 0 and rig.said[-1].kind == "옷장 들어감"
 
 
+def test_closet_stays_inside_the_bar_and_leaves_without_room(rig):
+    rig.t.wardrobe(True, CLOTHES)
+    for _ in range(20):
+        rig.run(DT)
+        g = rig.t.closet.shut_pane.geo
+        assert -3000 <= g[1] and g[1] + g[3] == -2952 and g[0] + g[2] == -4408      # 바 바로 옆에서 솟는다
+    rig.t.closet.press_shut(0, 0)
+    rig.run(DT)
+    g = rig.t.closet.open_pane.geo
+    assert g[1] == -3000 and g[3] == 48 and g[0] + g[2] == -4408
+    rig.gap = (-60, -8)
+    rig.run(DT)
+    assert not rig.t.closet_up() and rig.said[-1].kind == "옷장 들어감"
+    assert rig.t.closet.open_pane.top.state() == "withdrawn"
+
+
 def test_shut_closet_opens_again_if_pressed_soon(rig):
     open_closet(rig)
     c = rig.t.closet
-    c.press_open(c.at_open[0] + 3, c.at_open[1] + 3)
+    c.press_open(c.at_open[0] + c.row.w - 6, c.at_open[1] + 6)
     rig.run(0.4)
     c.press_shut(0, 0)
     rig.run(3)
@@ -471,58 +532,66 @@ def test_looking_around_keeps_the_closet_open(rig):
     assert not c.state.on
 
 
-def drawer_closet(rig, tmp_path, stock):
-    """서랍 있는 옷장: 100×80 장, 아래 14px 가 서랍, 칸 둘."""
-    path = str(tmp_path / "서랍.png")
-    Image.new("RGBA", (100, 80), "#aa7755").save(path)
-    rig.t.closet_art(Image.new("RGBA", (30, 40), "#aa7755"), Image.new("RGBA", (100, 80), "#cc9977"), 44, 80,
-                     {"그림": path, "누르는 곳": (10, 66, 80, 14), "칸": ((30, 74, 16), (70, 74, 16))}, stock)
+def drawer_closet(rig, stock):
+    """[옷] · [물건] 이 있는 옷장, 칸 둘."""
+    rig.t.closet_art(Image.new("RGBA", (30, 40), "#aa7755"), 44, 2, stock)
     rig.t.wardrobe(True, CLOTHES[:1])
     rig.run(0.6)
     rig.t.closet.press_shut(0, 0)
     return rig.t.closet
 
 
+def tab(c, i):
+    """[옷](0) · [물건](1) 단추의 가운데 (화면)."""
+    t = c.row.tabs[i]
+    return c.at_open[0] + (t[0] + t[2]) / 2, c.at_open[1] + (t[1] + t[3]) / 2
+
+
+def good(c, i):
+    s = c.goods[i][2]
+    return c.at_open[0] + (s[0] + s[2]) / 2, c.at_open[1] + (s[1] + s[3]) / 2
+
+
 def goods(*names):
     return [th.Outfit(n, Image.new("RGBA", (20, 20), "red"), 24) for n in names]
 
 
-def test_drawer_pulls_out_things_and_shuts(rig, tmp_path):
+def test_drawer_pulls_out_things_and_goes_back_to_clothes(rig):
     piles = [goods("공", "꽃"), goods("책", "잎")]
-    c = drawer_closet(rig, tmp_path, lambda: piles.pop(0))
-    x0, y0 = c.at_open[:2]
-    assert c.at(x0 + 50, y0 + 72) == ("서랍", 0) and not c.goods
-    c.press_open(x0 + 50, y0 + 72)
-    assert c.pulled and [o.name for o, *_ in c.goods] == ["공", "꽃"]
-    assert c.at(x0 + 30, y0 + 70) == ("물건", 0)
-    c.press_open(x0 + 30, y0 + 70)                 # 집어 끌어낸다
-    rig.t._move(x0 - 20, y0 + 20)
+    c = drawer_closet(rig, lambda: piles.pop(0))
+    assert c.at(*tab(c, 1)) == ("단추", 1) and not c.goods and len(c.slots) == 1
+    c.press_open(*tab(c, 1))
+    assert c.pulled and [o.name for o, *_ in c.goods] == ["공", "꽃"] and not c.slots
+    x, y = good(c, 0)
+    assert c.at(x, y) == ("물건", 0)
+    c.press_open(x, y)                             # 집어 끌어낸다
+    rig.t._move(x - 30, y - 60)
     assert rig.t.held() == "공" and rig.t._get("공").source == "" and rig.t._get("공").im.height == 24
     assert rig.said[-1].kind == "잡음" and [o.name for o, *_ in c.goods] == ["꽃"]
     rig.run(0.3)
     rig.t._up(0, 0)
-    rig.run(1)
+    rig.run(1.5)
     assert rig.t._get("공").mode == "섬"
-    x0, y0 = c.at_open[:2]
-    c.press_open(x0 + 70, y0 + 70)                 # 그냥 누르면 밖으로 튀어나와 선다
+    c.press_open(*good(c, 0))                      # 그냥 누르면 밖에 선다
     rig.t._up(0, 0)
-    rig.run(1)
-    assert rig.t._get("꽃").mode == "섬" and rig.said[-1].kind == "놓임" and not c.goods
+    rig.run(1.5)
+    t = rig.t._get("꽃")
+    assert t.mode == "섬" and rig.said[-1].kind == "놓임" and not c.goods
+    assert t.body.box[2] <= c.at_open[0]           # 펼친 줄에 안 가린다
     assert sorted(rig.t.names()) == ["공", "꽃"]
-    c.press_open(x0 + 50, y0 + 74)                 # 빈 데를 누르면 서랍만 닫힌다
-    assert not c.pulled and c.state.open
-    c.press_open(x0 + 50, y0 + 72)
+    c.press_open(*tab(c, 1))                       # 다시 누르면 다음 물건들
     assert [o.name for o, *_ in c.goods] == ["책", "잎"]
+    c.press_open(*tab(c, 0))
+    assert not c.pulled and c.state.open and len(c.slots) == 1
 
 
-def test_things_from_the_drawer_push_out_the_oldest(rig, tmp_path):
-    c = drawer_closet(rig, tmp_path, lambda: goods("책"))
+def test_things_from_the_drawer_push_out_the_oldest(rig):
+    c = drawer_closet(rig, lambda: goods("책"))
     for i, n in enumerate(("하나", "둘", "셋")):
-        rig.t.spawn(n, Image.new("RGBA", (12, 12), "blue"), 12, -4360 + i * 40)
+        rig.t.spawn(n, Image.new("RGBA", (12, 12), "blue"), 12, -4760 + i * 40)
         rig.run(0.8)
-    x0, y0 = c.at_open[:2]
-    c.press_open(x0 + 50, y0 + 72)
-    c.press_open(x0 + 30, y0 + 70)
+    c.press_open(*tab(c, 1))
+    c.press_open(*good(c, 0))
     rig.t._up(0, 0)
     assert sorted(rig.t.names()) == ["둘", "셋", "책"]
 
@@ -538,7 +607,7 @@ def pull(rig, i, x, y):
 
 def test_outfit_dragged_to_character(rig):
     open_closet(rig)
-    pull(rig, 1, -4040, -3020)
+    pull(rig, 1, -4620, -2972)
     assert rig.t.held() == "나" and rig.t.names() == []
     rig.reply = lambda a: a.kind == "줌" and (rig.t.remove(a.item, fade=False), rig.t.wardrobe(True, CLOTHES, a.item))
     rig.drop()
@@ -563,13 +632,13 @@ def test_closet_goes_by_itself_and_says(rig):
     assert not rig.t.closet_up() and rig.t.closet.shut_pane.top.state() == "withdrawn"
 
 
-@pytest.mark.parametrize("n", [1, 3, 4, 7, 8])
+@pytest.mark.parametrize("n", [1, 4, 8])
 def test_plain_closet_fits_its_clothes(rig, n):
     rig.t.wardrobe(True, [th.Outfit(str(i), Image.new("RGBA", (30, 40), "red")) for i in range(n)])
+    rig.run(0.6)
     c = rig.t.closet
-    w, h = c.open_im.size
-    assert len(c.slots) == n and h == (66 if n <= 4 else 112)
-    assert all(s[0] >= 8 and s[1] >= 8 and s[2] <= w - 8 and s[3] <= h - 8 for s in c.slots)
+    c.press_shut(0, 0)
+    assert len(c.slots) == n and all(s[0] >= 4 and s[1] >= 4 and s[2] <= c.row.door[0] and s[3] <= 46 for s in c.slots)
 
 
 def test_closet_asked_before_the_first_tick_still_rises(rig):
@@ -581,24 +650,24 @@ def test_closet_asked_before_the_first_tick_still_rises(rig):
 
 def test_thing_near_the_end_is_pushed_left_of_the_closet(rig):
     rig.t.closet_art()
-    t = rig.put(x=-3950)
-    assert t.body.box[2] + th.CLOSET_GAP <= th.closet_box(rig.field(), 38, 44)[0]
+    t = rig.put(x=-4420)
+    assert t.body.box[2] + th.CLOSET_GAP <= th.closet_box(rig.field(), 38)[0]
 
 
 def test_things_do_not_pile_up_when_the_closet_takes_its_place(rig):
-    three = [rig.put(n, -3950 - i * 30) for i, n in enumerate("가나다")]
+    three = [rig.put(n, -4420 - i * 30) for i, n in enumerate("가나다")]
     rig.t.closet_art()
     rig.run(0.2)
     boxes = sorted(t.body.box for t in three)
     assert all(a[2] <= b[0] + 2 for a, b in zip(boxes, boxes[1:]))
-    assert boxes[-1][2] + th.CLOSET_GAP <= -3940 - 38
+    assert boxes[-1][2] + th.CLOSET_GAP <= -4408 - 38
 
 
 def test_toy_engine_runs_whole_round(tkroot):
     """혼자 띄워 보는 가짜 엔진: 옷을 끌어다 입히고 벗기고, 공을 준다."""
     now = [100.0]
     top = tk.Toplevel(tkroot)
-    toy = th.Toy(top, at=(-5000, -3000), box=(-6000, -4000, -3000, -2952))
+    toy = th.Toy(top, at=(-5000, -3000), box=(-6000, -4000, -3000, -2900))
     toy.things.pressed = lambda: True
 
     def run(sec):
@@ -607,7 +676,7 @@ def test_toy_engine_runs_whole_round(tkroot):
             toy.tick(now[0])
 
     top.update()
-    toy.things.spawn("공", th._sample("공"), 26, -4900)
+    toy.things.spawn("공", th._sample("공"), 26, -5200)
     toy.things.wardrobe(True, toy.clothes)
     run(1)
     c = toy.things.closet
@@ -637,7 +706,7 @@ def test_engine_may_close_all_inside_act(rig):
     open_closet(rig)
     rig.reply = lambda a: rig.t.close_all()
     t = rig.t._get("공")
-    rig.t._down(t, -4300, -3010)
+    rig.t._down(t, -4500, -2962)
     rig.drop()
     rig.run(1)
     assert not rig.t.things and not rig.canvas.winfo_children() and not rig.t.closet_up()

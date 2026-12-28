@@ -82,7 +82,9 @@ class Carry:
         self.top.configure(bg=KEY)
         self.canvas = tk.Canvas(self.top, width=self.w, height=self.h, bg=KEY,
                                 highlightthickness=0, bd=0)
-        self.canvas.pack()
+        self.canvas.place(x=0, y=0)
+        self.band: tuple[float, float] | None = None    # (위, 아래): 창이 이 높이를 안 넘는다. 넘친 그림은 잘린다
+        self.geo: tuple | None = None       # 지금 창 네모 (x, y, 폭, 높이)
         self.shown = False
         self._grip = None
         self.pad: tk.Toplevel | None = None  # 잡기 창 (`cover`)
@@ -103,7 +105,14 @@ class Carry:
             return
         x, y = round(sx - self.ax), round(sy - self.ay)
         try:
-            self.top.geometry(f"{self.w}x{self.h}+{x}+{y}")
+            up, high = 0, self.h
+            if self.band is not None:
+                up = min(self.h, max(0, round(self.band[0]) - y))
+                high = min(self.h, round(self.band[1]) - y) - up
+                y = min(y + up, round(self.band[1]) - 1)
+            self.canvas.place(x=0, y=-up if high > 0 else -self.h - 9)
+            self.geo = x, y, self.w, max(1, high)
+            self.top.geometry(f"{self.w}x{max(1, high)}+{x}+{y}")
             if not self.shown:
                 self.shown = True
                 self.top.deiconify()
@@ -124,6 +133,9 @@ class Carry:
         """잡기 창을 화면 네모 `box`(left, top, right, bottom) 에 덮는다. None 이면 걷는다.
         ★ 투명색으로 뚫린 곳은 누름이 뒤 창으로 빠진다. 그래서 캐릭터 둘레만 덮는 거의 안 보이는 창
         (알파 `PAD_ALPHA`, 0 이 아니라 누름을 받는다)을 따로 얹어 넉넉하게 잡히게 한다."""
+        if box is not None and self.band is not None:
+            box = box[0], max(box[1], self.band[0]), box[2], min(box[3], self.band[1])
+            box = box if box[3] - box[1] >= 1 else None
         box = None if box is None else tuple(round(v) for v in box)
         if box == self.pad_box:
             return

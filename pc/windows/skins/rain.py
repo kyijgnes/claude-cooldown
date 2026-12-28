@@ -1,8 +1,9 @@
 """
-바 위에 내리는 비: 팩의 빗줄기 · 튀는 물방울 · 웅덩이 그림(`놀이.json` 의 「비」)을 창 하나에 그린다.
+바 옆 빈 자리에 내리는 비: 팩의 빗줄기 · 튀는 물방울 · 웅덩이 그림(`놀이.json` 의 「비」)을 창 하나에 그린다.
 
 - 비가 올 때마다 빗줄기와 웅덩이를 하나씩 고른다(지난번과 다르게). 목록에서 줄을 빼면 그 모양은 안 나온다.
-- 창은 마당에 붙어 있고 캐릭터 뒤에 선다. 캐릭터가 움직이면 구름 아래로 퍼지는 자리(가리개 모양)만 따라가서
+- ★ 바의 높이를 안 넘는다: 빗줄기 그림은 아랫부분만 보인다.
+- 창은 빈 자리에 붙어 있고 캐릭터 뒤에 선다. 캐릭터가 움직이면 구름 아래로 퍼지는 자리(가리개 모양)만 따라가서
   빗줄기가 끌려 보이지 않는다. 웅덩이는 비가 시작된 자리에 남아 조금씩 커지고, 비가 그치면 옅어진다.
 - ★ 누름은 통과한다: 빗줄기가 캐릭터나 뒤 창을 누르는 것을 막지 않는다.
 - 비가 오지 않으면 창도 그림도 없다.
@@ -20,9 +21,9 @@ from . import carry
 from . import things as th
 
 TOP, LOW = 17, 42           # 구름 바로 아래와 바닥에서 비가 내리는 폭의 절반
+LEAN = 40                   # 구름이 캐릭터 옆으로 비켜 있는 한도
 ALPHA = 80                  # 가는 빗줄기가 끊기지 않게 낮게 자른다
 FRAMES = 12                 # 한 그림에서 쓰는 장면 수의 한도
-SIDE = 60                   # 마당 양 끝 밖으로 이만큼 더
 POOL_LATE, POOL_GROW, POOL_DRY = 1.5, 6.0, 4.0     # 웅덩이: 늦게 생김 · 커짐 · 마름 (초)
 POOL_SIZES = (0.35, 0.5, 0.65, 0.8, 0.9)
 
@@ -110,7 +111,7 @@ class Rain:
             self.close()
             return False
         try:
-            self._show(field, lines[0][0].height() if lines else 0, under)
+            self._show(field, under)
             self._draw(rows, look, lines, field, x, head, cloud, cover)
             self.top.attributes("-alpha", 1.0 if raining else max(0.01, round(1 - self.dry / POOL_DRY, 2)))
         except tk.TclError:
@@ -118,7 +119,7 @@ class Rain:
             return False
         return raining
 
-    def _show(self, field, high: int, under) -> None:
+    def _show(self, field, under) -> None:
         new = self.top is None
         if new:
             self.top = tk.Toplevel(self.master)
@@ -129,9 +130,8 @@ class Rain:
             self.canvas = tk.Canvas(self.top, bg=carry.KEY, highlightthickness=0, bd=0)
             self.canvas.pack(fill="both", expand=True)
             self.ids = {}
-        left, wide = round(field.left - SIDE), round(field.right - field.left + 2 * SIDE)
-        high = max(high, self.geo[3] if self.geo else 0, 24)
-        geo = left, round(field.floor) - high, wide, high
+        left, wide, high = round(field.yard[0]), round(field.yard[1] - field.yard[0]), round(field.high)
+        geo = left, round(field.top), wide, high
         if geo != self.geo:
             self.geo = geo
             self.top.geometry(f"{wide}x{high}+{geo[0]}+{geo[1]}")
@@ -151,7 +151,7 @@ class Rain:
         self._tiles("비", lines, wide, high)
         self._tiles("튐", drops or [], wide, high)
         x, cloud, head = x - left, cloud - left, max(0.0, head - top)
-        cloud = th.clamp(cloud, x - TOP, x + TOP)       # 구름은 조금 늦게 따라온다
+        cloud = th.clamp(cloud, x - LEAN, x + LEAN)     # 구름은 조금 늦게 따라온다
         self._shape("가림", (0, 0, wide, 0, wide, high, x + LOW, high, cloud + TOP, head, cloud - TOP, head,
                            x - LOW, high, 0, high) if lines else None)
         self._shape("우산", (cover[0] - left, cover[1] - top, cover[2] - left, cover[1] - top,
