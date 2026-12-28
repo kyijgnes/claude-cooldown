@@ -307,9 +307,12 @@ class PlayStage(
         stroll()
         tidy()
         if (hold) act(dt)
-        else if (out && names().isEmpty()) {
-            idle += dt
-            if (idle >= PlayWords.Tune.PLAY_LEAVE) out = false
+        else {
+            if (waiting == null && mascot.playFree()) shove(mascot.playHome, dt)     // 손에서 놓여 혼자 걸어 돌아올 때도
+            if (out && names().isEmpty()) {
+                idle += dt
+                if (idle >= PlayWords.Tune.PLAY_LEAVE) out = false
+            }
         }
         inHand()
         if (hold) mascot.playAt(x, y)
@@ -704,7 +707,7 @@ class PlayStage(
             val gap = (bodyW + t.body.w) / 2
             if (abs(t.body.x - home) >= gap - PX) continue
             val rows = stoods(t) + Yard.Stood(home, bodyW)
-            val side = if (t.body.x < x) -1 else 1
+            val side = if (t.body.x < foot.first) -1 else 1
             val to = Yard.clearX(home + side * gap, t.body.w, yard(t.body.w), rows)
             if (abs(to - home) < gap - PX) continue    // 밀 자리가 없다
             val step = Yard.HURRY * dt

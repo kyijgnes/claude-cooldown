@@ -427,6 +427,29 @@ class PlayStageTest {
         }
     }
 
+    /** 캐릭터를 들어 옮겼다 놓으면 무대가 아니라 캐릭터가 혼자 걸어 돌아온다. 그때도 안 가린다. */
+    @Test
+    fun `들려 갔다 혼자 돌아온 캐릭터도 물건을 안 가린다`() {
+        for (at in listOf(-4f, 0f, 4f)) for (to in listOf(-22f, 22f)) {
+            clean()
+            val r = Rig()
+            r.place("돌", -25f)
+            r.carry("돌", at, -20f)
+            r.drop(at, -20f)
+            r.until("보고 나서 비켜 섰다", 8.0) { r.look.hold && r.look.act.isEmpty() && abs(r.look.x - r.look.things.getValue("돌").cx) > 8f }
+            val x0 = r.look.x
+            r.down(x0, r.look.y - 6f)                          // 휙 던진다: 장면이 안 받고 캐릭터가 날아간다
+            for (i in 1..6) { r.frame(); r.move(x0 + (to - x0) * i / 6, -2f - 3f * i) }
+            r.up(to, -20f)
+            r.sec(1.0)
+            assertFalse("혼자 걸어온다", r.look.hold)
+            r.rest()
+            r.sec(12.0)
+            val box = r.look.things["돌"] ?: continue
+            assertTrue("$at $to: 가려진다 ${r.text()}", abs(box.cx - r.look.x) >= (13f + box.w) / 2 - 0.6f)
+        }
+    }
+
     /** 톡 하나로 되는 놀이 전부. 「화면」과 「홈」이 같다. */
     @Test
     fun `성질마다 톡으로 준 장면이 나온다`() {
