@@ -75,6 +75,7 @@ class Hands:
         self.sim = self.hand_was = None     # 인형이 마지막으로 셈한 때 · 그때의 손
         self.foot = None                    # 앞 틱의 발 자리
         self.plan = self.plan_key = None
+        self.wide = (0.0, 0.0)
         self.drawn = (-99.0, "", ())       # 마지막으로 새로 그린 (때, 얼굴, (보는 쪽, 몸 칸))
         if self.pup is not None:
             if inline:
@@ -189,8 +190,19 @@ class Hands:
             im, low = cp.draw(self.f.model, self.plan, s, b.height * (b.drag_k() if out else 1.0), self._cells()[out])
             if b._halo:
                 im = pack.halo(im)
+            l, _, r, _ = im.getbbox() or (0, 0, im.width, 0)
+            self.wide = im.width / 2 - l, r - im.width / 2      # 발에서 왼쪽·오른쪽으로 칠해진 만큼
             self.bent = (key, (ImageTk.PhotoImage(carry.solid(im) if out else im, master=b.c), 0, low))
-        return self.bent[1]
+        img, _, low = self.bent[1]
+        return img, 0 if out else self._aside(), low
+
+    def _aside(self) -> int:
+        """바 안에서 뻗은 꼬리가 막대나 글자를 덮지 않게 비켜 설 px. 제 자리 밖을 지나는 중이면 0."""
+        b = self.b
+        lo, hi = b.x0, b.reach()
+        if not lo <= b.x <= hi or sum(self.wide) > hi - lo:
+            return 0
+        return round(max(0.0, lo - (b.x - self.wide[0])) or min(0.0, hi - (b.x + self.wide[1])))
 
     def off(self) -> bool:
         """차림을 입었거나 몸이 달라진 동안은 세부 그림(맨몸)을 안 쓴다."""
@@ -261,6 +273,9 @@ class Hands:
         if self.shot is None or clip.key != self.shot.next:
             self.shot = self.found.get(clip.key)
         self.shot_at, self.flash_end = now, 0.0
+        if self.pup is not None and self.b._carry is None and self.pup.v["옆"].v:
+            self.b.x += self.pup.v["옆"].v * self.sign() * self.scale()     # 비켜 선 자리에 그대로 있는다
+            self.pup.v["옆"].v = self.pup.v["옆"].s = 0.0
         if clip.key in self.f.poses:
             self.pup.begin(self.f.poses[clip.key])
             self.plan = None
@@ -353,6 +368,7 @@ class Hands:
         """발에서 옆으로 `dx`(화면), 위로 `up` 떨어진 곳이 몸의 어디인가."""
         if self.doll:
             s = self.scale(k)
+            dx -= 0 if self.b._carry is not None else self._aside()
             return self.pup.touch(dx / s, -up / s, self.sign(), self.f.places, self._cells()[self.b._carry is not None])
         w, h, mid = self.board(k)
         key = self.b.clip.key if self.b.clip else ""

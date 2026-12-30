@@ -232,6 +232,7 @@ class Fine:
                 self.shots[when] = got
         sway = conf.get("흔들림", {})
         self.tilt, self.stretch = sway.get("기울기", TILT), sway.get("늘어남", STRETCH)
+        self.last: dict = {}        # 순간 → 마지막으로 튼 자세
         self.shape: dict = {}       # 그림 이름 → (판 폭, 판 높이, 몸 가운데): 읽을 때 적어 둔다
 
     def __bool__(self) -> bool:
@@ -252,6 +253,10 @@ class Fine:
             if shot.doll and not self.model.ready:
                 continue        # 칸을 푸는 동안은 원래 그림으로
             if shot.fits(facts):
+                if shot.doll and when in EVENTS:        # 같은 반응을 잇달아 안 튼다
+                    keys = [k for k in shot.keys if k != self.last.get(when)] or shot.keys
+                    self.last[when] = rng.choice(keys)
+                    return shot, self.last[when]
                 return shot, now_key if now_key in shot.keys else rng.choice(shot.keys)
         return None
 

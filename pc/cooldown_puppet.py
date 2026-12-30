@@ -8,7 +8,7 @@
                        "줄": [[0, {"얼굴": "감음", "눌림": 1.5}], [0.35, {"얼굴": "못마땅", "눌림": 0}]]}}
 
 - 값(`SPRINGS`)은 용수철이 따라가는 목표다. 자세가 바뀌어도 지금 값에서 이어지므로 도중에 끼어들어도 안 끊긴다.
-  수 하나거나 [가운데, 폭, 한 번 오가는 초, 늦는 초]. 줄에 적은 값은 다음 줄이 바꿀 때까지 남고, 안 적은 값은 쉬는 값이다.
+  수 하나거나 [가운데, 폭, 한 번 오가는 초, 늦는 초]. 줄마다 그때의 값을 다 적는다: 안 적은 값은 쉬는 값으로 돌아간다.
 - 「툭」은 시작할 때(줄 안에 적으면 그때) 더하는 빠르기.
 - 몸 칸 무리: `이름-2 … 이름+2` 는 쏠림(「잡는 점」이 있으면 휨)으로, `이름0 … 이름11` 은 걸은 거리나 시간으로 칸을 고른다.
 - 좌표는 무대 px(서 있는 키가 「서기높이」), 원점은 발 가운데, y 는 아래가 +. 오른쪽을 보는 몸에서 잰다. 각은 도(시계 방향 +).
@@ -231,11 +231,12 @@ def _kicks(got) -> dict | None:
 def clean_pose(got) -> dict | None:
     """자세 하나를 약속대로. 모르는 칸이나 틀린 값이 있으면 None."""
     if not isinstance(got, dict) or not isinstance(got.get("몸"), str) or set(got) - {
-            "몸", "길이", "되풀이", "툭", "줄", "칸 ms", "잡는 점", "메모"}:
+            "몸", "길이", "되풀이", "툭", "줄", "칸 ms", "잡는 점", "삐짐더함", "메모"}:
         return None
     long, ms, kick = _nums([got.get("길이", 1.0)], 1), _nums([got.get("칸 ms", 80)], 1), _kicks(got.get("툭", {}))
     rows, grip = got.get("줄", []), _nums(got["잡는 점"], 2) if "잡는 점" in got else ()
-    if not long or not 0.04 <= long[0] <= 120 or not ms or not 20 <= ms[0] <= 5000 or kick is None or grip is None \
+    sulk = _nums([got.get("삐짐더함", 0)], 1)
+    if not sulk or not long or not 0.04 <= long[0] <= 120 or not ms or not 20 <= ms[0] <= 5000 or kick is None or grip is None \
             or not isinstance(rows, list) or len(rows) > LINES_MAX:
         return None
     out = []
@@ -262,6 +263,7 @@ def clean_pose(got) -> dict | None:
         out.append((float(r[0]), vals))
     out.sort(key=lambda r: r[0])
     return {"몸": got["몸"], "길이": long[0], "되풀이": got.get("되풀이") is True, "툭": kick, "줄": out, "칸 ms": ms[0],
+            **({"삐짐더함": clamp(sulk[0], 0.0, SULK_MAX)} if sulk[0] > 0 else {}),
             **({"잡는 점": grip} if grip else {})}
 
 
@@ -307,6 +309,7 @@ class Puppet:
         """자세를 처음부터. 용수철 값은 그대로라 앞 자세에서 이어진다."""
         self.pose, self.t, self.line, self.vals = pose, 0.0, 0, {}
         self.kick(pose["툭"])
+        self.sulk = min(SULK_MAX, self.sulk + pose.get("삐짐더함", 0.0))
         self._lines()
 
     def kick(self, got: dict) -> None:
@@ -317,7 +320,7 @@ class Puppet:
         rows = self.pose["줄"]
         while self.line < len(rows) and rows[self.line][0] <= self.t + 1e-6:
             vals = rows[self.line][1]
-            self.vals.update(vals)
+            self.vals = vals
             self.kick(vals.get("툭", {}))
             self.line += 1
 
@@ -432,10 +435,14 @@ class Puppet:
         v["꼬리각"].to(want("꼬리각", tail[0]), 8 if loose else 11, 0.22 if loose else 0.5)
         v["굽이"].to(clamp(want("굽이", tail[1]) - v["꼬리각"].s * (0.05 if loose else 0.02), -36, 36), 12, 0.5)
         v["끝"].to(clamp(want("끝", tail[2]) - v["굽이"].s * 0.12, -28, 28), 10, 0.45)
-        v["뜀"].to(want("뜀", 0.0), 16, 0.55)
-        v["뜀"].v = max(0.0, v["뜀"].v)
+        v["뜀"].to(want("뜀", 0.0), 14, 0.5)
+        if v["뜀"].v < 0:       # 뛰었다 내려앉으며 눌린다
+            v["뜀"].v = 0.0
+            if v["뜀"].s < 0:
+                v["눌림"].s -= v["뜀"].s * 0.03
+                v["뜀"].s = 0.0
         v["옆"].to(want("옆", 0.0), 14, 0.5)
-        v["돌림"].to(want("돌림", 0.0), 14, 0.7)
+        v["돌림"].to(want("돌림", 0.0), 14, 0.5)
 
     @property
     def calm(self) -> bool:
@@ -450,13 +457,13 @@ class Puppet:
     # ---- 얼굴
     def _look(self, sign: int) -> None:
         name, m = self.vals.get("얼굴", "보통"), self.m
-        eye = self.vals.get("시선", "커서")
+        eye = self.vals.get("시선", "커서" if name in m.gaze else "딴 데")
         if isinstance(eye, tuple):
             gx, gy = eye
         else:
             gx, gy = (0.0, 0.0) if self.look is None else (self.look[0] * 2, self.look[1])
             if eye == "딴 데":
-                gx, gy = (-2.0 if gx > 0 else 2.0), 0.0
+                gx, gy = -gx, 0.0
         for i, g in enumerate((gx, gy)):        # 두 칸 사이에서 떨리지 않게 지금 칸에 조금 붙어 있는다
             if abs(g - self.gazed[i]) > 0.62:
                 self.gazed[i] = round(clamp(g, -2 + i, 2 - i))
@@ -475,8 +482,8 @@ class Puppet:
             return
         if name + "_2" in m.faces:      # 흘겨보는 얼굴: 매달렸으면 흔들리는 쪽, 아니면 커서 반대쪽
             s = self.v["흔들"].s
-            side = (2 if s > 0 else -2) if self.held and abs(s) > 50 else 0 if self.held or self.look is None \
-                else (int(clamp(gx, -1, 1) * 2) if isinstance(eye, tuple) or eye == "딴 데" else -2 if gx > 0.3 else 2 if gx < -0.3 else 0)
+            way = (s if abs(s) > 50 else 0) if self.held else self.gazed[0]
+            side = 2 if way > 0 else -2 if way < 0 else 0
             if side and f"{name}_{side}" in m.faces:
                 name = f"{name}_{side}"
         self.face = name if name in m.faces else next((f for f in ("보통_0_0", "보통") if f in m.faces), next(iter(m.faces)))
@@ -514,10 +521,7 @@ class Puppet:
             top = -c["머리"][1] + c["머리"][2] * 1.2
             sy = min(sy, self.base / top)
             up = min(up, self.base - top * sy + 12)
-        m = mul(move(v["옆"].v * sign, -up), grow(sign, 1))
-        if abs(v["돌림"].v) > 0.5:
-            mid = c["머리"][1] / 2
-            m = mul(mul(mul(m, move(0, mid)), turn(v["돌림"].v)), move(0, -mid))
+        m = mul(mul(move(v["옆"].v * sign, -up), grow(sign, 1)), turn(v["돌림"].v))
         return mul(m, grow(sx, sy))
 
     def plan(self, sign: int = 1) -> list:

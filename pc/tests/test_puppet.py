@@ -266,6 +266,17 @@ def test_never_taller_than_the_bar(hand):
                 assert top <= b.height + 2
 
 
+def test_stretched_tail_stays_out_of_the_gauge(hand):
+    """왼쪽 끝에 서서 꼬리를 뻗어도 그림이 제 자리 왼쪽(막대)으로 안 나간다."""
+    h, b = hand, hand.b
+    b.x = b.x0 + 12
+    b.fine.pup.v["굽이"].v, b.fine.pup.v["꼬리각"].v = 0, 180
+    b.fine.plan = b.fine.pup.plan(1)
+    b._face(1)
+    _, dx, _ = b.fine.image(1.0, 1.0)
+    assert dx > 0 and b.x + dx - b.fine.wide[0] >= b.x0 - 1
+
+
 def test_still_body_is_not_redrawn_every_tick(hand):
     h = hand
     h.run(3)
@@ -344,3 +355,33 @@ def test_pack_file_carries_the_doll(packs, tmp_path):
     a, b = cf.load(dp.CHAR, packs), cf.load(name, str(tmp_path / "새"))
     assert b.model is not None and len(b.poses) == len(a.poses)
     assert {w: len(s) for w, s in b.shots.items()} == {w: len(s) for w, s in a.shots.items()}
+
+
+def test_lines_do_not_carry_over_and_sulk_is_added(model):
+    """줄에 안 적은 값은 쉬는 값으로 돌아가고, 「삐짐더함」은 시작할 때 쌓인다 (그림 세션의 만져보기와 같은 약속)."""
+    p = cp.Puppet(model, 1)
+    p.begin(cp.clean_pose({"몸": dp.SIT, "길이": 3, "삐짐더함": 2, "줄": [[0, {"얼굴": "놀람", "쏠림": 3}], [1, {"얼굴": "못마땅"}]]}))
+    assert p.sulk == 2
+    for _ in range(24):
+        p.tick()
+    assert p.v["쏠림"].v > 2
+    for _ in range(45):
+        p.tick()
+    assert abs(p.v["쏠림"].v) < .4
+
+
+def test_same_reaction_is_not_repeated(packs):
+    acts = {"누름": [{"인형": ["머리", "볼"]}]}
+    f = cf.Fine(cf.clean({"자세": dp.poses(), "반응": acts}), "", set(), cp.load_model(os.path.join(packs, dp.CHAR, "세부")))
+    f.model.ready = True
+    got = [f.pick("누름", {})[1] for _ in range(12)]
+    assert all(a != b for a, b in zip(got, got[1:]))
+
+
+def test_stays_where_it_stepped_aside(hand):
+    h, b = hand, hand.b
+    b._face(1)
+    b.x = 380
+    b.fine.pup.v["옆"].v = -46
+    b._play("서기", 3.0, restart=True)
+    assert b.x == pytest.approx(380 - 46 * b.fine.scale()) and b.fine.pup.v["옆"].v == 0
