@@ -115,7 +115,8 @@ def build(root, name=CHAR, detail=True):
     acts["하트"] = [{"그림": pic("하트_배.webp", tint=TINTS["배"]), "자리": "배"}]
     acts["잠"] = [{"그림": pic("잠.webp", squash=.5)}]
     acts["깸"] = [{"그림": pic("깸_2.webp", squash=.7), "번": [2, 99]}, {"그림": pic("깸_1.webp", squash=.8)}]
-    conf = {"기준 높이": BASE, "자리": {"기본": PLACES}, "반응": acts}
+    mids = {f"{m}/{m}.webp": .5 for m in ("서기", "놀람", "끌림", "뛰기", "앉기", "간지럼", "눌림")}
+    conf = {"기준 높이": BASE, "몸 가운데": mids, "자리": {"기본": PLACES}, "반응": acts}
     with open(os.path.join(fine, "움직임.json"), "w", encoding="utf-8") as f:
         json.dump(conf, f, ensure_ascii=False, indent=1)
     return home

@@ -96,6 +96,11 @@ class Hands:
         self.bent = (None, None)        # 마지막으로 기울여 만든 그림 (key, (그림, dx, dy))
         self.hour = lambda: time.localtime().tm_hour + time.localtime().tm_min / 60
 
+    def off(self) -> bool:
+        """차림을 입었거나 몸이 달라진 동안은 세부 그림(맨몸)을 안 쓴다."""
+        fun = self.b.fun
+        return fun is not None and bool(fun.state.outfit or fun.state.stage)
+
     # ------------------------------------------------ 그림
     def warm(self) -> None:
         """쓰일 그림을 뒤에서 미리 푼다. 손에 닿는 것부터."""
@@ -108,7 +113,7 @@ class Hands:
                 b._reels.ask(*b._reel(clip, b.drag_k() if out else 1.0, 1.0))
         for m in (*pack.INTERACT, *pack.MOVES, *pack.STATES, "걷기"):     # 줄이 없는 동작의 원래 그림도 누를 때 멈칫하지 않게
             clip = pack.pick_clip(b.name, m, b.root, stable=True)
-            if clip is not None and not b._layer():
+            if clip is not None and not self.off():
                 k = b.drag_k() if m in DRAGS else 1.0
                 b._reels.ask(*b._reel(clip, k))
 
@@ -126,7 +131,7 @@ class Hands:
 
     def clip(self, motion: str) -> "pack.Clip | None":
         """그 동작에 지금 맞는 세부 그림. 없으면 None."""
-        if self.b._layer():
+        if self.off():
             return None
         got = self.f.pick(motion, self.facts(motion), self.b.clip.key if self.b.clip else "")
         if got is None:
@@ -247,7 +252,7 @@ class Hands:
         self.heart.add(TAP_FEEL[min(stage, 2)], now)
         half = max(1.0, b.w / 2)
         self.push.v += -max(-1.0, min(1.0, self.side / half)) * SHOVE_HZ * math.tau * 0.9
-        got = None if b._layer() else self.f.pick("누름", self.facts("누름"), b.clip.key if b.clip else "")
+        got = None if self.off() else self.f.pick("누름", self.facts("누름"), b.clip.key if b.clip else "")
         if got is None:
             return False
         shot, key = got
@@ -265,7 +270,7 @@ class Hands:
         b, now = self.b, self.b.now()
         self.count(when, now)
         self.lasted = now - self.since
-        if now - self.flashed.get(when, -99.0) < gap or b._layer():
+        if now - self.flashed.get(when, -99.0) < gap or self.off():
             return False
         got = self.f.pick(when, self.facts(when))
         if got is None:
@@ -281,7 +286,7 @@ class Hands:
         b = self.b
         self.count(when, b.now())
         self.lasted = b.now() - self.since
-        if b._layer():
+        if self.off():
             return 0.0
         got = self.f.pick(when, self.facts(when))
         if got is None:
@@ -425,7 +430,7 @@ class Hands:
     def _settle(self, now: float) -> bool:
         """한 번짜리가 끝났으면 다음 그림으로, 이어지는 상태면 지금 맞는 그림으로."""
         b = self.b
-        if b._layer() or not b.frames:
+        if self.off() or not b.frames:
             return False
         if self.flash_end:
             if now < self.flash_end:
