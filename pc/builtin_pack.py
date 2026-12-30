@@ -7,7 +7,6 @@ r"""
   평가 화면·소스·보관·js 는 안 담는다.
 - 그림의 **픽셀 크기는 그대로** 둔다. 움직임.json 과 모델.json 의 자리가 그림 픽셀로 적혀 있어서다.
   움직이는 그림만 살짝 눌러 담는다(손실 webp). 알파는 그대로라 잘리는 테두리도 같다.
-- 설정.json 에 「글자와 따로」 를 붙인다(`cooldown_pack.own_room`). 원본에 적혀 있으면 그 값을 따른다.
 - 새로 만든 것으로 갈아 끼울 때 옛 폴더는 만든 것이 다 된 뒤에 지운다.
 """
 
@@ -80,8 +79,6 @@ def make(src: str, out: str, name: str, quality: int) -> str:
         if rel.endswith(".json"):
             with open(a, encoding="utf-8-sig") as f:
                 got = json.load(f)
-            if rel == "설정.json":
-                got.setdefault("글자와 따로", True)
             with open(b, "w", encoding="utf-8", newline="\n") as f:
                 json.dump(got, f, ensure_ascii=False, separators=(",", ":"))
                 f.write("\n")

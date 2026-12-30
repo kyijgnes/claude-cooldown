@@ -284,7 +284,6 @@ class SlimSkin(Skin):
     compact = False
     scoped_every = SCOPED_DEFAULT  # 모델별 글자를 띄우는 주기 (앱 설정, 다시 지어도 남는다)
     _scoped: tuple = ()  # 모델별 한도 (이름, %). 글자 칸 폭을 이것으로 정한다 (`fit`)
-    _apart = False  # 바 캐릭터가 글자 앞 제 자리를 받는다 (팩 설정, `cooldown_pack.own_room`)
     _need_built: int | None = None  # 지금 본체를 지을 때 쓴 `_slot_need`
 
     def fit(self, usage: Usage | None) -> bool:
@@ -302,11 +301,6 @@ class SlimSkin(Skin):
         hot = any(pct >= SCOPED_HOT for _, pct in self._scoped)
         if self.scoped_tunable() and self.scoped_every < 0 and not hot:
             return 0  # 글자를 안 띄운다
-        # 짧은 이름도 캐릭터 제 자리와 나란히 선다. 글자가 늘 떠 있을 때만이다: 가끔 뜨는 글자의 자리를
-        # 비워 두면 그동안 캐릭터 옆이 휑하다. 빈 자리가 안 남게 지금 자릿수로 잰다.
-        if self._apart and (hot or not self.scoped_tunable() or self.scoped_every == 0):
-            return min(MAX_SLOT, max((self.f_small.measure(f"{name} {100 if pct >= 99.5 else 99}%")
-                                      for name, pct in self._scoped[:MAX_SLOTS]), default=0))
         long = [self.f_small.measure(f"{name} {MAX_VALUE}") for name, pct in self._scoped[:MAX_SLOTS]
                 if self.f_small.measure(f"{name} {99 if self.no_five else pct:.0f}%") > MIN_SLOT]
         return min(MAX_SLOT, max(long, default=0))
@@ -317,7 +311,6 @@ class SlimSkin(Skin):
         #   넓은 바는 늘 클래스에 적힌 폭에서, 좁은 바는 아래에서 글꼴로 다시 잰다.
         self.width = type(self).width
         self.buddy_name, self.buddy_root = cooldown_pack.standing() or (None, None)  # 바 캐릭터 (없으면 클로디)
-        self._apart = bool(self.buddy_name) and not self.compact and cooldown_pack.own_room(self.buddy_name, self.buddy_root)
         self.f_label = tkfont.Font(parent, family=KR, size=9)
         self.f_value = tkfont.Font(parent, family=NUM, size=13, weight="bold")
         self.f_small = tkfont.Font(parent, family=KR, size=8)

@@ -20,7 +20,7 @@
                                         11-21 에 뺀 감정 폴더(슬픔·당황 등)와 12-16 에 뺀 빼꼼 폴더가
                                         남아 있어도 안 읽는다(지우지 않는다).
                                         먹기는 11-22 에 상호작용으로 되살렸다)
-            설정.json              {"보는 쪽": "오른쪽", "글자와 따로": true}  그림 속 캐릭터가 보는 쪽 · 글자 앞 제 자리(`own_room`)
+            설정.json              {"보는 쪽": "오른쪽"}  그림 속 캐릭터가 보는 쪽
             세부/                  손길마다 다른 그림과 움직임.json (`cooldown_fine` 이 읽는다. 없어도 된다)
             놀이/                  놀이.json 과 물건·장면 그림 (`cooldown_play` 가 읽는다. 없어도 된다)
             차림/<차림 이름>/<동작>/  차림을 입은 그림. 같은 폴더 구조의 작은 팩(`layer`)
@@ -241,11 +241,6 @@ def char_settings(char: str, root: str = PACK_DIR) -> dict:
 def faces_right(char: str, root: str = PACK_DIR) -> bool:
     """그림 속 캐릭터가 오른쪽을 보고 있나 (걷는 쪽에 맞춰 좌우를 뒤집을 때 쓴다)."""
     return char_settings(char, root).get("보는 쪽", "오른쪽") != "왼쪽"
-
-
-def own_room(char: str, root: str = PACK_DIR) -> bool:
-    """모델별 글자(`Fable 20%`)와 겹치지 않게 글자 앞에 제 자리를 받나 (넓은 바). 적지 않은 팩은 글자 자리까지 거닌다."""
-    return char_settings(char, root).get("글자와 따로") is True
 
 
 def face_word(v) -> str:

@@ -132,61 +132,31 @@ def test_real_data_has_nothing_extra():
             assert n in (pack.META, pack.MODEL, "설정.json") or n.lower().endswith(pack.EXTS), n
 
 
-# ------------------------------------------------ 글자와 따로 서는 자리 (팩 설정 「글자와 따로」)
-def _bar(tkroot, packs, monkeypatch, apart, no_five, scoped, every=60, key="slim"):  # noqa: F811
-    """그 설정의 바를 지어 (폭, 캐릭터 상자, 글자 칸 시작)."""
+# ------------------------------------------------ 누가 서도 바 폭은 그대로 (12-31 사용자: 바 넓히지는 마)
+@pytest.mark.parametrize("who_stands", ("기본", "팩"))
+@pytest.mark.parametrize("key, no_five, wide", (("slim", True, 282), ("slim", False, 460)))
+@pytest.mark.parametrize("every", (0, 60))
+def test_bar_is_never_wider(tkroot, packs, base, who_stands, key, no_five, wide, every):  # noqa: F811
     import skins
-    pack._write_json(os.path.join(packs, "나비", "설정.json"), {"글자와 따로": apart} if apart is not None else {})
+    if who_stands == "팩":
+        put("나비")
+    else:       # 옛 자료에 남은 값도 폭을 안 바꾼다
+        pack._write_json(os.path.join(base, BASE, "설정.json"), {"보는 쪽": "오른쪽", "글자와 따로": True})
     skin = skins.make(key)
-    skin.no_five, skin.scoped_every, skin._scoped = no_five, every, scoped
+    skin.no_five, skin.scoped_every, skin._scoped = no_five, every, (("Fable", 20.0),)
     top = tk.Toplevel(tkroot)
     top.withdraw()
     skin.build(top)
-    got = skin.content_w, (skin.claudi.x0, skin.claudi.x1), skin.claudi.fenced, skin.c.bbox(skin._slot_win)[2] - skin.right_w
+    assert skin.buddy_name == (BASE if who_stands == "기본" else "나비") and skin.content_w == wide
     top.destroy()
-    return got
 
 
-@pytest.mark.parametrize("no_five, every", [(True, 60), (False, 0), (False, 60)])
-def test_apart_from_words(tkroot, packs, monkeypatch, no_five, every):  # noqa: F811
-    put("나비")
-    fable = (("Fable", 20.0),)
-    plain = _bar(tkroot, packs, monkeypatch, None, no_five, fable, every)
-    apart = _bar(tkroot, packs, monkeypatch, True, no_five, fable, every)
-    assert _bar(tkroot, packs, monkeypatch, False, no_five, fable, every) == plain
-    assert _bar(tkroot, packs, monkeypatch, "참", no_five, fable, every) == plain       # 이상한 값은 없는 것으로
-    assert _bar(tkroot, packs, monkeypatch, True, no_five, (), every) == \
-        _bar(tkroot, packs, monkeypatch, None, no_five, (), every)                    # 모델 글자가 없으면 폭 그대로
-    if not no_five and every:       # 가끔 뜨는 글자: 전과 같다
-        assert apart == plain
-        assert _bar(tkroot, packs, monkeypatch, True, no_five, (("Fable", 97.0),), every)[0] > plain[0]  # 급하면 늘 뜬다
-        return
-    assert plain[1][1] > plain[3]                # 전에는 글자 자리까지 거닐었다
-    assert apart[2] and apart[1][1] < apart[3]   # 상자가 글자 칸 앞에서 끝난다
-    assert plain[0] < apart[0] <= plain[0] + 40
-
-
-def test_apart_does_not_touch_narrow_bar(tkroot, packs, monkeypatch):  # noqa: F811
-    put("나비")
-    assert _bar(tkroot, packs, monkeypatch, True, True, (("Fable", 20.0),), key="mini")[:3] == \
-        _bar(tkroot, packs, monkeypatch, None, True, (("Fable", 20.0),), key="mini")[:3]
-
-
-def test_apart_survives_pack_file(packs, tmp_path):  # noqa: F811
-    put("나비")
-    pack._write_json(os.path.join(packs, "나비", "설정.json"), {"보는 쪽": "왼쪽", "글자와 따로": True})
-    f = pack.export_pack("나비", str(tmp_path / ("나비" + pack.PACK_SUFFIX)))
-    other = str(tmp_path / "남")
-    pack.import_pack(f, other)
-    assert pack.own_room("나비", other) and not pack.faces_right("나비", other)
-
-
-def test_builder_marks_apart(tmp_path, packs):  # noqa: F811
+def test_builder_adds_nothing_to_settings(tmp_path, packs):  # noqa: F811
     src, out = str(tmp_path / "작업"), str(tmp_path / "나온 것")
     put("", src)
     pack._write_json(os.path.join(src, "설정.json"), {"보는 쪽": "오른쪽"})
     builtin_pack.make(src, out, BASE, 82)
-    assert pack.own_room(BASE, out)
+    assert pack.char_settings(BASE, out) == {"보는 쪽": "오른쪽"}
 
 
 # ------------------------------------------------ 팩이 있는 PC 에서 기본 캐릭터를 고름

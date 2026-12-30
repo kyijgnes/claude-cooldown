@@ -274,3 +274,18 @@ def test_wrong_words_in_a_pose_are_dropped():
     assert got["다음"] == "나" and got["삐짐빼기"] == 1.5 and cp.clean_pose(got) == got
     for k, v in (("다음", 3), ("풀리면", ["가"]), ("삐짐빼기", "많이")):
         assert cp.clean_pose({**good, k: v}) is None
+
+
+@pytest.mark.parametrize("out", (False, True))
+def test_made_up_scene_while_still_swaying(hand, out):
+    """「빙글」·「먹기」 그림이 없는 팩: 지금 그림을 돌려 만든 장면은 `clip` 이 없다. 눌림이 남아 있어도 안 멈춘다."""
+    b, f = hand.b, hand.b.fine
+    if out:
+        squeeze(hand)
+        pull(hand, b.x, b.y1 - 20, 0, -160, 1.2)
+        assert b._carry is not None
+    b._play_frames("빙글", [b.frames[0]] * 3, 1)
+    f.pop_at = b.now()
+    assert b.clip is None and not f.doll and f._bend(b.now()) != (0, 1, 1)
+    assert f.image(1.0, 1.0) is None
+    b._draw()

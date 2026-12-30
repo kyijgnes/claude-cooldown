@@ -899,7 +899,7 @@ class Hands:
             return self._doll_image(k)
         angle, sx, sy = self._bend(b.now())
         dx = round(max(-1.0, min(1.0, self.push.x)) * SHOVE_PX) if b._carry is None else 0
-        if angle == 0 and sx == 1 and sy == 1:
+        if b.clip is None or (angle == 0 and sx == 1 and sy == 1):     # 지금 그림을 돌려 만든 장면(빙글·냠냠)은 안 기울인다
             return None if not dx else (False, dx, 0)
         out = b._carry is not None
         grip = self.shot.grip if out and self.shot is not None else None
