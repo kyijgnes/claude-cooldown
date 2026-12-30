@@ -17,6 +17,8 @@ import cooldown_puppet as cp  # noqa: E402
 SAVED = os.path.join(HERE, "puppet_same.json")
 KEYS = ("쏠림", "눌림", "흔들", "휨", "늘임", "꼬리각", "굽이", "끝", "뜀", "옆", "돌림")
 
+MORE = ("흔든 만큼", "삐짐", "말랑", "귀0", "귀1", "발0", "발1", "발2", "발3")
+
 
 def drags():
     def way(fx, fy, n=100):
@@ -24,22 +26,28 @@ def drags():
     return {
         "천천히": way(lambda t: 90 * t, lambda t: 0), "살살": way(lambda t: 40 * math.sin(t * 5), lambda t: 0),
         "세게": way(lambda t: 160 * math.sin(t * 14), lambda t: 20 * math.sin(t * 6)), "위아래": way(lambda t: 0, lambda t: 110 * math.sin(t * 11)),
-        "급멈춤": way(lambda t: 900 * min(t, .6), lambda t: 0)}
+        "급멈춤": way(lambda t: 900 * min(t, .6), lambda t: 0),
+        "바닥 가까이": way(lambda t: 60 * math.sin(t * 6), lambda t: 45 * t)}
 
 
 def jobs():
     pose = {
-        "콕": {"몸": dp.SIT, "길이": 2, "되풀이": False, "삐짐더함": 1.5, "툭": {"쏠림": -30, "눌림": 14},
+        "콕": {"몸": dp.SIT, "길이": 2, "되풀이": False, "삐짐더함": 1.5, "툭": {"쏠림": -30, "눌림": 14, "말랑": 1.5, "귀": 300},
               "줄": [[0, {"얼굴": "놀람", "쏠림": -3}], [.4, {"얼굴": "못마땅", "꼬리각": [170, 14, .28, 0], "굽이": -8}]]},
         "폴짝": {"몸": dp.SIT, "길이": 2, "되풀이": False, "툭": {"뜀": 620},
-               "줄": [[0, {"얼굴": "놀람", "옆": 50, "돌림": -5}], [.6, {"얼굴": "못마땅", "쏠림": [0, 2.6, .16, .04], "끝": 14}]]}}
+               "줄": [[0, {"얼굴": "놀람", "옆": 50, "돌림": -5, "말랑": 0.1, "귀": [10, 6, .3, 0]}], [.6, {"얼굴": "못마땅", "쏠림": [0, 2.6, .16, .04], "끝": 14}]]}}
     out = {f"끌기 {n} {'오른' if s > 0 else '왼'}쪽": {"손": w, "틱": 100, "쪽": s} for n, w in drags().items() for s in (1, -1)}
-    out |= {f"누름 {n}": {"자세": p, "때": 10, "틱": 55, "쪽": s} for s, (n, p) in zip((1, -1), pose.items())}
+    for n in ("바닥 가까이 오른쪽", "바닥 가까이 왼쪽"):
+        out[f"끌기 {n}"]["바닥"] = 3420
+    way = [[4000 + 20 * i, 3000 - 12 * i] for i in range(21)]
+    out |= {f"던짐 {n}": {"손": way, "틱": 34, "쪽": s, "바닥": 3700} for n, s in (("오른쪽", 1),)}
+    pose["발듦"] = {"몸": dp.LIFT, "길이": 2, "되풀이": False, "툭": {}, "줄": [[0, {"얼굴": "놀람", "쏠림": 3}]]}
+    out |= {f"누름 {n}": {"자세": p, "때": 10, "틱": 55, "쪽": s} for s, (n, p) in zip((1, -1, 1), pose.items())}
     return out | {"가만히": {"틱": 120, "쪽": 1}}
 
 
-def play(job):
-    """위젯의 셈에 같은 손길을 넣는다 → [(값, [꼬리, 몸])]."""
+def play(job, want):
+    """위젯의 셈에 같은 손길을 넣는다 → [(값, [꼬리, 몸, 귀, 발])]. 떨어지는 빠르기와 높이는 위젯이 따로 셈하므로 기준의 것을 쓴다."""
     p, sign, rows = cp.Puppet(cp.Model(dp.model(), ""), 1), job["쪽"], []
     p.pose = {**p.pose, "몸": dp.HANG if "손" in job else dp.SIT}
     if "손" in job:
@@ -47,10 +55,16 @@ def play(job):
     for i in range(job["틱"]):
         if job.get("때") == i:
             p.begin(cp.clean_pose(job["자세"]))
-        p.tick(job["손"][i + 1] if "손" in job else None, sign)
+        now, hand, hung = want[i], job["손"][i + 1] if i + 1 < len(job.get("손", ())) else None, p.grip
+        if hand is None and "손" in job:
+            if now["때"] != "떨어짐":
+                break           # 닿은 틱부터는 위젯이 다른 차례로 내려앉는다
+            p.let_go()
+        p.tick(hand, sign, (now["낙하"][0] * sign, now["낙하"][1]) if now["때"] == "떨어짐" else None,
+               floor=job.get("바닥", 8000) - now["y"] + hung[1] if hung else None)
         gx, gy = p.grip or (0, 0)       # 만져보기는 쥔 손에서, 위젯은 발에서 잰다
-        rows.append(([p.v[k].v for k in KEYS] + [p.shaken, p.sulk],
-                     [[c, *m[:4], m[4] - sign * gx, m[5] - gy] for _, c, m in p.plan(sign)[:2]]))
+        rows.append(([p.v[k].v for k in KEYS] + [p.shaken, p.sulk, p.v["말랑"].v] + [e.v for e in p.ears] + [f.v for f in p.paws[:4]],
+                     [[c, *m[:4], m[4] - sign * gx, m[5] - gy] for _, c, m in p.plan(sign)[:-1]]))
     return rows
 
 
@@ -59,11 +73,14 @@ def gaps(want):
     out = {}
     for name, job in jobs().items():
         worst = (0.0, "")
+        got = play(job, want[name])
+        assert len(got) == job["틱"] or name.startswith("던짐") and len(got) > 25, (name, len(got))
         assert len(want[name]) == job["틱"]
-        for i, (row, (vals, plan)) in enumerate(zip(want[name], play(job))):
-            for k, a, b in zip(KEYS + ("흔든 만큼", "삐짐"), row["값"], vals):
+        for i, (row, (vals, plan)) in enumerate(zip(want[name], got)):
+            assert len(row["그림"]) == len(plan)
+            for k, a, b in zip(KEYS + MORE, row["값"], vals):
                 worst = max(worst, (abs(a - b), f"{i}틱 {k} {a} {b:.4f}"))
-            for part, a, b in zip(("꼬리", "몸"), row["그림"], plan):
+            for part, a, b in zip(("꼬리", "몸", "귀0", "귀1", "발0", "발1", "발2", "발3"), row["그림"], plan):
                 worst = max(worst, *((abs(x - y), f"{i}틱 {part} 그림[{n}] {x} {y:.4f}") for n, (x, y) in enumerate(zip(a, b))))
         out[name] = worst
     return out

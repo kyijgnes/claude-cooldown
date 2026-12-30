@@ -22,12 +22,13 @@ from __future__ import annotations
 import math
 import threading
 import time
+import tkinter as tk
 
 import cooldown_fine as cf
 import cooldown_pack as pack
 import cooldown_puppet as cp
 
-from . import carry
+from . import carry, wins
 
 LIVE = ("서기", "끌림", "어질", "헤롱", "기절", "눌림", "간지럼", "쳐다보기", "갸웃", "앉기", "날아감", "허우적",
         "잠", "자리비움", "뛰기", "허둥")
@@ -112,6 +113,7 @@ class Hands:
         self.times: dict = {}           # 때 → 최근에 일어난 때들
         self.fell = 0.0
         self.last = buddy.now()
+        self.low_at = (-99.0, None)     # (물은 때, 화면 아래 끝)
         self.bent = (None, None)        # 마지막으로 기울여 만든 그림 (key, (그림, dx, dy))
         self.hour = lambda: time.localtime().tm_hour + time.localtime().tm_min / 60
 
@@ -158,12 +160,13 @@ class Hands:
         p.low, p.base = not out, self.f.base or self.f.model.tall
         t = b._toss
         air = (t["vx"] * sign, t["vy"]) if t is not None else None
+        floor = self._floor(now, s) if out else None
         for i, _ in enumerate(steps):
             hand = self.hand
             if hand is not None:        # 두 틱을 한꺼번에 셈할 때 손이 순간 이동하지 않게
                 was, q = self.hand_was or hand, (i + 1) / len(steps)
                 hand = was[0] + (hand[0] - was[0]) * q, was[1] + (hand[1] - was[1]) * q
-            p.tick(hand, sign, air, went)
+            p.tick(hand, sign, air, went, floor)
         self.hand_was = self.hand
         if not self.doll:
             return False
@@ -176,6 +179,20 @@ class Hands:
             return False
         self.plan_key = key
         return True
+
+    def _floor(self, now: float, s: float):
+        """떠 있는 발에서 바닥(떨어질 자리나 화면 아래 끝)까지의 무대 px. 모르면 None."""
+        b = self.b
+        if b._toss is not None:
+            low = b._toss["floor"]
+        else:
+            if now - self.low_at[0] > 0.5:      # 다른 화면으로 끌고 갈 수 있어 가끔 다시 묻는다
+                try:
+                    self.low_at = now, wins.screen_box(b.c)[3]
+                except (tk.TclError, TypeError, ValueError, OSError):
+                    self.low_at = now, None
+            low = self.low_at[1]
+        return None if low is None else (low - b._carry.at[1]) / s
 
     def _doll_image(self, k: float):
         """인형 한 장 (그림, dx, dy)."""

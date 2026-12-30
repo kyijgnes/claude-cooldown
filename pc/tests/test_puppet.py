@@ -458,3 +458,45 @@ def test_huge_whole_number_in_a_pack(packs, tmp_path, way):
     shutil.copytree(os.path.join(packs, dp.CHAR), home)
     (home / "세부" / "모델.json").write_text(text, encoding="utf-8")
     assert cp.load_model(str(home / "세부")) is None and cf.load(dp.CHAR, str(tmp_path / "깔림")) is None
+
+
+def shaken(model, floor=None, n=60):
+    p = cp.Puppet(model, 1)
+    p.begin(cp.clean_pose({"몸": dp.HANG, "길이": 9, "줄": [[0, {"얼굴": "도는눈"}]]}))
+    p.grab(0, 0)
+    out = []
+    for i in range(n):
+        p.tick((90 * math.sin(i * .4), 0), 1, floor=floor)
+        out.append((p.face, [e.v for e in p.ears], [f.v for f in p.paws[:4]], p.v["꼬리각"].v))
+    return p, out
+
+
+def test_ears_and_paws_trail_behind_and_dizzy_eyes_turn(model):
+    p, out = shaken(model)
+    assert [part for part, _, _ in p.plan()] == ["꼬리", "몸", "귀", "귀", "발", "발", "발", "발", "얼굴"]
+    assert max(abs(e) for _, ears, _, _ in out for e in ears) > 8
+    assert max(abs(f) for _, _, paws, _ in out for f in paws) > 15
+    assert any(len({round(f) for f in paws}) == 4 for _, _, paws, _ in out)     # 넷이 저마다 다르게
+    assert {f for f, *_ in out} == {"도는눈_0", "도는눈_1", "도는눈_2"}
+
+
+def test_tail_lies_back_near_the_floor(model):
+    far, near = (max(r[3] for r in shaken(model, floor)[1][30:]) for floor in (2000, 30))
+    assert far > 260 and near < far - 25
+
+
+def test_model_without_ears_and_paws_still_plays(tkroot, packs, tmp_path, monkeypatch):
+    home = tmp_path / dp.CHAR
+    shutil.copytree(os.path.join(packs, dp.CHAR), home)
+    old = dp.model()
+    old.pop("귀"), old.pop("발"), old["꼬리"].pop("마디")
+    for c in old["몸"]["칸들"]:
+        c.pop("귀"), c.pop("발", None)
+    (home / "세부" / "모델.json").write_text(json.dumps(old, ensure_ascii=False), encoding="utf-8")
+    for n in ("귀.webp", "발.webp"):
+        os.remove(home / "세부" / n)
+    h = bt.Hand(tkroot, str(tmp_path), dp.CHAR, monkeypatch.setattr)
+    h.run(1)
+    assert pose(h) == "서기"
+    assert [part for part, _, _ in h.b.fine.pup.plan()] == ["꼬리", "몸", "얼굴"]
+    assert shaken(h.b.fine.f.model, 30)[1]

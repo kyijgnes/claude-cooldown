@@ -13,9 +13,9 @@ import fine_pack as fp  # noqa: E402
 
 CHAR = "인형족"
 WHITE, INK, TIP = fp.WHITE, fp.INK, fp.TIP
-SIT, WALK, HANG = "앉음", "걷기", "매달림"
+SIT, WALK, HANG, LIFT = "앉음", "걷기", "매달림", "발듦"
 FACES = [f"보통_{x}_{y}" for y in (-1, 0, 1) for x in (-2, -1, 0, 1, 2)] + [
-    "반감음", "감음", "못마땅", "못마땅_-2", "못마땅_2", "놀람", "어질", "흐뭇"]
+    "반감음", "감음", "못마땅", "못마땅_-2", "못마땅_2", "놀람", "어질", "흐뭇", "도는눈_0", "도는눈_1", "도는눈_2"]
 BENDS, TIPS = [-36, -18, 0, 18, 36], [-28, 0, 28]
 # 앉은 몸의 자리 (발에서 잰 무대 px)
 PLACES = {"기본": [["머리", [-70, -330, 90, -230]], ["볼", [-70, -230, 90, -150]], ["발", [-70, -25, 80, 20]], ["배", [-70, -150, 80, -25]]]}
@@ -69,6 +69,18 @@ def face(name):
     return im
 
 
+def ear():
+    im = Image.new("RGBA", (50, 60), (0, 0, 0, 0))
+    ImageDraw.Draw(im).ellipse((6, 4, 44, 56), fill=WHITE, outline=INK, width=6)
+    return im
+
+
+def paw():
+    im = Image.new("RGBA", (44, 50), (0, 0, 0, 0))
+    ImageDraw.Draw(im).ellipse((4, 2, 40, 46), fill=WHITE, outline=INK, width=6)
+    return im
+
+
 def poses():
     def p(body_, long, face_="보통", loop=False, kick=None, **vals):
         return {"몸": body_, "길이": long, "되풀이": loop, "툭": kick or {}, "줄": [[0, {"얼굴": face_, **vals}]]}
@@ -98,24 +110,31 @@ def model():
     def cell(name, lean=0, low=False, hang=False):
         hx, hy = (90, -90) if low else (lean * 12, -250)
         c = {"이름": name, "엉덩이": [-60, -70], "얼굴": [1, 0, 0, 1, hx, hy + 20], "머리": [hx, hy, 75]}
+        c["귀"] = [[hx + 45, hy - 55], [hx - 45, hy - 55]]
+        if hang:
+            c["발"] = [[-40, 0, -8, 0], [30, 0, 8, 0], [10, -90, 14, 1], [50, -90, 24, 1]]
         if low:
             c |= {"눌림": 0.1, "꼬리": [150, 140, 120, 100]}
         return {**c, **({"잡는 점": [-20, -290]} if hang else {})}
     cells = [cell(f"{SIT}{n:+d}", n) for n in range(-4, 5)] + [cell(f"{WALK}{i}", low=True) for i in range(4)] \
-        + [cell(f"{HANG}{n:+d}", 0, hang=True) for n in range(-2, 3)]
+        + [cell(f"{HANG}{n:+d}", 0, hang=True) for n in range(-2, 3)] \
+        + [cell(f"{LIFT}{n:+d}", n) for n in range(-1, 2)]
     return {
         "서기높이": 340,
         "몸": {"파일": "몸.webp", "칸": [300, 360], "줄": 6, "원점": [150, 348], "칸들": cells},
-        "꼬리": {"파일": "꼬리.webp", "칸": [280, 280], "줄": 5, "원점": [240, 140], "굽이": BENDS, "끝": TIPS, "기준각": 180,
+        "꼬리": {"파일": "꼬리.webp", "칸": [280, 280], "줄": 5, "원점": [240, 140], "굽이": BENDS, "끝": TIPS, "기준각": 180, "마디": [60, 60, 50, 40],
                "칸들": [f"꼬리{i}" for i in range(len(BENDS) * len(TIPS))]},
-        "얼굴": {"파일": "얼굴.webp", "칸": [120, 60], "줄": 6, "원점": [60, 30], "칸들": FACES, "기준": [1, 0, 0, 1, 0, 0]}}
+        "얼굴": {"파일": "얼굴.webp", "칸": [120, 60], "줄": 6, "원점": [60, 30], "칸들": FACES, "기준": [1, 0, 0, 1, 0, 0]},
+        "귀": {"파일": "귀.webp", "칸": [50, 60], "줄": 8, "원점": [25, 50]}, "발": {"파일": "발.webp", "칸": [44, 50], "줄": 2, "원점": [22, 5]}}
 
 
 def build(root, name=CHAR):
     home = fp.build(root, name, detail=False)
     fine = os.path.join(home, "세부")
     os.makedirs(fine, exist_ok=True)
-    sheet(os.path.join(fine, "몸.webp"), [body(n) for n in range(-4, 5)] + [body(low=True)] * 4 + [body()] * 5, 300, 360, 6)
+    sheet(os.path.join(fine, "몸.webp"), [body(n) for n in range(-4, 5)] + [body(low=True)] * 4 + [body()] * 5 + [body(n) for n in range(-1, 2)], 300, 360, 6)
+    sheet(os.path.join(fine, "귀.webp"), [ear()] * 42, 50, 60, 8)
+    sheet(os.path.join(fine, "발.webp"), [paw()] * 2, 44, 50, 2)
     sheet(os.path.join(fine, "꼬리.webp"), [tail(b, t) for t in TIPS for b in BENDS], 280, 280, 5)
     sheet(os.path.join(fine, "얼굴.webp"), [face(n) for n in FACES], 120, 60, 6)
     for n, d in (("모델.json", model()), ("움직임.json", {"기준 높이": 360, "자리": PLACES, "자세": poses(), "반응": acts()})):
