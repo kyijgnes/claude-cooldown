@@ -172,6 +172,8 @@ class Hands:
         at, dx, dy = self.cursor
         p.look = None if now - at > 0.3 or math.hypot(dx, dy) > EYE_REACH else (
             max(-1.0, min(1.0, sign * dx / GAZE_REACH * 2)), max(-1.0, min(1.0, dy / GAZE_REACH * 2)))
+        resting = b.motion == "서기" and not b.mode and not out and not b.held
+        p.lull, p.fret = resting and p.look is None, cp.FRET if resting and b._mood == "허둥" else ""
         p.low, p.base = not out, self.f.base or self.f.model.tall
         t = b._toss
         air = (t["vx"] * sign, t["vy"]) if t is not None else None

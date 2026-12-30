@@ -86,6 +86,7 @@
 - 사용량 네 단계가 평소 동작에 늘 보인다: 여유(천천히, 자주 인사) · 보통(부지런히 거닒) ·
   허둥(주인공 한도(5시간, 없으면 주간) 80% 넘음, 쉬지 않고 오감) · 잠(한도). 보통·허둥은 주인공만, 잠은 주간도 본다.
   주인공 한도가 풀리면 축하, 오류면 집에서 섬.
+  세부 자료가 있는 캐릭터는 이 대신 `_quiet`: 오래 앉아 있고 가끔만 움직이며, 허둥은 얼굴로 보이고 몇 분에 한 번 잠깐 뛴다.
 
 시험은 `pc/tests/test_char_interact.py`·`test_motions.py`: 시계를 `now` 로 바꿔 끼우고 `step(now)` 를 직접 돌린다.
 """
@@ -126,6 +127,11 @@ JOY_P = 0.06                    # 여유일 때 평소 고르기에서 점프(�
 WELCOME_SEC = 2.4   # 돌아온 사람을 반기는 시간
 WIDE_FX = ("쓰러짐", "빙글")  # 옆으로 눕거나 도는 효과는 폭을 더 준다 (안 주면 작아진다)
 WIDE_K = 1.7
+# 세부 자료가 있는 캐릭터의 평소 (12-31 사용자: 너무 산만해). 한 자세로 오래 있다가 가끔만 움직인다
+REST_LONG = (15.0, 30.0)        # 앉아 있는 시간
+STIR_P, STROLL_P = 0.25, 0.20   # 쉬고 나서 딴짓·인사 한 번 / 거닐기. 나머지는 그대로 더 쉰다
+STROLL_SEC = 4.0                # 한 번에 이만큼까지만 걷는다
+RUSH_GAP, RUSH_SEC = (180.0, 300.0), 4.5    # 급할 때(허둥) 이만큼에 한 번, 이만큼만 허둥댄다
 ASIDE_K = 4         # 옷장이 나올 자리를 비킬 때는 걷기보다 이만큼 빠르게
 CARRY_K = 1.3       # 잡고 끄는 동안은 이만큼 크게 (손에 든 느낌, 잘 보이게)
 DOUBLE_SEC = 0.35   # 둘째 누름이 이 안이면 두 번 누르기 (깡충)
@@ -317,6 +323,7 @@ class Buddy:
         self._rub: dict = {"x": None, "dir": 0, "peak": 0.0, "turns": []}
         self._hover: tuple[float, float, float] | None = None  # 커서가 몸 위에 머문 (때, x, y)
         self._push_next = False  # 이번 거닐기 끝(왼쪽 끝)에 닿으면 민다
+        self._rush_at = self._rush_end = 0.0    # 다음에 허둥댈 때 · 허둥대는 중이면 끝날 때 (`_quiet`)
         self._later: tuple | None = None  # 풀리기를 기다리는 평소 그림 (후보, 트는 일, 언제까지)
         try:  # 어두운 바면 그림 둘레에 밝은 테두리
             rgb = canvas.winfo_rgb(P.bg)
@@ -2082,6 +2089,9 @@ class Buddy:
             else:
                 self._play("서기", 2.0)
             return
+        if self.fine is not None:
+            self._quiet(now, lo, hi)
+            return
         if self._mood == "허둥" and hi > lo:  # 허둥댈 땐 쉬지 않고 오간다
             self.target = random.uniform(lo, hi)
             return
@@ -2130,6 +2140,60 @@ class Buddy:
         else:
             self._show("서기", self._want("서기", idle))
 
+    def _quiet(self, now: float, lo: float, hi: float) -> None:
+        """세부 자료가 있는 캐릭터의 평소: 오래 앉아 있고, 가끔 딴짓하거나 거닌다. 급하면 몇 분에 한 번 잠깐 허둥댄다."""
+        self._shown = False
+        if self._mood != "허둥":
+            self._rush_at = self._rush_end = 0.0
+        elif not self._rush_at:
+            self._rush_at = now + random.uniform(*RUSH_GAP)
+        elif now >= self._rush_at and hi - lo > 4:
+            if not self._rush_end:
+                self._rush_end = now + RUSH_SEC
+            room = (self._rush_end - now) * 1000 / TICK_MS * HURRY      # 끝날 때까지 갈 수 있는 거리
+            if room > 8:
+                far = lo if self.x - lo > hi - self.x else hi
+                self.target = self.x + max(-room, min(room, far - self.x)) * random.uniform(0.7, 1.0)
+                return
+            self._rush_at, self._rush_end = now + random.uniform(*RUSH_GAP), 0.0
+        rest = random.uniform(*REST_LONG)
+        if self._mood == "허둥":
+            rest = max(3.0, min(rest, self._rush_at - now))
+        rested = self.motion == "서기" and self.clip is not None
+        if rested:
+            if self.fun is not None and self.fun.stroll(now):  # 오른쪽 끝으로 옷장을 보러 간다
+                return
+            r = random.random()
+            if r < STIR_P:
+                bored = now - self._touched > STYLE["여유"][4]
+                for m in ("딴짓", "인사") if bored and random.random() < 0.6 else ("인사", "딴짓"):
+                    if self._own(m):
+                        self._show(m, SHOW_MIN)
+                        return
+            elif r < STIR_P + STROLL_P and hi > lo:
+                far = STROLL_SEC * 1000 / TICK_MS * self._walk_speed()
+                if abs(self.x - self.home_x) > 2 and random.random() < 0.5:
+                    self.target = self.home_x
+                elif random.random() < PUSH_P and self.x - lo <= far:
+                    self.target, self._push_next = lo, True
+                    if self.fun is not None:
+                        self._warm(self._pick("밀기", stable=True))
+                else:
+                    self.target = random.uniform(lo, hi)
+                self.target = max(self.x - far, min(self.x + far, self.target))
+                return
+            self.until, self.busy = now + rest, True      # 그 자세 그대로 더 쉰다
+            return
+        clip = self._pick("서기")
+        if clip is None:
+            self.until = now + 1.0
+            return
+        self._calmly(clip, lambda: self._play_clip("서기", clip, rest, busy=True, fade=True))
+
+    def _hurried(self) -> bool:
+        """허둥대며 뛰는 중인가."""
+        return self._mood == "허둥" and (self.fine is None or self._rush_end > 0)
+
     @staticmethod
     def _want(motion: str, idle: tuple[float, float]) -> float:
         if motion == "서기":
@@ -2142,14 +2206,14 @@ class Buddy:
         """걸어 움직일 때 틀 동작. 돌아갈 때·허둥댈 때는 뛰기(그림이 없으면 pack 이 걷기·서기를 빌린다)."""
         if self.mode == "복귀" or self._aside():
             return "뛰기"
-        if self._mood == "허둥":
+        if self._hurried():
             if self._own("뛰기"):
                 return "뛰기"
             return "허둥" if self._own("허둥") else "걷기"
         return "걷기"
 
     def _walk_speed(self) -> float:
-        if self._mood == "허둥":
+        if self._hurried():
             return HURRY
         return STYLE.get(self._mood, STYLE["여유"])[3] * (ASIDE_K if self._aside() else 1)
 

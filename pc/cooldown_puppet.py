@@ -42,6 +42,8 @@ SPRINGS = {"쏠림": (-4.4, 4.4), "눌림": (-2.2, 3.2), "흔들": (-58.0, 58.0)
 PAW_MAX = 70.0              # 매달린 발이 도는 끝
 REST = {"늘임": 1.0, "꼬리각": 200.0, "굽이": -21.0, "끝": -21.0}
 SWISH = {"꼬리각": (200.0, 5.0, math.tau / 1.5, 0.0), "굽이": (-21.0, 5.0, math.tau / 1.5, 1 / 1.5), "끝": (-21.0, 9.0, math.tau / 1.5, 2 / 1.5)}
+LULL_SEC, LULL_K, LULL_GAP = 4.2, 0.5, 26.0     # 쉬는 동안의 꼬리: 한 번 살랑이는 시간 · 크기 · 살랑이고 멈추는 한 바퀴
+FRET = "못마땅"              # 사용량이 급할 때 앉아 있는 얼굴
 KICK_MAX = 1500.0
 FAR_MAX, TURN_MAX = 4000.0, 20.0     # 모델에 적힌 자리(무대 px)와 틀의 배율이 넘지 못하는 수
 LINES_MAX, POSES_MAX, CELLS_MAX, PAWS_MAX = 40, 200, 200, 6
@@ -350,6 +352,8 @@ class Puppet:
         self.line = 0           # 다음에 읽을 줄
         self.vals: dict = {}
         self.clock = 0.0
+        self.lull = False       # 아무 일 없이 앉아 쉰다: 꼬리를 느리고 작게, 가끔만 살랑인다
+        self.fret = ""          # 쉬는 동안 「보통」 대신 지을 얼굴 (사용량이 급할 때)
         self.walked = 0.0       # 걸은 칸
         self.held = self.flying = False
         self.hand = None
@@ -608,7 +612,10 @@ class Puppet:
             if a:
                 tail = [a[0], (a[2] - a[0]) / 2, a[3] - a[0] - 1.5 * (a[2] - a[0])]
         elif not hang and not self.held and air is None:
-            tail = [m + w * math.sin((self.clock - late) / sec * math.tau) for m, w, sec, late in SWISH.values()]
+            slow, k = 1.0, 1.0
+            if self.lull:
+                slow, k = LULL_SEC / 1.5, LULL_K * clamp(2 * math.sin(self.clock / LULL_GAP * math.tau), 0, 1)
+            tail = [m + w * k * math.sin((self.clock / slow - late) / sec * math.tau) for m, w, sec, late in SWISH.values()]
         if self.ball is not None:
             if self.ball["빠르기"]:         # 말린 다음 틱부터 꼬리를 등 뒤로 만다
                 tail = [96.0, 36.0, 36.0]
@@ -736,6 +743,8 @@ class Puppet:
 
     def _look(self, sign: int) -> None:
         name, m = self._mien() or self.vals.get("얼굴", "보통"), self.m
+        if self.fret in m.faces and name == "보통":
+            name = self.fret
         eye = self.vals.get("시선", "커서" if name in m.gaze else "딴 데")
         if isinstance(eye, tuple):
             gx, gy = eye

@@ -1,6 +1,7 @@
 """부품 인형의 놀거리: 꾹 눌러 늘이기 · 납작 · 휠로 공 말기 · 등 돌려 삐짐 · 부르르 털기. 그림은 임시 캐릭터다."""
 import json
 import os
+import random
 import shutil
 import sys
 
@@ -289,3 +290,60 @@ def test_made_up_scene_while_still_swaying(hand, out):
     assert b.clip is None and not f.doll and f._bend(b.now()) != (0, 1, 1)
     assert f.image(1.0, 1.0) is None
     b._draw()
+
+
+# ------------------------------------------------ 평소는 차분하게 (12-31 사용자: 너무 산만해)
+def watch(h, sec):
+    """`sec` 동안 (자세가 바뀐 수, 움직인 몫, 뛴 때 [(시작, 길이)])."""
+    b, n, walk, runs, last = h.b, 0, 0, [], -9.0
+    key, x = b.clip.key, b.x
+    for _ in range(round(sec / .04)):
+        h.run(.04)
+        n, key = n + (b.clip.key != key), b.clip.key
+        went, x = abs(b.x - x) > .01, b.x
+        walk += went
+        if went and b.motion == "뛰기":
+            if h.t - last > 2:
+                runs.append([h.t, 0.0])
+            last = h.t
+            runs[-1][1] = h.t - runs[-1][0]
+    return n, walk * .04 / sec, runs
+
+
+@pytest.mark.parametrize("seed", (1, 2, 3))
+@pytest.mark.parametrize("mood", ("여유", "보통", "허둥"))
+def test_calm_when_left_alone(hand, mood, seed):
+    random.seed(seed)
+    hand.b.set_mood(mood)
+    hand.run(5)
+    n, walk, runs = watch(hand, 300)
+    assert n <= 25 and walk <= .08 and len(runs) <= (2 if mood == "허둥" else 0), (n, walk, runs)
+
+
+def test_hurry_is_short_and_rare_but_shows_on_the_face(hand):
+    b = hand.b
+    b.set_mood("허둥")
+    hand.run(3)
+    assert b.motion == "서기" and b.fine.pup.face.startswith("못마땅")
+    _, _, runs = watch(hand, 1300)
+    assert len(runs) >= 3 and all(long <= 5 for _, long in runs)
+    assert all(170 <= later[0] - was[0] <= 320 for was, later in zip(runs, runs[1:])), runs
+    b.set_mood("여유")
+    hand.run(40)
+    assert not b.fine.pup.face.startswith("못마땅")
+
+
+def test_resting_tail_is_slow_small_and_stops(hand):
+    p = hand.b.fine.pup
+    p.lull, tails = False, []
+    for lull in (False, True):
+        p.begin(p.still())
+        got = []
+        for _ in range(round(26 / .04)):
+            p.lull = lull
+            p.tick(None, 1, None, 0.0, None)
+            got.append(p.v["끝"].v)
+        got = got[100:]
+        tails.append((max(got) - min(got), sum(abs(a - b) for a, b in zip(got, got[1:])), sum(abs(a - b) < .02 for a, b in zip(got, got[1:])) / len(got)))
+    (wide, path, _), (small, short, still) = tails
+    assert small < wide * .75 and short < path * .3 and still > .3, tails
