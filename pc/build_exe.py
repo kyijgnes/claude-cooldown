@@ -36,6 +36,7 @@ import cooldown_env  # noqa: E402
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 WIN = os.path.join(ROOT, "windows")
+BUILTIN = os.path.join(ROOT, "builtin")  # 기본 캐릭터 그림 (builtin_pack.py 가 만든다. 저장소에는 없을 수 있다)
 ICON = os.path.join(WIN, "앱아이콘.ico")
 NAME = "클로드 쿨다운"
 # ★★ **PC 버전은 한 곳에서만 적는다: `pc/version.txt`.** 릴리스 태그(v0.11)와 이 exe·zip 이름이 그걸 따른다.
@@ -114,13 +115,14 @@ def build() -> int:
         "--clean", "--noconfirm",
         "--name", NAME,
         "--icon", ICON,
-        "--add-data", os.path.join(ROOT, "builtin") + os.pathsep + "builtin",  # 기본 캐릭터 그림 (builtin_pack.py)
         "--paths", ROOT,        # cooldown_core.py
         "--paths", WIN,         # skins 패키지
         os.path.join(WIN, "cooldown_app.py"),
     ]
     for mod in HIDDEN:
         cmd += ["--hidden-import", mod]
+    if os.path.isdir(BUILTIN):
+        cmd += ["--add-data", BUILTIN + os.pathsep + "builtin"]
 
     print("빌드 중… (처음이면 1~2분 걸린다)")
     # ★ 환경을 걷어내고 부른다. 오염된 셸에서 빌드하면(다른 PyInstaller 앱이 물려준
@@ -140,9 +142,6 @@ def zip_dir(folder: str, out: str) -> None:
 
 
 def main() -> int:
-    if not os.path.isdir(os.path.join(ROOT, "builtin", "인테그")):
-        print("! 기본 캐릭터 자료가 없다 (pc/builtin/인테그). builtin_pack.py 로 만든 뒤 다시 돌릴 것.")
-        return 1
     make_icon()
     code = build()
     if code != 0:
@@ -181,6 +180,8 @@ def main() -> int:
     named = os.path.join(ROOT, "dist", f"claude-cooldown-v{ver}.zip")
     zip_dir(final, named)
     print(f"릴리스용: {named}  ({os.path.getsize(named) / 1024 / 1024:.1f} MB)")
+    if not os.path.isdir(BUILTIN):
+        print("★ 기본 캐릭터 자료(pc/builtin) 없이 지었다: 팩이 없는 사람에게 클로디가 선다. builtin_pack.py 로 만들고 다시 지을 것.")
     print("받는 사람은 zip 을 풀고 안의 exe 를 더블클릭한다. 파이썬은 필요 없다.")
     print("★ 새 exe 를 한 번 띄워야 자동 실행 바로가기가 이 폴더로 옮겨 앉는다.")
     shutil.rmtree(os.path.join(ROOT, "build"), ignore_errors=True)
