@@ -105,7 +105,7 @@ import cooldown_play
 from . import carry, wins
 from .base import P, Annoy, ShakeMeter
 from .claudi import Claudi
-from .fine import MARGIN, Hands
+from .fine import MARGIN, PULL_FROM, Hands
 from .reels import Raw
 
 TICK_MS = 40
@@ -140,7 +140,7 @@ TOSS_SLOW = 0.72    # 나는 동안 시간 흐름 (1 보다 작으면 같은 길
 SIZE_RATE = 1.6     # 크기가 바뀔 때 1초에 이만큼 (끌기 1.3 과 나머지 1.0 사이를 툭 튀지 않게)
 # 바 밖에서 다시 잡을 수 있는 때와, 그림 둘레에 더하는 잡기 여유(px). 움직일 때 더 넉넉하게.
 # 앉음은 오래 있으므로 뒤 창을 덜 가리게 좁다
-GRAB_OUT = {"던짐": 24, "날기": 24, "헉헉": 12, "꽈당": 12, "앉음": 4, "놀이": 0}
+GRAB_OUT = {"던짐": 24, "날기": 24, "헉헉": 12, "꽈당": 12, "앉음": 4, "놀이": 0, "늘임": 0}
 GRAB_TRAIL = 48     # 빨리 날 때 지난 틱 자리 쪽으로 더 늘리는 한도
 GRAB_BAR = 12       # 바 안에서 뛰어 돌아가는 동안의 여유
 HEADROOM = 30       # 놀이: 떠 있는 창 위에 두는 여유 (튀는 물방울)
@@ -509,7 +509,10 @@ class Buddy:
         self._tap(self.now())
 
     def _tap(self, now: float) -> None:
-        if self.mode in ("기절", "포기", "냠냠", "끌림", "헉헉"):  # 뻗었거나 체념했거나 먹는 동안은 받기만 하고 아무 일 없음
+        if self.mode == "공":
+            self.fine.pup.ball_push(160.0, hop=True)
+            return
+        if self.mode in ("기절", "포기", "냠냠", "끌림", "헉헉", "늘임"):  # 뻗었거나 체념했거나 먹는 동안은 받기만 하고 아무 일 없음
             return
         if self.mode == "자리비움":  # 누른 사람이 곧 돌아온 사람이다: 화들짝 깬다
             self.set_away(False, woke=True)
@@ -618,7 +621,7 @@ class Buddy:
 
     def hold(self, x: float, y: float) -> None:
         """꾹 누르고 있다 (앱이 HOLD_MS 뒤 한 번). 곧 끌 수도 있으니 HOLD_WAIT 더 지나야 눌림 그림."""
-        if (self.mode in ("기절", "끌림", "자리비움", "포기", "냠냠") or self._dino_at is not None
+        if (self.mode in ("기절", "끌림", "자리비움", "포기", "냠냠", "공", "늘임") or self._dino_at is not None
                 or self._egg_hit(x, y) or not self._hit(x, y)):
             return
         self._ret = None
@@ -660,6 +663,8 @@ class Buddy:
             self.fun.fold()
         self._end_look()
         self.held = self.busy = self._grabbed = self._then_home = False
+        if self.mode == "공":
+            self.fine.ball_off()
         self.mode = ""
         self.target = self._ret = None
         self._egg = self._egg_due = None  # 기절해 나온 알이 있었으면 거둔다
@@ -893,6 +898,7 @@ class Buddy:
         if self._dino_at is not None or self._egg_hit(x, y) or not self._hit(x, y):
             return False  # 알을 두드린 것은 끌기가 아니다
         self._grabbed = True
+        self._grab_from = (x, y)
         self._grab_off = (self.x - x, (self.y1 + self.y) - y)
         self._held_at = (self.x, self.y1 + self.y)
         return True
@@ -931,6 +937,8 @@ class Buddy:
     def _out_rect(self):
         """다시 잡히는 화면 네모 (left, top, right, bottom). 지금 못 잡는 때면 None."""
         pad = GRAB_OUT.get(self.mode)
+        if self.mode == "늘임" and self.fine.pup.pull is not None:
+            pad = None  # 아직 손에 쥐고 있다
         if self.mode == "끌림" and self._pad_from is not None:
             pad = 0  # 잡기 창이 누름을 쥐고 있다: 걷지 말고 몸만큼만 따라온다
         if pad is None or self._carry is None:
@@ -968,6 +976,14 @@ class Buddy:
     def drag(self, x: float | None, y: float | None) -> None:
         """끄는 중 (캔버스 좌표, 바 밖일 수 있다). 캐릭터는 떠 있는 창에 타서 화면 어디로든 따라온다."""
         if x is None or y is None or not self._grabbed or self.mode == "기절":
+            return
+        if self.mode == "늘임" and self.fine.pup.pull is not None:
+            self.fine.dragged(x, y)
+            return
+        if self.mode == "" and self.held and self._hold_show is None and self._carry is None \
+                and self.fine is not None and self.fine.can_pull():
+            if math.hypot(x - self._grab_from[0], y - self._grab_from[1]) >= PULL_FROM:
+                self._pull(x, y)
             return
         if self.mode != "끌림":
             # 끌기로 판정된 순간 곧바로 끌림 하나 (누를 때 받아 둔 누르기·꾹 누름은 버린다, 11-21 1모션)
@@ -1016,6 +1032,46 @@ class Buddy:
                 pass
         self._dirty = True
 
+    def _pull(self, x: float, y: float) -> None:
+        """꾹 누른 뒤 손을 안 떼고 끌었다: 발은 바닥에 둔 채 떡처럼 늘어나거나 납작해진다 (`fine.pull_on`).
+        바보다 커지므로 떠 있는 창에 타고, 다 돌아오면 바로 내려앉는다."""
+        self._end_look()
+        self._pending = self._hop_at = self._press_at = self._strip_from = None
+        self._watch_armed = self.held = False
+        self.target = self._ret = self._walk_clip = None
+        self.y = self.vy = 0.0
+        self.mode = "늘임"
+        self._played = True
+        self._touched = self.now()
+        self._lift_out(pulled=True)
+        if self._carry is None:
+            self.mode, self.busy, self.until = "", False, 0
+            return
+        self._carry.move(*carry.screen_of(self.c, self.x, self.y1))
+        self.fine.pull_on(x, y)
+
+    def _pulling(self, now: float) -> bool:
+        p = self.fine.pup
+        if self._carry is None:     # 앱이 떠 있는 창을 거뒀다
+            self.fine.pull_off()
+            self.mode, self.busy, self.until = "", False, 0
+        elif p.popped:              # 너무 당겼다: 발이 떨어져 손에 매달린다
+            x, y = self.fine.hand
+            self._grab_off = (self.x - x, self.y1 - y)
+            self.fine.pup.pull = None
+            self.mode = ""
+            self._grabbed = True
+            self.drag(x, y)
+        elif p.pull is not None:
+            self._touched = now
+            if not carry.button_down():
+                self.put_down()     # 놓은 것을 앱이 못 받았다
+        elif not p.bent:
+            self._land()
+            self.mode = ""
+            self.fine.pull_done()
+        return True
+
     def _drag_fine(self, x: float, y: float, now: float) -> None:
         """세부 반응이 있는 캐릭터를 끄는 중: 몸이 늦게 따라오는 것은 틱마다 `fine` 이 셈한다. 좌우로 안 뒤집는다."""
         self._set_stage(self._shake.feed(x, y, now))
@@ -1043,7 +1099,7 @@ class Buddy:
         self._play(STAGES[stage], 3600, busy=True, restart=True)
         self._dirty = True
 
-    def _lift_out(self) -> None:
+    def _lift_out(self, pulled: bool = False) -> None:
         """떠 있는 창을 만든다 (그림은 `_draw` 가 그 창에 그린다)."""
         try:
             k = CARRY_K
@@ -1055,6 +1111,8 @@ class Buddy:
             low = 4
             if self.fine is not None:       # 기울고 늘어난 몸이 안 잘리게
                 w, h, low = w + 2 * MARGIN, h + 2 * MARGIN, low + MARGIN
+            if pulled:                      # 끝까지 늘어나 옆으로 누운 몸까지
+                w, h = max(w, self.height * 5), max(h, self.height * 3 + low)
             self._carry = carry.Carry(self.c, w, h, (w / 2, h - low))
             self._carry.on_grip(self._pad_down, self._pad_move, self._pad_up)
             self._k = 1.0
@@ -1096,7 +1154,12 @@ class Buddy:
     def put_down(self) -> None:
         self._grabbed = False
         self._pad_from = None
+        if self.mode == "늘임":
+            self.fine.pull_off()
+            return
         if self.mode != "끌림":
+            if self.held:       # 꾹 누른 채 조금 움직이다 뗐다: 늘어나지 않았다
+                self.let_go()
             return
         now = self.now()
         on_hand = self.fine is not None and self.fine.dropped()
@@ -1477,6 +1540,15 @@ class Buddy:
 
     # -------------------------------------------------- 휠 → 빙글
     def wheel(self, x: float | None, y: float | None, delta: int) -> None:
+        if self.mode == "공" and self._hit(x, y):
+            now = self._touched = self.now()
+            self._spins = [t for t in self._spins if now - t <= SPIN_WINDOW] + [now]
+            if len(self._spins) >= SPIN_FAINT:      # 너무 돌렸다: 풀리며 어질하다
+                self._spins = []
+                self.fine.ball_off()
+            else:
+                self.fine.pup.ball_push(330.0)
+            return
         if not self._hit(x, y) or self.mode not in ("", "복귀", "봄") or self.held:
             return
         now = self.now()
@@ -1492,6 +1564,11 @@ class Buddy:
         if len(self._spins) >= SPIN_FAINT:  # 너무 돌렸다: 어지러워 비틀댄다 (기절은 흔들기 3단계 전용)
             self._spins = []
             self._faint("헤롱")
+            return
+        if self.fine is not None and self._carry is None and self.fine.ball_on(len(self._spins)):
+            self.mode = "공"
+            self.target = self._ret = None
+            self.y = self.vy = 0.0
             return
         if self.motion == "빙글" and self.busy:
             self.until = min(now + 3.0, self.until + 0.5)
@@ -1554,21 +1631,28 @@ class Buddy:
         self._dirty = True
 
     # -------------------------------------------------- 커서 (쳐다보기 · 갸웃 · 간지럼)
-    def _watch(self, now: float) -> None:
-        """커서가 가까이 오면 한 번 정해 떠날 때까지 그것 하나 (11-21 1모션).
-        가까이 WATCH_LOOK 머물러야 쳐다보기, 몸 위에 HOVER_SEC 머물면 갸웃으로 오른다.
-        그 전에는 그 자리에 멈춰 선다(`_freeze`). 그사이 문지르면 간지럼으로 올라간다."""
+    def _cursor(self) -> tuple | None:
+        """커서와 몸 가운데의 화면 자리 (px, py, cx, cy). 모르면 None."""
         try:
             if self.pointer is not None:
                 px, py = self.pointer()
             else:
                 if not self.c.winfo_viewable():
-                    return
+                    return None
                 px, py = self.c.winfo_pointerxy()
-            cx = self.c.winfo_rootx() + self.x
-            cy = self.c.winfo_rooty() + self.y1 + self.y - self.height / 2
+            return (px, py, self.c.winfo_rootx() + self.x,
+                    self.c.winfo_rooty() + self.y1 + self.y - self.height / 2)
         except (tk.TclError, TypeError, ValueError):
+            return None
+
+    def _watch(self, now: float) -> None:
+        """커서가 가까이 오면 한 번 정해 떠날 때까지 그것 하나 (11-21 1모션).
+        가까이 WATCH_LOOK 머물러야 쳐다보기, 몸 위에 HOVER_SEC 머물면 갸웃으로 오른다.
+        그 전에는 그 자리에 멈춰 선다(`_freeze`). 그사이 문지르면 간지럼으로 올라간다."""
+        at = self._cursor()
+        if at is None:
             return
+        px, py, cx, cy = at
         if self.fine is not None:
             self.fine.saw(now, px - cx, py - cy)
         if abs(px - cx) > WATCH_NEAR or abs(py - cy) > WATCH_NEAR:  # 커서가 갔다
@@ -1686,7 +1770,7 @@ class Buddy:
         if away:
             if self.mode == "놀이":  # 놀던 물건을 거두고 바 안으로
                 self.fun.fold()
-            if self.mode in ("기절", "끌림", "날기", "던짐", "꽈당", "헉헉", "앉음", "냠냠"):
+            if self.mode in ("기절", "끌림", "날기", "던짐", "꽈당", "헉헉", "앉음", "냠냠", "늘임", "공"):
                 return  # 지금 손에 잡혀 있거나 뻗어 있거나 바 밖이다. 다음에 앱이 다시 알려 준다
             self._ret = None
             self._end_look()
@@ -1722,7 +1806,7 @@ class Buddy:
     def _interacting(self) -> bool:
         """누르기 반응처럼 mode 없이 도는 상호작용 그림을 트는 중인가."""
         return ((self.busy and self.motion in pack.INTERACT) or self._pending is not None or self.held
-                or self._hop_at is not None)
+                or self._hop_at is not None or self.fine is not None and self.fine.sulking)
 
     def celebrate(self) -> None:
         if self.mode or self._interacting():
@@ -1985,6 +2069,8 @@ class Buddy:
             else:
                 self.mode = ""
             return
+        if self.fine is not None and not self.mode and self._mood not in ("잠", "오류") and self.fine.sulks():
+            return
         if self.mode == "자리비움" or self._mood in ("잠", "오류"):
             if abs(self.x - self.home_x) > 2:
                 self.target = self.home_x
@@ -2206,6 +2292,11 @@ class Buddy:
             if abs(self.y) <= 0.05 and abs(self.vy) <= 0.05:
                 self.y = self.vy = 0.0
             dirty = True
+        if self.mode == "늘임":
+            return self._pulling(now) or dirty
+        if self.mode == "공":
+            self.fine.ball_tick(now)
+            return True
         if self.mode == "놀이":
             return self.fun.play_tick(now, dt / 1000) or dirty
         speed = self._walk_speed()

@@ -181,6 +181,9 @@ def clean(got) -> dict:
 
 # ---------------------------------------------------------------- 그림 한 줄 · 고르기
 DOLL = "인형"
+STILL = "*가만"
+# 줄을 안 거치고 이름으로 찾는 자세 (없으면 그 일도 없다): 삐져 등 돌림 · 풀려 돌아봄 · 공이 풀림 · 늘어났다 제 몸을 봄
+TURNED, PEEK, UNROLL, SEE_SELF = "등돌림", "힐끔", "공 풀림", "제 몸 봄"
 
 
 class Shot:
@@ -225,6 +228,10 @@ class Fine:
         self.poses = {os.path.join(folder, DOLL, n): p for n, p in conf.get("자세", {}).items()
                       if model is not None and p["몸"] in model.bodies}     # 그림 이름 → 자세
         names = {os.path.basename(k) for k in self.poses}
+        self.still = ""             # 늘어나거나 공인 동안의 자세 (몸은 셈이 고른다)
+        if self.poses and model.sit:
+            self.still = os.path.join(folder, DOLL, STILL)
+            self.poses[self.still] = {"몸": model.sit, "길이": 1.0, "되풀이": True, "툭": {}, "줄": [], "칸 ms": 80.0}
         self.base = conf.get("기준 높이")
         self.folder = folder
         self.mids = conf.get("몸 가운데", {})
@@ -263,6 +270,11 @@ class Fine:
                     return shot, self.last[when]
                 return shot, now_key if now_key in shot.keys else rng.choice(shot.keys)
         return None
+
+    def pose(self, name: str) -> str:
+        """자세 이름 → 그림 이름. 없으면 빈 글자."""
+        key = os.path.join(self.folder, DOLL, name)
+        return key if name and key in self.poses else ""
 
     def keys(self, when=None) -> list[str]:
         """쓰이는 그림들 (미리 풀 것)."""

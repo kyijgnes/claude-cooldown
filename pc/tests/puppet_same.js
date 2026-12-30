@@ -10,9 +10,9 @@ for (const [name, job] of Object.entries(jobs)) {
   st.쉼 = 1e9; st.쪽 = job.쪽; const rows = [];
   if (job.손) st.손.x = job.손[0][0], st.손.y = job.손[0][1];
   for (let i = 0; i < job.틱; i++) {
-    const p = job.손 && job.손[i + 1];
-    const got = I.틱(st, { 손: p ? { x: p[0], y: p[1] } : null, 누름: !!p, 잡힘: !!p && i === 0, 일: job.자세 && i === job.때 ? [{ 때: '누름' }] : [] });
-    rows.push({ 값: ['쏠림', '눌림', '흔들', '휨', '늘임', '꼬리각', '굽이', '끝', '뜀', '옆', '돌림'].map(k => num(st[k].v)).concat(num(st.흔든만큼), num(st.삐짐), num(st.말랑.v), ...st.귀.map(e => num(e.v)), ...st.발.map(e => num(e.v))),
+    const p = job.손 && job.손[i + 1], 당김 = !!job.당김;
+    const got = I.틱(st, { 손: p ? { x: p[0], y: p[1] } : null, 누름: !!p && !당김, 잡힘: !!p && i === 0 && !당김, 늘이기: !!p && 당김, 일: (job.일 || {})[i] ? [job.일[i]] : job.자세 && i === job.때 ? [{ 때: '누름' }] : [] });
+    rows.push({ 값: ['쏠림', '눌림', '흔들', '휨', '늘임', '꼬리각', '굽이', '끝', '뜀', '옆', '돌림'].map(k => num(st[k].v)).concat(num(st.흔든만큼), num(st.삐짐), num(st.말랑.v), ...st.귀.map(e => num(e.v)), ...st.발.map(e => num(e.v))).concat(num(st.길이.v), num(st.기움.v), num(st.납작.v), num(st.공 ? st.공.각 : 0)),
       그림: got.filter(g => g.판 !== '얼굴').map(g => [g.칸, ...g.m.slice(0, 4).map(num), num(g.m[4] - st.x), num(g.m[5] - st.y)]), 때: st.때, 낙하: [num(st.낙하.vx), num(st.낙하.vy)], y: num(st.y) });
   }
   out[name] = rows;

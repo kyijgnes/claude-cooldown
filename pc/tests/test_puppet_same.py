@@ -17,7 +17,7 @@ import cooldown_puppet as cp  # noqa: E402
 SAVED = os.path.join(HERE, "puppet_same.json")
 KEYS = ("쏠림", "눌림", "흔들", "휨", "늘임", "꼬리각", "굽이", "끝", "뜀", "옆", "돌림")
 
-MORE = ("흔든 만큼", "삐짐", "말랑", "귀0", "귀1", "발0", "발1", "발2", "발3")
+MORE = ("흔든 만큼", "삐짐", "말랑", "귀0", "귀1", "발0", "발1", "발2", "발3", "길이", "기움", "납작", "공 각")
 
 
 def drags():
@@ -43,27 +43,51 @@ def jobs():
     out |= {f"던짐 {n}": {"손": way, "틱": 34, "쪽": s, "바닥": 3700} for n, s in (("오른쪽", 1), ("왼쪽", -1))}
     pose["발듦"] = {"몸": dp.LIFT, "길이": 2, "되풀이": False, "툭": {}, "줄": [[0, {"얼굴": "놀람", "쏠림": 3}]]}
     out |= {f"누름 {n}": {"자세": p, "때": 10, "틱": 55, "쪽": s} for s, (n, p) in zip((1, -1, 1), pose.items())}
+    def pull(fx, fy, hold=40):
+        return [[round(4000 + fx(min(1, i / 16)), 3), round(3000 + fy(min(1, i / 16)), 3)] for i in range(hold + 1)]
+    for s in (1, -1):
+        for n, w in {"위로": pull(lambda p: 0, lambda p: -260 * p), "비스듬히": pull(lambda p: 190 * p, lambda p: -150 * p),
+                     "호떡": pull(lambda p: 5 * p, lambda p: 60 * p), "조금 눌림": pull(lambda p: 0, lambda p: 18 * p)}.items():
+            out[f"늘이기 {n} {s}"] = {"손": w, "당김": True, "틱": 90, "쪽": s}
+        spin = {str(5 + 4 * i): {"때": "빙글", "번": 4 + i} for i in range(4)}
+        out[f"공 {s}"] = {"일": spin | {"40": {"때": "누름"}, "60": {"때": "간지럼", "결": "결대로"}}, "틱": 120, "쪽": s}
     return out | {"가만히": {"틱": 120, "쪽": 1}}
 
 
 def play(job, want):
     """위젯의 셈에 같은 손길을 넣는다 → [(값, [꼬리, 몸, 귀, 발])]. 떨어지는 빠르기와 높이는 위젯이 따로 셈하므로 기준의 것을 쓴다."""
     p, sign, rows = cp.Puppet(cp.Model(dp.model(), ""), 1), job["쪽"], []
-    p.pose = {**p.pose, "몸": dp.HANG if "손" in job else dp.SIT}
-    if "손" in job:
+    pulled = job.get("당김")
+    p.pose = {**p.pose, "몸": dp.HANG if "손" in job and not pulled else dp.SIT}
+    if pulled:
+        p.pull_on()
+    elif "손" in job:
         p.grab(*job["손"][0])
     for i in range(job["틱"]):
         if job.get("때") == i:
             p.begin(cp.clean_pose(job["자세"]))
         now, hand, hung = want[i], job["손"][i + 1] if i + 1 < len(job.get("손", ())) else None, p.grip
-        if hand is None and "손" in job:
+        act = job.get("일", {}).get(str(i))
+        if act and p.ball is None:
+            p.ball_on()
+        elif act:
+            {"빙글": lambda: p.ball_push(330), "누름": lambda: p.ball_push(160, hop=True), "간지럼": p.ball_nap}[act["때"]]()
+        if pulled:
+            if hand is None:
+                p.pull_off()
+            else:
+                (x0, y0), (x, y) = job["손"][1], hand
+                p.pull_to((x - x0) * sign, y0 - y)
+                hand = None
+        elif hand is None and "손" in job:
             if now["때"] != "떨어짐":
                 break           # 닿은 틱부터는 위젯이 다른 차례로 내려앉는다
             p.let_go()
         p.tick(hand, sign, (now["낙하"][0] * sign, now["낙하"][1]) if now["때"] == "떨어짐" else None,
                floor=job.get("바닥", 8000) - now["y"] + hung[1] if hung else None)
         gx, gy = p.grip or (0, 0)       # 만져보기는 쥔 손에서, 위젯은 발에서 잰다
-        rows.append(([p.v[k].v for k in KEYS] + [p.shaken, p.sulk, p.v["말랑"].v] + [e.v for e in p.ears] + [f.v for f in p.paws[:4]],
+        rows.append(([p.v[k].v for k in KEYS] + [p.shaken, p.sulk, p.v["말랑"].v] + [e.v for e in p.ears] + [f.v for f in p.paws[:4]]
+                    + [p.long.v, p.lean.v, p.flat.v, p.ball["각"] if p.ball else 0.0],
                      [[c, *m[:4], m[4] - sign * gx, m[5] - gy] for _, c, m in p.plan(sign)[:-1]]))
     return rows
 
@@ -80,7 +104,7 @@ def gaps(want):
             assert len(row["그림"]) == len(plan)
             for k, a, b in zip(KEYS + MORE, row["값"], vals):
                 worst = max(worst, (abs(a - b), f"{i}틱 {k} {a} {b:.4f}"))
-            for part, a, b in zip(("꼬리", "몸", "귀0", "귀1", "발0", "발1", "발2", "발3"), row["그림"], plan):
+            for part, a, b in zip(range(9), row["그림"], plan):
                 worst = max(worst, *((abs(x - y), f"{i}틱 {part} 그림[{n}] {x} {y:.4f}") for n, (x, y) in enumerate(zip(a, b))))
         out[name] = worst
     return out

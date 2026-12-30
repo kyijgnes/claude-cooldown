@@ -13,9 +13,10 @@ import fine_pack as fp  # noqa: E402
 
 CHAR = "인형족"
 WHITE, INK, TIP = fp.WHITE, fp.INK, fp.TIP
-SIT, WALK, HANG, LIFT = "앉음", "걷기", "매달림", "발듦"
+SIT, WALK, HANG, LIFT, BACK = "앉음", "걷기", "매달림", "발듦", "등돌림"
+LONGS, FLATS = (1.3, 1.63, 1.95, 2.27), (0.67, 0.46)
 FACES = [f"보통_{x}_{y}" for y in (-1, 0, 1) for x in (-2, -1, 0, 1, 2)] + [
-    "반감음", "감음", "못마땅", "못마땅_-2", "못마땅_2", "놀람", "어질", "흐뭇", "도는눈_0", "도는눈_1", "도는눈_2"]
+    "반감음", "감음", "못마땅", "못마땅_-2", "못마땅_2", "놀람", "어질", "흐뭇", "도는눈_0", "도는눈_1", "도는눈_2", "질끈", "헉", "아찔", "더못마땅", "화남"]
 BENDS, TIPS = [-36, -18, 0, 18, 36], [-28, 0, 28]
 # 앉은 몸의 자리 (발에서 잰 무대 px)
 PLACES = {"기본": [["머리", [-70, -330, 90, -230]], ["볼", [-70, -230, 90, -150]], ["발", [-70, -25, 80, 20]], ["배", [-70, -150, 80, -25]]]}
@@ -42,6 +43,24 @@ def body(lean=0, low=False):
             d.ellipse((x - 63, y - 41, x + 63, y + 41), fill=WHITE)
     for x in (110, 190):
         d.ellipse((x - 20, 325, x + 20, 350), fill=WHITE, outline=INK, width=6)
+    return im
+
+
+def on_floor(im, high=700):
+    out = Image.new("RGBA", (im.width, high), (0, 0, 0, 0))
+    out.paste(im, (0, high - im.height))
+    return out
+
+
+def longer(k):
+    """머리 높이가 `k` 배인 몸."""
+    im = body()
+    return im.resize((im.width, round(im.height * k))) if k * im.height <= 700 else im.resize((im.width, 700))
+
+
+def round_body():
+    im = Image.new("RGBA", (300, 360), (0, 0, 0, 0))
+    ImageDraw.Draw(im).ellipse((62, 164, 246, 348), fill=WHITE, outline=INK, width=9)
     return im
 
 
@@ -92,8 +111,11 @@ def poses():
         "잡힘": p(HANG, .4, "놀람"), "들림": p(HANG, 4, "못마땅", loop=True), "들림 어질": p(HANG, 4, "어질", loop=True),
         "꼬리 잡힘": {**p(HANG, 4, "놀람", loop=True, 돌림=180, 꼬리각=270), "잡는 점": [-10, -40]},
         "공중": p(HANG, 4, "놀람", loop=True), "내려놓음": p(SIT, .8, "못마땅"), "서서 어질": p(SIT, 4, "어질", loop=True),
+        "등돌림": p(BACK, 2.4), "힐끔": p(SIT, .8, "못마땅"), "공 풀림": p(SIT, .8, "어질"), "제 몸 봄": p(SIT, .8, "보통"),
+        "꾹": p(SIT, 4, "감음", loop=True, 눌림=2), "달램": {**p(BACK, 1.2, loop=True), "삐짐빼기": 1.6, "풀리면": "힐끔"},
+        "부르르": {**p(SIT, .6, "질끈"), "다음": "다듬기"}, "다듬기": p(SIT, .8, "감음"),
         "맴돎": p(SIT, 1.2, "어질", loop=True), "지나감": p(SIT, .6, "놀람"), "잠결": p(SIT, .8, "반감음"),
-        "참음": p(SIT, 4, "못마땅", loop=True), "풀림": p(SIT, 4, "흐뭇", loop=True), "거꾸로": p(SIT, 4, "못마땅", loop=True, 꼬리각=110)}
+        "참음": p(SIT, 4, "못마땅", loop=True), "풀림": p(SIT, 4, "흐뭇", loop=True), "거꾸로": {**p(SIT, 4, "못마땅", loop=True, 꼬리각=110), "다음": "부르르"}}
 
 
 def acts():
@@ -105,7 +127,8 @@ def acts():
         "기절": [{"들림": 1, "인형": "들림 어질"}, {"인형": "서서 어질"}],
         "맴돎": [{"인형": "맴돎"}], "지나감": [{"인형": "지나감"}], "잠결": [{"인형": "잠결"}],
         "날아감": [{"인형": "공중"}], "놓임": [{"인형": "내려놓음"}], "쳐다보기": [{"인형": "서기"}],
-        "간지럼": [{"결": "결대로", "초": [0, 1.5], "인형": "참음"}, {"결": "결대로", "인형": "풀림"}, {"인형": "거꾸로"}]}
+        "눌림": [{"인형": "꾹"}],
+        "간지럼": [{"삐짐": [3, 9], "결": "결대로", "인형": "달램"}, {"결": "결대로", "초": [0, 1.5], "인형": "참음"}, {"결": "결대로", "인형": "풀림"}, {"인형": "거꾸로"}]}
 
 
 def model():
@@ -117,13 +140,24 @@ def model():
             c["발"] = [[-40, 0, -8, 0], [30, 0, 8, 0], [10, -90, 14, 1], [50, -90, 24, 1]]
         if low:
             c |= {"눌림": 0.1, "꼬리": [150, 140, 120, 100]}
+        if name.startswith(BACK):
+            c |= {"얼굴없음": True, "꼬리앞": True}
         return {**c, **({"잡는 점": [-20, -290]} if hang else {})}
+    def tall(name, k):
+        c = cell(name)
+        up = -250 * (k - 1)
+        c["머리"][1] += up
+        c["얼굴"][5] += up
+        c["귀"] = [[x, y + up] for x, y in c["귀"]]
+        return {**c, "길이": k}
     cells = [cell(f"{SIT}{n:+d}", n) for n in range(-4, 5)] + [cell(f"{WALK}{i}", low=True) for i in range(4)] \
         + [cell(f"{HANG}{n:+d}", 0, hang=True) for n in range(-2, 3)] \
-        + [cell(f"{LIFT}{n:+d}", n) for n in range(-1, 2)]
+        + [cell(f"{LIFT}{n:+d}", n) for n in range(-1, 2)] \
+        + [tall(f"긴몸+{i}", k) for i, k in enumerate(LONGS)] + [tall(f"납작+{i}", k) for i, k in enumerate(FLATS)] \
+        + [{**cell("공+0"), "중심": [4, -92]}] + [cell(f"{BACK}{n:+d}", n) for n in range(-1, 2)]
     return {
         "서기높이": 340,
-        "몸": {"파일": "몸.webp", "칸": [300, 360], "줄": 6, "원점": [150, 348], "칸들": cells},
+        "몸": {"파일": "몸.webp", "칸": [300, 700], "줄": 6, "원점": [150, 688], "칸들": cells},
         "꼬리": {"파일": "꼬리.webp", "칸": [280, 280], "줄": 5, "원점": [240, 140], "굽이": BENDS, "끝": TIPS, "기준각": 180, "마디": [60, 60, 50, 40],
                "칸들": [f"꼬리{i}" for i in range(len(BENDS) * len(TIPS))]},
         "얼굴": {"파일": "얼굴.webp", "칸": [120, 60], "줄": 6, "원점": [60, 30], "칸들": FACES, "기준": [1, 0, 0, 1, 0, 0]},
@@ -134,8 +168,10 @@ def build(root, name=CHAR):
     home = fp.build(root, name, detail=False)
     fine = os.path.join(home, "세부")
     os.makedirs(fine, exist_ok=True)
-    sheet(os.path.join(fine, "몸.webp"), [body(n) for n in range(-4, 5)] + [body(low=True)] * 4 + [body()] * 5 + [body(n) for n in range(-1, 2)], 300, 360, 6)
-    sheet(os.path.join(fine, "귀.webp"), [ear()] * 42, 50, 60, 8)
+    sit = [body(n) for n in range(-1, 2)]
+    sheet(os.path.join(fine, "몸.webp"), [on_floor(b) for b in [body(n) for n in range(-4, 5)] + [body(low=True)] * 4 + [body()] * 5 + sit
+                                         + [longer(k) for k in LONGS + FLATS] + [round_body()] + sit], 300, 700, 6)
+    sheet(os.path.join(fine, "귀.webp"), [ear()] * 62, 50, 60, 8)
     sheet(os.path.join(fine, "발.webp"), [paw()] * 2, 44, 50, 2)
     sheet(os.path.join(fine, "꼬리.webp"), [tail(b, t) for t in TIPS for b in BENDS], 280, 280, 5)
     sheet(os.path.join(fine, "얼굴.webp"), [face(n) for n in FACES], 120, 60, 6)

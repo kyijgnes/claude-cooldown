@@ -14,6 +14,10 @@
 - 귀 칸은 몸 칸마다 둘(몸 칸 번호 × 2 + 0·1)이고 몸 칸의 「귀」가 뿌리 점이다. 발은 매달린 몸 칸의 「발」 [x, y, 기본각, 칸] 자리에 늘어진다.
   둘 다 셈으로만 흔들린다(「귀」 값은 두 귀가 같이 눕는 만큼). 「말랑」은 몸이 옆으로 퍼지는 만큼.
 - 얼굴 `이름_0 … 이름_2` 가 있으면 「이름」만 적어도 0.16초마다 돌아가며 나온다 (도는 눈).
+- 꾹 누른 채 끌면 늘어나거나(`긴몸+0 … 긴몸+3`) 납작해진다(`납작+0 · 납작+1`). 칸의 「길이」는 머리 높이가 앉은 몸의 몇 배인가이고,
+  지금 값과의 차이만 늘이고 줄인다. 휠로 말면 `공+0` 이 「중심」을 축으로 구른다. 이 칸들이 없는 모델은 전과 같다.
+- 「얼굴없음」 칸은 얼굴을 안 그리고(등을 돌린 몸), 「꼬리앞」 칸은 꼬리를 맨 앞에 그린다.
+- 자세의 「다음」은 끝나면 잇는 자세, 「삐짐빼기」는 1초에 풀리는 삐짐, 「풀리면」은 그렇게 다 풀렸을 때의 자세.
 - 좌표는 무대 px(서 있는 키가 「서기높이」), 원점은 발 가운데, y 는 아래가 +. 오른쪽을 보는 몸에서 잰다. 각은 도(시계 방향 +).
 - 한 틱은 40ms 로 못박는다: 그림 세션의 `인형.js` 와 같은 식·같은 수다(고치면 둘 다 고친다).
 """
@@ -46,6 +50,12 @@ STEP_PX = 8.32              # 걷는 칸 하나에 나아가는 무대 px (발�
 SHAKE_FULL = 4.4            # 흔든 만큼의 끝
 SULK_MAX = 8.0
 HEAVY = 900.0               # 이보다 빨리 닿으면 세게 떨어진 것
+SULKY = 3.0                 # 삐짐이 이보다 크면 등을 돌리고 앉는다
+LONG, FLAT, BALL = "긴몸", "납작", "공"
+LONG_AT, FLAT_AT = (1.12, 1.46, 1.78, 2.12), (0.3, 0.66)    # 이 값부터 다음 칸
+LONG_MAX, POP_AT = 2.3, 2.6     # 늘어나는 끝 · 이만큼 넘게 당기면 발이 떨어진다
+FLAT_PX = 40.0              # 이만큼(무대 px) 누르면 다 납작해진다
+BALL_SEC, NAP_SEC = 6.0, 15.0   # 공이 가만히 있다 풀리는 시간 · 공인 채 자는 시간
 FINE_PX = 56                # 이보다 큰 그림은 두 배로 그려 줄이지 않는다
 
 
@@ -190,6 +200,11 @@ class Model:
             _need(one["얼굴"][:4], 4, TURN_MAX)
             if not one["이름"] or one["머리"][1] >= 0 or one["머리"][2] < 0:
                 raise ValueError("몸 칸")
+            one["길이"] = _need([c.get("길이", 1)], 1, 5)[0]
+            one["중심"] = _need(c["중심"], 2) if "중심" in c else None
+            one["얼굴없음"], one["꼬리앞"] = c.get("얼굴없음") is True, c.get("꼬리앞") is True
+            if one["길이"] < 0.2:
+                raise ValueError("길이")
             self.cells.append(one)
         if "귀" in got:
             self.sheets["귀"] = Sheet(got["귀"], folder, [f"귀{i}" for i in range(2 * len(self.cells))])
@@ -208,6 +223,10 @@ class Model:
                 body["값"][int(n)] = i
             else:
                 body["차례"].append(i)
+        self.sit = next(iter(self.bodies))      # 가만히 앉은 몸
+        self.pulls = all(set(range(n)) <= set(self.bodies.get(k, {"값": ()})["값"]) for k, n in ((LONG, len(LONG_AT)), (FLAT, len(FLAT_AT))))
+        ball = self.bodies.get(BALL, {"값": {}})["값"].get(0)
+        self.ball = ball if ball is not None and self.cells[ball]["중심"] else None
         self.bends, self.tips = got["꼬리"]["굽이"], got["꼬리"]["끝"]
         if _nums(self.bends, len(self.bends)) is None or _nums(self.tips, len(self.tips)) is None \
                 or len(self.bends) * len(self.tips) > len(self.sheets["꼬리"].names):
@@ -262,11 +281,14 @@ def _kicks(got) -> dict | None:
 def clean_pose(got) -> dict | None:
     """자세 하나를 약속대로. 모르는 칸이나 틀린 값이 있으면 None."""
     if not isinstance(got, dict) or not isinstance(got.get("몸"), str) or set(got) - {
-            "몸", "길이", "되풀이", "툭", "줄", "칸 ms", "잡는 점", "삐짐더함", "메모"}:
+            "몸", "길이", "되풀이", "툭", "줄", "칸 ms", "잡는 점", "삐짐더함", "다음", "삐짐빼기", "풀리면", "메모"}:
         return None
     long, ms, kick = _nums([got.get("길이", 1.0)], 1), _nums([got.get("칸 ms", 80)], 1), _kicks(got.get("툭", {}))
     rows, grip = got.get("줄", []), _nums(got["잡는 점"], 2, FAR_MAX) if "잡는 점" in got else ()
     sulk = _nums([got.get("삐짐더함", 0)], 1)
+    ease = _nums([got.get("삐짐빼기", 0)], 1)
+    if any(not isinstance(got.get(k, ""), str) for k in ("다음", "풀리면")) or not ease:
+        return None
     if not sulk or not long or not 0.04 <= long[0] <= 120 or not ms or not 20 <= ms[0] <= 5000 or kick is None or grip is None \
             or not isinstance(rows, list) or len(rows) > LINES_MAX:
         return None
@@ -295,6 +317,8 @@ def clean_pose(got) -> dict | None:
     out.sort(key=lambda r: r[0])
     return {"몸": got["몸"], "길이": long[0], "되풀이": got.get("되풀이") is True, "툭": kick, "줄": out, "칸 ms": ms[0],
             **({"삐짐더함": clamp(sulk[0], 0.0, SULK_MAX)} if sulk[0] > 0 else {}),
+            **({"삐짐빼기": clamp(ease[0], 0.0, SULK_MAX)} if ease[0] > 0 else {}),
+            **{k: got[k] for k in ("다음", "풀리면") if got.get(k)},
             **({"잡는 점": grip} if grip else {})}
 
 
@@ -339,11 +363,18 @@ class Puppet:
         self.face = ""
         self.low = False        # 바 안인가 (높이를 넘지 않는다)
         self.base = model.tall
+        self.long, self.lean, self.flat = Spring(1.0), Spring(), Spring()   # 늘어난 배 · 기운 도 · 납작한 만큼
+        self.pull = None        # 늘이는 중 {"버팀", "가로", "위"}
+        self.pulls = 0          # 요즘 늘인 수
+        self.popped = False     # 너무 당겨 발이 떨어졌다
+        self.ball = None        # 공 {"각", "빠르기", "초", "잠", "간", "풀림"}
+        self.mien = ("", 0.0)   # 잠깐 짓는 얼굴과 남은 초
 
     # ---- 자세
     def begin(self, pose: dict) -> None:
         """자세를 처음부터. 용수철 값은 그대로라 앞 자세에서 이어진다."""
         self.pose, self.t, self.line, self.vals = pose, 0.0, 0, {}
+        self.pull = self.ball = None
         self.kick(pose["툭"])
         self.sulk = min(SULK_MAX, self.sulk + pose.get("삐짐더함", 0.0))
         self._lines()
@@ -383,6 +414,7 @@ class Puppet:
     # ---- 손과 공중
     def grab(self, x: float, y: float) -> None:
         self.held, self.flying, self.hand, self.hv = True, False, (x, y), None
+        self.pull, self.ball, self.popped = None, None, False
         self.shaken = self.front = 0.0
         self.v["늘임"].s += 1.6
         self.v["말랑"].s -= 1.2
@@ -391,6 +423,125 @@ class Puppet:
         if self.held:
             self.held, self.hand = False, None
             self.sulk = max(self.sulk, min(SULK_MAX, 1.5 + self.shaken * 1.5))
+
+    # ---- 늘이기
+    def still(self) -> dict:
+        return {"몸": self.m.sit, "길이": 1.0, "되풀이": True, "툭": {}, "줄": [], "칸 ms": 80.0}
+
+    def pull_on(self) -> None:
+        """꾹 누른 손이 끌기 시작했다. 셋째부터는 바닥을 붙들고 버틴다."""
+        self.begin(self.still())
+        self.pull, self.popped, self.mien = {"버팀": self.pulls >= 2, "가로": 0.0, "위": 0.0}, False, ("", 0.0)
+        self.pulls += 1
+
+    def pull_to(self, along: float, up: float) -> None:
+        """당기기 시작한 자리에서 손까지 (앞쪽, 위쪽) 무대 px."""
+        if self.pull is not None:
+            self.pull["가로"], self.pull["위"] = along, up
+
+    def pull_off(self) -> None:
+        """놓았다: 퐁 돌아와 출렁이거나 뽁 튀어오른다."""
+        if self.pull is None:
+            return
+        self.pull = None
+        if self.flat.v > 0.15:
+            self.v["뜀"].s += self.flat.v * 430
+            self.v["말랑"].s -= 1.6
+        elif self.long.v > 1.15:
+            self.v["말랑"].s += (self.long.v - 1) * 2.0
+            self.v["눌림"].s += (self.long.v - 1) * 22
+        self.mien = "놀람", 0.5
+        self.sulk = max(self.sulk, 1.2)
+
+    @property
+    def bent(self) -> bool:
+        """아직 늘어나거나 출렁이나."""
+        return self.pull is not None or abs(self.long.v - 1) > 0.06 or abs(self.long.s) > 0.9 or abs(self.flat.v) > 0.05 \
+            or abs(self.lean.v) > 2.5
+
+    def _stretch(self) -> None:
+        tall, lean, flat, got = 1.0, 0.0, 0.0, self.pull
+        if got is not None:
+            x, up = got["가로"], got["위"]
+            if up < -6 and abs(x) < -up * 1.5:
+                flat = clamp(-up / FLAT_PX, 0, 1)
+            else:
+                body = self.m.bodies[self.m.sit]
+                head = -self.m.cells[body["값"].get(0, 0)]["머리"][1]
+                high = head + max(up, -head * 0.3)
+                tall = math.hypot(x, high) / head
+                self.popped = tall > POP_AT
+                if got["버팀"]:
+                    tall = 1 + (tall - 1) * 0.72
+                tall, lean = clamp(tall, 1, LONG_MAX), clamp(math.degrees(math.atan2(x, high)), -50, 50)
+        if got is not None and not self.popped:
+            self.long.to(tall, 14, 0.8)
+            self.lean.to(lean, 14, 0.8)
+            self.flat.to(flat, 15, 0.8)
+        else:
+            self.long.to(1.0, 17, 0.2)
+            self.lean.to(0.0, 15, 0.25)
+            self.flat.to(0.0, 22, 0.45)
+        self.long.v, self.flat.v = clamp(self.long.v, 0.8, 2.34), clamp(self.flat.v, -0.12, 1)
+
+    def _squeeze(self, c: dict) -> tuple[float, float]:
+        """늘이고 줄일 배율 (가로, 세로): 칸에 적힌 길이와 지금 값의 차이만."""
+        low = 1 - self.flat.v * 0.66
+        name = self._shape()
+        if name is not None:
+            tall = (self.long.v if name[0] == LONG else low) / c["길이"]
+        else:
+            tall = low if self.flat.v > 0.02 else clamp(self.long.v, 0.86, 1.14)
+        return clamp(1 / math.sqrt(tall), 0.9, 1.12), tall
+
+    def _shape(self) -> tuple | None:
+        """늘어나거나 납작해져 다른 칸을 쓸 때 (무리, 번호)."""
+        if not self.m.pulls or self.hangs or self.m.bodies[self.pose["몸"]]["차례"]:
+            return None
+        for name, v, steps in ((LONG, self.long.v, LONG_AT), (FLAT, self.flat.v, FLAT_AT)):
+            if v > steps[0]:
+                return name, sum(v >= a for a in steps[1:])
+        return None
+
+    # ---- 공
+    def ball_on(self) -> None:
+        """휠에 말려 공이 된다."""
+        self.begin(self.still())
+        self.ball = {"각": 0.0, "빠르기": 0.0, "초": 0.0, "잠": 0.0, "간": 0.0, "풀림": False, "더": 300.0}
+        self.v["말랑"].s -= 1.4
+        self.v["눌림"].s += 10
+
+    def ball_push(self, more: float, hop: bool = False) -> None:
+        """휠로 더 굴리거나 눌러서 통 튀긴다."""
+        g = self.ball
+        g["더"] += more
+        g["초"] = g["잠"] = 0.0
+        if hop:
+            self.v["뜀"].s += 430
+            self.v["말랑"].s -= 0.9
+
+    def ball_nap(self) -> None:
+        self.ball["초"] = 0.0
+        if self.ball["잠"] <= 0:
+            self.ball["잠"] = NAP_SEC
+
+    def ball_hit(self, way: int) -> None:
+        """벽에 닿았다. `way` 는 튕겨 나갈 앞뒤."""
+        self.ball["빠르기"] = abs(self.ball["빠르기"]) * 0.7 * way
+        self.v["말랑"].s += 1
+
+    def _roll(self) -> None:
+        g = self.ball
+        g["초"] += DT
+        g["빠르기"] *= 0.965
+        g["각"] += g["빠르기"] * DT
+        g["간"] += math.radians(g["빠르기"] * DT) * abs(self.m.cells[self.m.ball]["중심"][1])
+        if g["잠"] > 0:
+            g["잠"] -= DT
+            g["풀림"] = g["풀림"] or g["잠"] <= 0
+        elif g["초"] > BALL_SEC:
+            g["풀림"] = True
+        g["빠르기"], g["더"] = g["빠르기"] + g["더"], 0.0     # 이 틱의 손길은 다음 틱부터 구른다
 
     def land(self) -> None:
         """공중에서 바닥에 닿았다."""
@@ -415,6 +566,8 @@ class Puppet:
             self.t -= self.pose["길이"]
             self.line = 0
         self._lines()
+        self._stretch()
+        self.mien = self.mien[0], self.mien[1] - DT
         tail, push = [REST["꼬리각"], REST["굽이"], REST["끝"]], 0.0
         ax = 0.0
         body = self.m.bodies.get(self.pose["몸"])
@@ -443,6 +596,11 @@ class Puppet:
         if not self.held:
             self.shaken = max(0.0, self.shaken - 0.6 * DT)
             self.sulk = max(0.0, self.sulk - DT)
+            ease = self.pose.get("삐짐빼기", 0.0)
+            if ease:
+                self.sulk = max(0.0, self.sulk - ease * DT)
+            elif self.cell()["얼굴없음"]:       # 등을 돌리고 있는 동안은 천천히 풀린다
+                self.sulk = min(SULK_MAX, self.sulk + 0.8 * DT)
         if body and body["차례"]:
             self.walked += min(1.0, went / STEP_PX) if went > 0.05 else DT * 1000 / self.pose["칸 ms"]
             a = self.cell()["꼬리"]
@@ -450,6 +608,10 @@ class Puppet:
                 tail = [a[0], (a[2] - a[0]) / 2, a[3] - a[0] - 1.5 * (a[2] - a[0])]
         elif not hang and not self.held and air is None:
             tail = [m + w * math.sin((self.clock - late) / sec * math.tau) for m, w, sec, late in SWISH.values()]
+        if self.ball is not None:
+            if self.ball["빠르기"]:         # 말린 다음 틱부터 꼬리를 등 뒤로 만다
+                tail = [96.0, 36.0, 36.0]
+            self._roll()
         self._springs(tail, push, long, hang, ax * sign, sign, floor is not None)
         self._look(sign)
         hip = at(self.frame(sign), *self.cell()["엉덩이"])[1]
@@ -553,7 +715,7 @@ class Puppet:
     def calm(self) -> bool:
         """숨 쉬고 꼬리만 살랑이는 중인가 (틱마다 새로 그릴 것 없이)."""
         v = self.v
-        return not self.held and not self.flying and self.lid < 0 and abs(v["쏠림"].s) < 1.5 and abs(v["눌림"].s) < 1.5 \
+        return not self.held and not self.flying and self.ball is None and not self.bent and self.lid < 0 and abs(v["쏠림"].s) < 1.5 and abs(v["눌림"].s) < 1.5 \
             and abs(v["꼬리각"].s) < 25 and abs(v["뜀"].s) < 20 and abs(v["옆"].s) < 20 and abs(v["돌림"].s) < 10 \
             and abs(v["말랑"].s) < 0.06 and all(abs(e.s) < 25 for e in self.ears)
 
@@ -561,8 +723,18 @@ class Puppet:
         self.v[k].v = clamp(self.v[k].v, *SPRINGS[k])
 
     # ---- 얼굴
+    def _mien(self) -> str:
+        """늘어나거나 공인 동안의 얼굴. 자세의 얼굴을 쓰면 빈 글자."""
+        flat, tall, g = self.flat.v, self.long.v, self.ball
+        if self.pull is not None:
+            return "질끈" if flat > 0.6 else "헉" if flat > 0.12 else "아찔" if tall > 2.05 else "더못마땅" if tall > 1.55 \
+                else "화남" if self.pull["버팀"] else "못마땅"
+        if g is not None:
+            return "감음" if g["잠"] > 0 else "아찔" if abs(g["빠르기"]) > 150 else "보통"
+        return self.mien[0] if self.mien[1] > 0 and not self.held else ""
+
     def _look(self, sign: int) -> None:
-        name, m = self.vals.get("얼굴", "보통"), self.m
+        name, m = self._mien() or self.vals.get("얼굴", "보통"), self.m
         eye = self.vals.get("시선", "커서" if name in m.gaze else "딴 데")
         if isinstance(eye, tuple):
             gx, gy = eye
@@ -603,6 +775,11 @@ class Puppet:
         body = self.m.bodies.get(self.pose["몸"])
         if body is None:
             return 0
+        if self.ball is not None:
+            return self.m.ball
+        shape = self._shape()
+        if shape is not None:
+            return self.m.bodies[shape[0]]["값"][shape[1]]
         if body["값"]:
             have = body["값"]
             v = self.v["휨" if self.m.grip(self.pose["몸"]) else "쏠림"].v
@@ -626,14 +803,21 @@ class Puppet:
             tall = v["늘임"].v
             m = mul(mul(move(sign * gx, gy - up), grow(sign, 1)), turn(v["흔들"].v + v["돌림"].v))
             return mul(mul(m, grow(sx / math.sqrt(tall), sy * tall)), move(-gx, -gy))
+        if self.ball is not None:       # 공: 가운데를 축으로 구른다
+            x, y = c["중심"]
+            up = min(up, self.base + 2 * y + 12) if self.low else up
+            m = mul(mul(move(0.0, -up), grow(sign, 1)), mul(move(x, y), turn(self.ball["각"])))
+            return mul(mul(m, grow(1 + v["말랑"].v, 1 - 0.45 * v["말랑"].v)), move(-x, -y))
+        wide, tall = self._squeeze(c)
         air = 0.012 * math.sin(self.clock * math.tau / 3.6) if not self.m.bodies[self.pose["몸"]]["차례"] else 0.0
         sx, sy = ((1 + 0.035 * q - air * 0.5) * (1 + v["말랑"].v) / math.sqrt(v["늘임"].v),
                   (1 - 0.075 * q + air) * (1 - 0.45 * v["말랑"].v) * v["늘임"].v)
+        sx, sy = sx * wide, sy * tall
         if self.low:        # 바 안: 바 높이를 안 넘는다
             top = -c["머리"][1] + c["머리"][2] * 1.2
             sy = min(sy, self.base / top)
             up = min(up, self.base - top * sy + 12)
-        m = mul(mul(move(v["옆"].v * sign, -up), grow(sign, 1)), turn(v["돌림"].v))
+        m = mul(mul(move(v["옆"].v * sign, -up), grow(sign, 1)), turn(v["돌림"].v + self.lean.v))
         return mul(m, grow(sx, sy))
 
     def plan(self, sign: int = 1) -> list:
@@ -642,11 +826,18 @@ class Puppet:
         i, j = near(m.bends, self.v["굽이"].v), near(m.tips, self.v["끝"].v)
         left = (self.v["굽이"].v - m.bends[i]) * 1.5        # 칸 사이 값은 뿌리에서 조금 더 돌려 메운다
         spin = -(self.v["꼬리각"].v - m.tail_base + left)
-        return [("꼬리", j * len(m.bends) + i, mul(mul(b, move(*c["엉덩이"])), turn(spin))),
+        tail = [] if self.ball is not None else [("꼬리", j * len(m.bends) + i, mul(mul(b, move(*c["엉덩이"])), turn(spin)))]
+        front, f = c["꼬리앞"], b
+        if not self.hangs and self.ball is None:    # 얼굴은 안 늘어난다: 늘인 배율을 머리 가운데에서 되돌린다
+            (wide, tall), (x, y, _) = self._squeeze(c), c["머리"]
+            if wide != 1 or tall != 1:
+                f = mul(mul(mul(b, move(x, y)), grow(1 / wide, 1 / tall)), move(-x, -y))
+        return [*(() if front else tail),
                 ("몸", self.cell_i(), b),
                 *(("귀", self.cell_i() * 2 + k, mul(mul(b, move(*p)), turn(self.ears[k].v))) for k, p in enumerate(c.get("귀", ()))),
                 *(("발", int(p[3]), mul(mul(b, move(p[0], p[1])), turn(self.paws[k].v - p[2]))) for k, p in enumerate(c.get("발", ()))),
-                ("얼굴", m.faces.get(self.face, 0), mul(mul(b, c["얼굴"]), m.face_inv))]
+                *(tail if front else ()),
+                *(() if c["얼굴없음"] else [("얼굴", m.faces.get(self.face, 0), mul(mul(f, c["얼굴"]), m.face_inv))])]
 
     def rest_plan(self, pose: dict) -> list:
         """그 자세의 몸이 가만히 있을 때 (자리와 폭을 재는 그림)."""
@@ -662,9 +853,10 @@ class Puppet:
         """발에서 잰 무대 px (x, y) 가 몸의 어디인가. 꼬리는 지금 휜 모양 그대로 본다. `s` 는 그리는 배율."""
         plan = self.plan(sign)
         rows = places.get(self.pose["몸"]) or places.get("기본") or []
-        fx, fy = at(inv(plan[1][2]), x, y)
-        on_body = self._gap("몸", plan[1], x, y, s)
-        tail = self._gap("꼬리", plan[0], x, y, s)
+        row = {p[0]: p for p in plan}
+        fx, fy = at(inv(row["몸"][2]), x, y)
+        on_body = self._gap("몸", row["몸"], x, y, s)
+        tail = self._gap("꼬리", row["꼬리"], x, y, s) if "꼬리" in row else 99.0
         if on_body > 0 and tail < on_body:
             return "꼬리"
         best, far = "", 1e9
