@@ -213,6 +213,19 @@ def test_grab_by_tail_and_bored(hand):
     assert now_pic(h) == "끌림_심심"
 
 
+def test_hand_moves_to_the_grip_without_a_jump(hand):
+    h = hand
+    h.press(*SPOT["배"])
+    x, y = h.spot(*SPOT["배"])
+    at = []
+    for i in range(40):
+        h.b.drag(x, y - 100)
+        h.run(bt.DT)
+        at.append(h.b._carry.at)
+    steps = [math.dist(a, b) for a, b in zip(at[2:], at[3:])]
+    assert max(steps) < 18 and math.dist(at[2], at[-1]) > 15
+
+
 def test_shake_stages_still_win(hand):
     assert {"어질", "헤롱"} <= {s[3] for s in swing(hand, 130, 6, 2.2)}
 

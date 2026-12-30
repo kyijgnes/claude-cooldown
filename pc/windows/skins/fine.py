@@ -82,7 +82,7 @@ class Hands:
         self.tap_place, self.tap_at, self.gap = "", -99.0, 99.0
         self.stage = 0
         self.hand = None                # 끄는 손 자리 (캔버스 좌표)
-        self.grab_at, self.grab_from = 0.0, (0.0, 0.0)
+        self.grab_at, self.grab_from, self.grip = 0.0, (0.0, 0.0), None
         self.speeds: list = []          # (때, vx, vy)
         self.turned = -99.0
         self.moved = buddy.now()
@@ -292,7 +292,7 @@ class Hands:
         b = self.b
         ox, oy = b._grab_off
         self.place = self.place_at(-ox, oy, b._k if b._carry is not None else 1.0)
-        self.hand, self.grab_at, self.grab_from = (x, y), b.now(), (ox, oy)
+        self.hand, self.grab_at, self.grab_from, self.grip = (x, y), b.now(), (ox, oy), None
         self.speeds, self.turned, self.moved = [], -99.0, b.now()
         self.grain = ""
         self.sway.at = None
@@ -300,6 +300,8 @@ class Hands:
     def hold_off(self, now: float) -> tuple[float, float]:
         """손에서 발까지: 처음 잡은 자리에서 그림의 「잡는 점」으로 옮겨 간다."""
         g = self.shot.grip if self.shot is not None else None
+        if g != self.grip:      # 쥐는 자리가 다른 그림으로 바뀌었다: 거기서부터 옮겨 간다 (툭 튀지 않게)
+            self.grip, self.grab_at, self.grab_from = g, now, self.b._grab_off
         if g is None:
             return self.b._grab_off
         w, h = self.board(self.b._k)
