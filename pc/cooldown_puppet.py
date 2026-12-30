@@ -825,7 +825,7 @@ class Puppet:
         m, c, b = self.m, self.cell(), self.frame(sign)
         i, j = near(m.bends, self.v["굽이"].v), near(m.tips, self.v["끝"].v)
         left = (self.v["굽이"].v - m.bends[i]) * 1.5        # 칸 사이 값은 뿌리에서 조금 더 돌려 메운다
-        spin = -(self.v["꼬리각"].v - m.tail_base + left)
+        spin = -(self.v["꼬리각"].v - m.tail_base + left) - (0.0 if self.hangs else self.lean.v)     # 몸이 기울어도 꼬리는 안 눕는다
         tail = [] if self.ball is not None else [("꼬리", j * len(m.bends) + i, mul(mul(b, move(*c["엉덩이"])), turn(spin)))]
         front, f = c["꼬리앞"], b
         if not self.hangs and self.ball is None:    # 얼굴은 안 늘어난다: 늘인 배율을 머리 가운데에서 되돌린다

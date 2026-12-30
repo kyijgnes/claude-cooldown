@@ -67,7 +67,11 @@ def test_stretches_from_the_floor_and_comes_back(hand):
 def test_leans_to_the_hand(hand, way):
     x, y = squeeze(hand)
     pull(hand, x, y, 30 * way, -20)
-    assert hand.b.fine.pup.lean.v * hand.b.fine.sign() * way > 15
+    p, sign = hand.b.fine.pup, hand.b.fine.sign()
+    assert p.lean.v * sign * way > 15
+    root = p.plan(1)[0][2]      # 꼬리는 몸을 따라 눕지 않는다 (바닥 밑으로 안 내려간다)
+    p.lean.v, was = 0.0, root
+    assert abs(p.plan(1)[0][2][1] - was[1]) < .08
 
 
 def test_pressed_down_goes_flat_and_pops(hand):
