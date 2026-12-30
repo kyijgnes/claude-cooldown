@@ -48,6 +48,7 @@ GAZE_SEC = 0.12
 EYE_REACH = 160.0               # 인형의 눈은 이 안의 커서를 본다
 OVER_SEC = 0.8                  # 쓰다듬는 자리는 이 동안 가장 오래 있은 곳
 DOZE_TAPS = 2                   # 자는 중에 이만큼은 눌러도 안 깬다
+ASIDE_OVER = 9      # 제 자리보다 이만큼(px)까지 긴 몸은 왼쪽 틈(칸 끝에서 8px)과 오른쪽 1px 를 빌려 선다
 ROUND_FULL, ROUND_NEAR = 540.0, 10.0     # 커서가 이만큼(도) 맴돌면, 가운데에서 이보다 가까우면 안 센다
 PASS_SPEED, PASS_GAP = 1200.0, 4.0       # 커서가 휙 스친 빠르기(px/초)와 다시 반응할 때까지
 CALM_SEC = 0.12                 # 잔잔한 인형을 새로 그리는 사이
@@ -223,8 +224,11 @@ class Hands:
         """바 안에서 뻗은 꼬리가 막대나 글자를 덮지 않게 비켜 설 px. 제 자리 밖을 지나는 중이면 0."""
         b = self.b
         lo, hi = b.x0, b.reach()
-        if not lo <= b.x <= hi or sum(self.wide) > hi - lo:
+        if not lo <= b.x <= hi:
             return 0
+        over = sum(self.wide) - (hi - lo)
+        if over > 0:        # 꼬리를 길게 뻗었다. 조금 넘치는 만큼은 글자가 먼 왼쪽 틈으로 보낸다
+            return round(hi + 1 - (b.x + self.wide[1])) if b.fenced and over <= ASIDE_OVER else 0
         return round(max(0.0, lo - (b.x - self.wide[0])) or min(0.0, hi - (b.x + self.wide[1])))
 
     def off(self) -> bool:
