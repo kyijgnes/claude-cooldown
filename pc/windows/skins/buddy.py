@@ -2,7 +2,7 @@
 바 캐릭터: 클로디 자리에 사용자가 고른 캐릭터 **한 명**을 세운다.
 
 그림은 `cooldown_pack`(사용자 PC 의 `~/.claude_cooldown_pack/<캐릭터>/<동작>/`), 고른 한 명은
-`cooldown_pack.active()`. 클로디(`claudi.py`)와 같은 약속(`home`·`start`·`react`·`hold`·`let_go`·
+`cooldown_pack.standing()`. 클로디(`claudi.py`)와 같은 약속(`home`·`start`·`react`·`hold`·`let_go`·
 `absorbed`·`to_local`·`on_morph`·`unmorph`, 11-20 부터 `catch`·`drag`·`drop`·`set_away`·
 `set_mood`·`celebrate`)을 지켜서 스킨은 `self.claudi` 이름 그대로 부른다.
 
@@ -214,14 +214,14 @@ def _width(frame) -> int:
 
 
 def mascot(canvas: tk.Canvas, box: tuple[float, float, float, float], **claudi):
-    """카드·아크·표의 마스코트: 고른 캐릭터, 없으면 클로디(`claudi` 는 클로디에만 주는 값).
+    """카드·아크·표의 마스코트: 고른 캐릭터나 기본 캐릭터, 클로디를 골랐으면 클로디(`claudi` 는 클로디에만 주는 값).
     캐릭터는 상자를 안 넘고, 바 위 놀이는 안 켠다. 그림은 창고(`reels.Reels`)에 상한을 두고 쥔다."""
-    name = pack.active()
-    if name is None:
+    got = pack.standing()
+    if got is None:
         return Claudi(canvas, box, **claudi)
     from .reels import Reels
 
-    b = Buddy(canvas, box, name)
+    b = Buddy(canvas, box, got[0], root=got[1])
     b.fenced = True
     b.max_w = min(b.max_w, int(box[2] - box[0]) - 2)  # 어두운 바탕의 밝은 테두리 1px 씩
     b._reels = Reels(canvas)

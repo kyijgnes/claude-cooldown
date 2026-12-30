@@ -3,8 +3,10 @@
 
 그림은 저장소에 넣지 않는다. 각자 PC 의 `~/.claude_cooldown_pack/` 폴더에만 둔다
 (이 저장소는 공개이고 친구들에게 나눠주므로, 남의 그림이 실려 나가면 안 된다).
-캐릭터는 여럿 넣어 둘 수 있고, 위젯에는 고른 **한 명**(`active`)만 나온다. 고른 게 없으면 첫 캐릭터,
-넣은 캐릭터가 하나도 없을 때만 클로디.
+캐릭터는 여럿 넣어 둘 수 있고, 위젯에는 고른 **한 명**(`standing`)만 나온다. 고른 게 없으면 넣은 것 중
+첫 캐릭터, 넣은 캐릭터가 하나도 없으면 프로그램에 든 기본 캐릭터(`DEFAULT`, 12-31 사용자). 클로디는 골랐을 때만.
+기본 캐릭터의 그림은 우리 것이라 `builtin/` 에 실려 나간다(`builtin_pack.py` 가 만든다). 사용자 팩 폴더에 안 들어가고,
+`characters`·`signature` 는 사용자 팩만 보므로 내보내기와 폰으로 보내기에도 안 섞인다.
 
     ~/.claude_cooldown_pack/
         설정.json                  {"바 캐릭터": "<이름>"}   비었거나 없는 이름이면 첫 캐릭터
@@ -54,6 +56,10 @@ from typing import NamedTuple
 # 시험할 때는 CLAUDE_COOLDOWN_PACK 으로 다른 폴더를 가리킨다(사용자 팩을 안 건드리게)
 PACK_DIR = os.environ.get("CLAUDE_COOLDOWN_PACK") or os.path.join(
     os.path.expanduser("~"), ".claude_cooldown_pack")
+# 프로그램에 같이 든 캐릭터 (exe 에서는 `_internal/builtin`)
+BUILTIN_DIR = os.environ.get("CLAUDE_COOLDOWN_BUILTIN") or os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "builtin")
+DEFAULT = "인테그"
 EXTS = (".png", ".gif", ".webp", ".apng")
 
 # 동작 이름 = 폴더 이름 (11-20 둘째: 열일곱 가지, 넷째: 감정 여섯을 더해 스물셋, 11-21: 상호작용 열셋을 더해 서른여섯. 이름은 GPT 그림 분배와 맞춘 것이라 그대로 둔다)
@@ -188,16 +194,55 @@ def set_setting(key: str, value, root: str = PACK_DIR) -> None:
 
 
 def active(root: str = PACK_DIR) -> str | None:
-    """위젯에 세울 캐릭터 이름. None 이면 클로디.
-    ★ 클로디는 세울 캐릭터가 하나도 없을 때만 선다(12-28 사용자). 고른 것이 없거나, 옛 설정대로
-    클로디이거나, 고른 이름이 사라졌으면 고르는 칸의 첫 캐릭터."""
+    """**사용자가 넣은 캐릭터** 중 고른 것. 고른 것이 그 안에 없으면 첫 캐릭터, 넣은 것이 없으면 None.
+    위젯에 서는 것은 `standing` 으로 묻는다(폰으로 보내는 팩만 이쪽을 쓴다)."""
     have = characters(root)
     name = settings(root).get("바 캐릭터")
     return name if name in have else have[0] if have else None
 
 
+# 「클로디」 는 12-28 까지 「고른 것 없음」 의 뜻으로도 적혔다. 고르는 칸에서 진짜로 고른 것은 이 표시가 따로 있다.
+CLAUDI_PICKED = "클로디 고름"
+
+
+def builtins() -> list[str]:
+    """프로그램에 든 캐릭터 (자료가 빠졌으면 빈 줄)."""
+    return [DEFAULT] if any_clip(DEFAULT, BUILTIN_DIR) else []
+
+
+def standing(root: str = PACK_DIR) -> tuple[str, str] | None:
+    """위젯에 세울 캐릭터의 (이름, 그림이 있는 폴더). None 이면 클로디.
+    같은 이름이 둘 다에 있으면 사용자가 넣은 것이 선다."""
+    have, conf = characters(root), settings(root)
+    name = conf.get("바 캐릭터")
+    if name in have:
+        return name, root
+    mine = builtins()
+    if name in mine:
+        return name, BUILTIN_DIR
+    if name == CLAUDI and conf.get(CLAUDI_PICKED) is True:
+        return None
+    return (have[0], root) if have else (mine[0], BUILTIN_DIR) if mine else None
+
+
+def standing_name(root: str = PACK_DIR) -> str:
+    got = standing(root)
+    return got[0] if got else CLAUDI
+
+
+def choices(have: list[str]) -> list[str]:
+    """고르는 칸에 놓을 이름: 기본 캐릭터, 넣은 캐릭터(`have`), 클로디."""
+    return [n for n in builtins() if n not in have] + have + [n for n in (CLAUDI,) if n not in have]
+
+
 def set_active(name: str | None, root: str = PACK_DIR) -> None:
-    set_setting("바 캐릭터", name or CLAUDI, root)
+    """고른 캐릭터를 적는다. None 이면 고른 것 없음."""
+    data = settings(root)
+    data["바 캐릭터"] = name or CLAUDI
+    data.pop(CLAUDI_PICKED, None)
+    if name == CLAUDI:
+        data[CLAUDI_PICKED] = True
+    _write_json(os.path.join(root, "설정.json"), data)
 
 
 def char_settings(char: str, root: str = PACK_DIR) -> dict:
@@ -1381,7 +1426,7 @@ def import_pack(src: str, root: str = PACK_DIR) -> str:
 
 if __name__ == "__main__":
     # 팩 점검: 캐릭터마다 어느 동작을 제 그림으로 갖고 있는지
-    print("팩 폴더:", PACK_DIR, "· 바 캐릭터", active() or CLAUDI)
+    print("팩 폴더:", PACK_DIR, "· 바 캐릭터", standing_name())
     for c in characters():
         mine = [m for m in MOTIONS if clips(c, m)]
         print(f"  {c}: " + ", ".join(f"{m} {len(clips(c, m))}" for m in mine))

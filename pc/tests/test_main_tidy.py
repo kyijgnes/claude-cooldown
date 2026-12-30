@@ -131,7 +131,7 @@ def test_pack_jobs_live_in_more_menu(app, tkroot):  # noqa: F811
 def test_buddy_row(app, tkroot, chars, shown, hidden):  # noqa: F811
     scr = cooldown_main.MainScreen(app, m)
     box = tk.Frame(tkroot)
-    scr._buddy_row(box, chars, None)
+    scr._buddy_row(box, chars, chars[0] if chars else None)
     got = _texts(box)
     assert shown in got and hidden not in got
     tkroot.update_idletasks()

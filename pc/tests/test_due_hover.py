@@ -40,7 +40,7 @@ def tips(w):
 
 @pytest.fixture
 def top(tkroot, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(cooldown_pack, "active", lambda: None)
+    monkeypatch.setattr(cooldown_pack, "standing", lambda: None)
     show = tk.Toplevel.deiconify
     monkeypatch.setattr(tk.Toplevel, "deiconify",  # 시험하는 동안 값 창이 화면에 번쩍이지 않게
                         lambda w: (w.attributes("-alpha", 0.01), show(w))[1])

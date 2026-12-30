@@ -114,6 +114,7 @@ def build() -> int:
         "--clean", "--noconfirm",
         "--name", NAME,
         "--icon", ICON,
+        "--add-data", os.path.join(ROOT, "builtin") + os.pathsep + "builtin",  # 기본 캐릭터 그림 (builtin_pack.py)
         "--paths", ROOT,        # cooldown_core.py
         "--paths", WIN,         # skins 패키지
         os.path.join(WIN, "cooldown_app.py"),
@@ -139,6 +140,9 @@ def zip_dir(folder: str, out: str) -> None:
 
 
 def main() -> int:
+    if not os.path.isdir(os.path.join(ROOT, "builtin", "인테그")):
+        print("! 기본 캐릭터 자료가 없다 (pc/builtin/인테그). builtin_pack.py 로 만든 뒤 다시 돌릴 것.")
+        return 1
     make_icon()
     code = build()
     if code != 0:

@@ -6,4 +6,6 @@ import tempfile
 
 _EMPTY = tempfile.mkdtemp(prefix="cooldown_pack_test_")
 os.environ["CLAUDE_COOLDOWN_PACK"] = _EMPTY
+# 프로그램에 든 기본 캐릭터도 없는 것으로 둔다. 그것을 보는 시험(test_builtin)만 `cooldown_pack.BUILTIN_DIR` 을 바꾼다
+os.environ["CLAUDE_COOLDOWN_BUILTIN"] = os.path.join(_EMPTY, "_기본 없음")
 atexit.register(shutil.rmtree, _EMPTY, ignore_errors=True)

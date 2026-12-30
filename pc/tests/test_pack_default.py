@@ -1,4 +1,4 @@
-"""캐릭터팩이 기본, 클로디는 팩이 하나도 없을 때만 (12-28 사용자).
+"""캐릭터팩이 먼저 (12-28 사용자). 프로그램에 든 기본 캐릭터는 `test_builtin` 이 본다(여기서는 없는 것으로 둔다).
 다섯 디자인 · 고르는 칸 · 위젯 모양 작은 그림 · 팩 넣기와 빼기. 팩 폴더는 conftest 가 준 임시 폴더."""
 import os
 import shutil
@@ -171,17 +171,17 @@ def _labels(w):
     return out
 
 
-def test_picker_has_no_claudi(tkroot, screen):  # noqa: F811
+def test_picker(tkroot, screen):  # noqa: F811
     def shown():
         box = tk.Frame(tkroot)
         screen._buddy_row(box, pack.characters(), pack.active())
         return _labels(box)
 
-    assert shown() == ["캐릭터팩 넣기"]
+    assert shown() == ["캐릭터팩 넣기", "클로디"]
     put("나비")
-    assert shown() == ["⋯", "나비"]
+    assert shown() == ["⋯", "나비", "클로디"]
     put("가지")
-    assert shown() == ["⋯", "가지", "나비"]
+    assert shown() == ["⋯", "가지", "나비", "클로디"]
     screen._set_buddy("나비")
     assert pack.active() == "나비"
 

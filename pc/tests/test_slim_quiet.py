@@ -68,9 +68,9 @@ def packdir(tmp_path, monkeypatch):
     root = str(tmp_path)
     _png(os.path.join(root, CHAR, "서기", "1.png"), (90, 120, 200, 255))
     chosen = {"name": CHAR}
-    monkeypatch.setattr(slim.cooldown_pack, "active", lambda *a: chosen["name"])
+    monkeypatch.setattr(slim.cooldown_pack, "standing", lambda *a: chosen["name"] and (chosen["name"], root))
     real = slim.Buddy
-    monkeypatch.setattr(slim, "Buddy", lambda c, box, name: real(c, box, name, root=root))
+    monkeypatch.setattr(slim, "Buddy", lambda c, box, name, root=root: real(c, box, name, root=root))
     monkeypatch.setattr(slim.Buddy, "room_for", real.room_for, raising=False)
     return chosen
 

@@ -310,7 +310,7 @@ class SlimSkin(Skin):
         #   그 위에 또 더하면 바가 끝없이 는다(11-20 마당 폭에서 실제로 겪음).
         #   넓은 바는 늘 클래스에 적힌 폭에서, 좁은 바는 아래에서 글꼴로 다시 잰다.
         self.width = type(self).width
-        self.buddy_name = cooldown_pack.active()  # 바 캐릭터 (없으면 클로디)
+        self.buddy_name, self.buddy_root = cooldown_pack.standing() or (None, None)  # 바 캐릭터 (없으면 클로디)
         self.f_label = tkfont.Font(parent, family=KR, size=9)
         self.f_value = tkfont.Font(parent, family=NUM, size=13, weight="bold")
         self.f_small = tkfont.Font(parent, family=KR, size=8)
@@ -485,7 +485,7 @@ class SlimSkin(Skin):
         # 제 자리가 있으면 그림이 그 밖의 숫자·글자를 덮지 않는다(`fenced`). 좁은 바는 자리가 좁아 넓은 그림을 거기에 맞춘다.
         if self.buddy_name:
             box = self.buddy_box if own_room else (week_end + MIN_LEFT, 0, self.content_w - PAD_R, self.h)
-            self.claudi = Buddy(self.c, box, self.buddy_name)
+            self.claudi = Buddy(self.c, box, self.buddy_name, root=self.buddy_root)
             if self.compact:
                 self.claudi.max_w = min(self.claudi.max_w, int(box[2] - box[0]) - 2)  # 테두리 1px 씩
             self.claudi.fenced = own_room

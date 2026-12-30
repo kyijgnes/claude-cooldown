@@ -53,9 +53,9 @@ def bar(base, pack_root, monkeypatch, tmp_path):
     def build(key, no_five=False, theme="dark", model="Fable", gap=(-420, -8), pct=100.0, words=True):
         set_palette(theme)
         monkeypatch.setattr(cp, "play_file", lambda: str(tmp_path / "차림.json"))
-        monkeypatch.setattr(slim.cooldown_pack, "active", lambda: td.CHAR)
+        monkeypatch.setattr(slim.cooldown_pack, "standing", lambda: (td.CHAR, pack_root))
         monkeypatch.setattr(slim, "Buddy", type("시험 캐릭터", (Buddy,), {
-            "__init__": lambda self, c, box, name: Buddy.__init__(self, c, box, name, root=pack_root)}))
+            "__init__": lambda self, c, box, name, root: Buddy.__init__(self, c, box, name, root=pack_root)}))
         monkeypatch.setattr(Buddy, "start", lambda self: None)
         old = Buddy.open_play
         monkeypatch.setattr(Buddy, "open_play", lambda self, inline=True: old(self, inline=True))
