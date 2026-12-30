@@ -7,6 +7,7 @@ import os
 import sys
 
 import pytest
+from PIL import Image
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -202,7 +203,7 @@ def test_grab_by_tail_and_bored(hand):
     h.run(1)
     assert now_pic(h) == "끌림_꼬리"
     # 손은 그림의 잡는 점(꼬리)에 있다
-    bw, bh = h.b.fine.board(h.b._k)
+    bw, bh, _ = h.b.fine.board(h.b._k)
     ox, oy = h.b._grab_off
     assert abs(ox - .3 * bw) < 1 and abs(oy - .2 * bh) < 1
     h.down = False
@@ -362,6 +363,21 @@ def test_one_scale_for_every_picture(hand):
     assert low.height < tall.height * .7
 
 
+def test_off_center_picture_stands_on_its_middle(tmp_path):
+    """한쪽에 꼬리가 길어도 몸 가운데가 그림의 가운데에 온다."""
+    im = Image.new("RGBA", (200, 184), (0, 0, 0, 0))
+    im.paste((255, 0, 0, 255), (140, 40, 180, 184))       # 몸
+    im.paste((0, 0, 255, 255), (0, 150, 140, 184))        # 꼬리
+    p = str(tmp_path / "a.webp")
+    im2 = im.copy()
+    im2.putpixel((150, 60), (0, 255, 0, 255))
+    im.save(p, save_all=True, append_images=[im2], lossless=True)
+    shape = {}
+    got, _ = cf.load_board(cf.clip_of(p), 184, 46, None, shape, .8)
+    red = [x for x in range(got[0][0].width) if got[0][0].getpixel((x, 20))[3] > 128]
+    assert abs((red[0] + red[-1] + 1) / 2 - got[0][0].width / 2) <= 1 and shape[p] == (200, 184, .8)
+
+
 def test_bent_picture_keeps_feet(hand):
     """기울이고 눌러도 발 자리는 그대로다."""
     im = fp.ferret().crop((60, 20, 220, 200)).resize((40, 45))
@@ -407,7 +423,7 @@ def test_unknown_or_broken_rows_are_dropped():
                     "반응": {"누름": [{"그림": "a.webp", "모르는 조건": 1}, {"그림": "../a.webp"}, {"그림": "b.webp", "번": "둘"},
                                     {"그림": "c.webp", "번": [2, 3], "격자": [["없는 축", 3]]}, {"그림": "d.webp", "번": 2}],
                              "없는 때": [{"그림": "a.webp"}], "하트": 7}})
-    assert got == {"자리": {"기본": [["배", [0, 0, 1, 1]]]}, "반응": {"누름": [{"그림": "d.webp", "번": 2.0}]}}
+    assert got == {"몸 가운데": {}, "자리": {"기본": [["배", [0, 0, 1, 1]]]}, "반응": {"누름": [{"그림": "d.webp", "번": 2.0}]}}
     for bad in (None, [], 3, {"반응": []}, {"자리": [], "반응": {"누름": {}}}, {"흔들림": {"기울기": float("nan")}}):
         assert cf.clean(bad)["반응"] == {}
 

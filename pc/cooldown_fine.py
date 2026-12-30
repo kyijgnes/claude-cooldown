@@ -6,6 +6,7 @@
     <캐릭터>/세부/<이름>.webp        한 폴더에 모두 (이름은 자유)
     <캐릭터>/세부/움직임.json
         {"기준 높이": 184,
+         "몸 가운데": {"a.webp": 0.6, "서기/서기.webp": 0.55},
          "자리": {"기본": [["꼬리", [왼, 위, 오른, 아래]], ...], "<동작이나 그림 이름>": [...]},
          "반응": {"<때>": [{"그림": "a.webp" 또는 [...], <조건>, "재생": "한 번", "다음": "b.webp", "다시": 3,
                             "격자": [["몸", 7], ["꼬리", 5]], "잡는 점": [0.5, 0.1]}, ...]},
@@ -15,8 +16,10 @@
   맞는 줄이 없으면 그 동작의 원래 그림이 나온다.
 - 조건(`CONDS`)은 글자 하나·글자 목록·수 하나·[최소, 최대]. 모르는 조건이 적힌 줄은 버린다
   (조건을 모른 채 트는 것보다 안 트는 것이 낫다).
-- 좌표는 전부 **판**(그림 파일 한 장의 네모) 기준 0~1, 오른쪽을 보는 그림에서 잰다. 판의 가로 가운데가 몸 가운데,
-  맨 아래가 바닥이다. 「기준 높이」 px 가 바 높이가 된다: 모든 그림이 한 배율이라 바뀔 때 몸이 커지거나 튀지 않는다.
+- 좌표는 전부 **판**(그림 파일 한 장의 네모) 기준 0~1, 오른쪽을 보는 그림에서 잰다. 판의 맨 아래가 바닥이고,
+  몸 가운데는 「몸 가운데」에 적은 가로 자리(안 적으면 0.5)다. 「기준 높이」 px 가 바 높이가 된다:
+  모든 그림이 한 배율·한 발 자리라 바뀔 때 몸이 커지거나 튀지 않는다. 원래 동작 그림은 「몸 가운데」에
+  `<동작>/<파일>` 로 적은 것만 그렇게 놓고, 안 적은 것은 전처럼 테두리를 걷어 맞춘다.
 - 「격자」는 시간이 아니라 값으로 장을 고르는 그림이다(뒤 축이 먼저 돈다). 축은 `AXES`.
 """
 
@@ -115,12 +118,18 @@ def _clean_row(got) -> dict | None:
 
 def clean(got) -> dict:
     """`세부/움직임.json` 을 약속대로 걸러 낸다. 틀린 것은 없는 것처럼 버린다."""
-    out: dict = {"자리": {}, "반응": {}}
+    out: dict = {"몸 가운데": {}, "자리": {}, "반응": {}}
     if not isinstance(got, dict):
         return out
     base = _num(got.get("기준 높이"))
     if base is not None and BASE_MIN <= base <= BASE_MAX:
         out["기준 높이"] = base
+    mids = got.get("몸 가운데")
+    for name, v in (mids.items() if isinstance(mids, dict) else ()):
+        v, parts = _num(v), str(name).split("/")
+        if v is not None and 0 < v < 1 and pack._pic_name(parts[-1]) \
+                and (len(parts) == 1 or len(parts) == 2 and parts[0] in pack.MOTIONS):
+            out["몸 가운데"][name] = v
     places = got.get("자리")
     for pose, rows in (places.items() if isinstance(places, dict) else ()):
         keep = []
@@ -189,6 +198,8 @@ class Fine:
 
     def __init__(self, conf: dict, folder: str, have: set):
         self.base = conf.get("기준 높이")
+        self.folder = folder
+        self.mids = conf.get("몸 가운데", {})
         self.places = conf["자리"]
         self.shots: dict[str, list[Shot]] = {}
         for when, rows in conf["반응"].items():
@@ -197,10 +208,19 @@ class Fine:
                 self.shots[when] = got
         sway = conf.get("흔들림", {})
         self.tilt, self.stretch = sway.get("기울기", TILT), sway.get("늘어남", STRETCH)
-        self.shape: dict = {}       # 그림 이름 → (판 폭, 판 높이): 읽을 때 적어 둔다
+        self.shape: dict = {}       # 그림 이름 → (판 폭, 판 높이, 몸 가운데): 읽을 때 적어 둔다
 
     def __bool__(self) -> bool:
         return bool(self.shots)
+
+    def mid(self, key: str) -> float | None:
+        """그 그림에서 몸 가운데가 있는 가로 자리(0~1). 판째 놓지 않는 그림이면 None."""
+        if not self.base:
+            return None
+        folder, name = os.path.split(key)
+        if os.path.normcase(folder) == os.path.normcase(self.folder):
+            return self.mids.get(name, 0.5)
+        return self.mids.get(os.path.basename(folder) + "/" + name)
 
     def pick(self, when: str, facts, now_key: str = "", rng=random) -> tuple[Shot, str] | None:
         """그때 틀 (줄, 그림). 지금 트는 그림이 맞는 줄에 있으면 그대로 둔다."""
@@ -244,9 +264,10 @@ def clip_of(key: str) -> pack.Clip:
     return pack.Clip(key, (key,))
 
 
-def load_board(clip: pack.Clip, base: float, height: int, width: int | None, shape: dict | None = None):
+def load_board(clip: pack.Clip, base: float, height: int, width: int | None, shape: dict | None = None,
+               mid: float = 0.5):
     """그림을 **판째 한 배율**로: ([(RGBA, ms)], 0). `base` px 가 `height` 가 된다.
-    좌우는 판 가운데에서 같은 만큼, 아래는 판 바닥까지 남기고 자른다. 바 높이나 폭을 넘는 그림만 통째로 줄인다."""
+    좌우는 몸 가운데(`mid`)에서 같은 만큼, 아래는 판 바닥까지 남기고 자른다. 바 높이나 폭을 넘는 그림만 통째로 줄인다."""
     from PIL import Image
 
     size, boxes = None, []
@@ -258,16 +279,17 @@ def load_board(clip: pack.Clip, base: float, height: int, width: int | None, sha
     if size is None:
         return [], 0
     w, h = size
+    cx = w * mid
     if boxes:
         l, t, r, _ = pack._join(boxes)
-        half, top = max(w / 2 - l, r - w / 2, 1), t
+        half, top = max(cx - l, r - cx, 1), t
     else:
         half, top = w / 2, 0
     scale = min(height / base, height / (h - top), (width or 1e9) / (2 * half))
     tw, th = max(1, round(2 * half * scale)), max(1, round((h - top) * scale))
     if shape is not None:
-        shape[clip.key] = (w, h)
-    box = (w / 2 - half, top, w / 2 + half, h)
+        shape[clip.key] = (w, h, mid)
+    box = (cx - half, top, cx + half, h)
     out = []
     for im, ms in pack._moving_shots(clip):
         # 곱한 알파로 줄여야 테두리가 거뭇해지지 않는다. 판 밖(반올림 몫)은 빈 점으로

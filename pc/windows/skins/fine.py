@@ -106,18 +106,23 @@ class Hands:
                 out = any(key in s.keys or key == s.next for w in (*DRAGS, "잡음", "급멈춤", "홱")
                           for s in self.f.shots.get(w, ()))
                 b._reels.ask(*b._reel(clip, b.drag_k() if out else 1.0, 1.0))
+        for m in (*pack.INTERACT, *pack.MOVES, *pack.STATES, "걷기"):     # 줄이 없는 동작의 원래 그림도 누를 때 멈칫하지 않게
+            clip = pack.pick_clip(b.name, m, b.root, stable=True)
+            if clip is not None and not b._layer():
+                k = b.drag_k() if m in DRAGS else 1.0
+                b._reels.ask(*b._reel(clip, k))
 
     def loads(self, clip: pack.Clip) -> bool:
         """판째 한 배율로 줄일 그림인가 (움직이는 그림만. 고정 그림은 효과를 굽는 원래 길)."""
         if clip.key not in self.whole:
             try:
-                self.whole[clip.key] = bool(self.f.base) and pack._moving(clip)
+                self.whole[clip.key] = self.f.mid(clip.key) is not None and pack._moving(clip)
             except OSError:
                 self.whole[clip.key] = False
         return self.whole[clip.key]
 
     def frames(self, clip, height: int, width: int):
-        return cf.load_board(clip, self.f.base, height, width, self.f.shape)
+        return cf.load_board(clip, self.f.base, height, width, self.f.shape, self.f.mid(clip.key))
 
     def clip(self, motion: str) -> "pack.Clip | None":
         """그 동작에 지금 맞는 세부 그림. 없으면 None."""
@@ -206,22 +211,22 @@ class Hands:
         """화면 오른쪽이 그림의 앞(+1)인가 뒤(-1)인가."""
         return 1 if self.b.dir > 0 else -1
 
-    def board(self, k: float = 1.0) -> tuple[float, float]:
-        """지금 그림의 판 크기 (px)."""
+    def board(self, k: float = 1.0) -> tuple[float, float, float]:
+        """지금 그림의 판 크기 (px) 와 몸 가운데(0~1)."""
         b = self.b
-        w, h = self.f.shape.get(b.clip.key if b.clip else "", (0, 0))
+        w, h, mid = self.f.shape.get(b.clip.key if b.clip else "", (0, 0, 0.5))
         img = b.frames[b.fi % len(b.frames)] if b.frames else None
         if not w or not self.f.base:
-            return (float(b.w) * k, float(b.height) * k) if img is not None else (b.height * k, b.height * k)
+            return (float(b.w if img is not None else b.height) * k, float(b.height) * k, 0.5)
         s = b.height * k / self.f.base
-        return w * s, h * s
+        return w * s, h * s, mid
 
     def place_at(self, dx: float, up: float, k: float = 1.0) -> str:
         """발에서 옆으로 `dx`(화면), 위로 `up` 떨어진 곳이 몸의 어디인가."""
-        w, h = self.board(k)
+        w, h, mid = self.board(k)
         key = self.b.clip.key if self.b.clip else ""
         name = pack.os.path.splitext(pack.os.path.basename(key))[0]
-        return self.f.place(0.5 + self.sign() * dx / max(1.0, w), 1.0 - up / max(1.0, h), name, self.b.motion)
+        return self.f.place(mid + self.sign() * dx / max(1.0, w), 1.0 - up / max(1.0, h), name, self.b.motion)
 
     def touch(self, x, y) -> None:
         """캔버스 (x, y) 를 눌렀다."""
@@ -304,8 +309,8 @@ class Hands:
             self.grip, self.grab_at, self.grab_from = g, now, self.b._grab_off
         if g is None:
             return self.b._grab_off
-        w, h = self.board(self.b._k)
-        want = -self.sign() * (g[0] - 0.5) * w, (1.0 - g[1]) * h
+        w, h, mid = self.board(self.b._k)
+        want = -self.sign() * (g[0] - mid) * w, (1.0 - g[1]) * h
         p = min(1.0, max(0.0, (now - self.grab_at) / GRIP_SEC))
         p = p * p * (3 - 2 * p)
         off = tuple(a + (c - a) * p for a, c in zip(self.grab_from, want))
@@ -523,7 +528,6 @@ class Hands:
             im = b._raw_for(b.clip, b._flip(), big)[0][b.fi][0]
             z = k / big
             if out:     # 손이 쥔 점(없으면 등 위쪽)을 축으로
-                w, h = self.board(k)
                 px = -b._grab_off[0] if grip else 0.0
                 py = min(im.height * z, b._grab_off[1]) if grip else im.height * z * 0.85
             else:
