@@ -32,7 +32,7 @@ SPRINGS = {"쏠림": (-4.4, 4.4), "눌림": (-2.2, 3.2), "흔들": (-58.0, 58.0)
            "꼬리각": (-180.0, 540.0), "굽이": (-36.0, 36.0), "끝": (-28.0, 28.0),
            "뜀": (0.0, 400.0), "옆": (-200.0, 200.0), "돌림": (-720.0, 720.0)}
 REST = {"늘임": 1.0, "꼬리각": 200.0, "굽이": -21.0, "끝": -21.0}
-SWISH = {"꼬리각": (200.0, 5.0, 4.19, 0.0), "굽이": (-21.0, 5.0, 4.19, 0.667), "끝": (-21.0, 9.0, 4.19, 1.333)}
+SWISH = {"꼬리각": (200.0, 5.0, math.tau / 1.5, 0.0), "굽이": (-21.0, 5.0, math.tau / 1.5, 1 / 1.5), "끝": (-21.0, 9.0, math.tau / 1.5, 2 / 1.5)}
 KICK_MAX = 1500.0
 LINES_MAX, POSES_MAX, CELLS_MAX = 40, 200, 200
 SHEET_MAX = 24_000_000      # 칸 모음 한 장의 점 수
@@ -342,7 +342,7 @@ class Puppet:
 
     # ---- 손과 공중
     def grab(self, x: float, y: float) -> None:
-        self.held, self.flying, self.hand, self.hv = True, False, (x, y), (0.0, 0.0)
+        self.held, self.flying, self.hand, self.hv = True, False, (x, y), None
         self.shaken = self.front = 0.0
         self.v["늘임"].s += 1.6
 
@@ -378,8 +378,9 @@ class Puppet:
         long = 1.0
         if self.held and hand is not None:
             vx, vy = (hand[0] - self.hand[0]) / DT, (hand[1] - self.hand[1]) / DT
-            ax, ay = (vx - self.hv[0]) / DT, (vy - self.hv[1]) / DT
-            was, self.hand, self.hv = self.hv, hand, (vx, vy)
+            was = self.hv or (vx, vy)       # 막 쥔 틱은 앞 빠르기를 모르니 안 흔든다
+            ax, ay = (vx - was[0]) / DT, (vy - was[1]) / DT
+            self.hand, self.hv = hand, (vx, vy)
             ax, ay = clamp(ax, -9000, 9000), clamp(ay, -9000, 9000)
             v["흔들"].s += 0.42 * ax * sign * DT
             v["늘임"].s += -0.00009 * ay
@@ -411,6 +412,12 @@ class Puppet:
     def _springs(self, tail, push, long, hang) -> None:
         v, want = self.v, self._want
         loose = hang and (self.held or self.flying)
+        v["뜀"].to(want("뜀", 0.0), 14, 0.5)
+        if v["뜀"].v < 0:       # 뛰었다 내려앉으며 눌린다
+            v["뜀"].v = 0.0
+            if v["뜀"].s < 0:
+                v["눌림"].s -= v["뜀"].s * 0.03
+                v["뜀"].s = 0.0
         if self.held:
             v["흔들"].to(want("흔들", 0.0), 7.2, 0.16)
         elif self.flying:
@@ -435,12 +442,6 @@ class Puppet:
         v["꼬리각"].to(want("꼬리각", tail[0]), 8 if loose else 11, 0.22 if loose else 0.5)
         v["굽이"].to(clamp(want("굽이", tail[1]) - v["꼬리각"].s * (0.05 if loose else 0.02), -36, 36), 12, 0.5)
         v["끝"].to(clamp(want("끝", tail[2]) - v["굽이"].s * 0.12, -28, 28), 10, 0.45)
-        v["뜀"].to(want("뜀", 0.0), 14, 0.5)
-        if v["뜀"].v < 0:       # 뛰었다 내려앉으며 눌린다
-            v["뜀"].v = 0.0
-            if v["뜀"].s < 0:
-                v["눌림"].s -= v["뜀"].s * 0.03
-                v["뜀"].s = 0.0
         v["옆"].to(want("옆", 0.0), 14, 0.5)
         v["돌림"].to(want("돌림", 0.0), 14, 0.5)
 
