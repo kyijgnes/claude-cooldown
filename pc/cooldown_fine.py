@@ -55,8 +55,11 @@ HEART_HALF = 180.0      # 마음이 반으로 옅어지는 초
 
 
 # ---------------------------------------------------------------- 설정 읽기
+NUM_MAX = 1e12
+
+
 def _num(v) -> float | None:
-    if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not abs(v) <= NUM_MAX:     # inf·nan·float 가 못 담는 큰 정수도 여기서 걸린다
         return None
     return float(v)
 

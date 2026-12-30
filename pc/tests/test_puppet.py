@@ -8,6 +8,7 @@ import math
 import os
 import shutil
 import sys
+import zipfile
 
 import pytest
 
@@ -385,3 +386,75 @@ def test_stays_where_it_stepped_aside(hand):
     b.fine.pup.v["옆"].v = -46
     b._play("서기", 3.0, restart=True)
     assert b.x == pytest.approx(380 - 46 * b.fine.scale()) and b.fine.pup.v["옆"].v == 0
+
+
+WILD = (10 ** 400, -10 ** 400, 1e308, 1e5, 0, -1, float("inf"), float("nan"), None, "가")
+
+
+def places_of_numbers(got, way=()):
+    """그 자료에서 수가 든 자리를 모두."""
+    if isinstance(got, bool):
+        return
+    if isinstance(got, (int, float)):
+        yield way
+    for k, v in got.items() if isinstance(got, dict) else enumerate(got) if isinstance(got, list) else ():
+        yield from places_of_numbers(v, (*way, k))
+
+
+def spoiled(got, way, v):
+    got = copy.deepcopy(got)
+    at = got
+    for k in way[:-1]:
+        at = at[k]
+    at[way[-1]] = v
+    return got
+
+
+def test_any_wild_number_in_the_model_is_refused_or_harmless():
+    good, kept = dp.model(), 0
+    for way in places_of_numbers(good):
+        for v in WILD:
+            got = pack._model(spoiled(good, way, v))        # 예외가 새면 여기서 걸린다
+            if got is None:
+                continue
+            kept += 1
+            m = cp.Model(got, "")
+            for body in m.bodies:
+                p = cp.Puppet(m, 1)
+                p.begin({**cp.clean_pose({"몸": body}), "되풀이": True})
+                p.tick()
+                assert all(abs(x) < 1e6 for _, _, k in p.plan() for x in k), (way, v)
+    assert kept
+
+
+def test_any_wild_number_in_the_moves_is_dropped_or_harmless(model):
+    good = {"기준 높이": 360, "몸 가운데": {"가.webp": .5}, "흔들림": {"기울기": 3, "늘어남": .05}, "자리": dp.PLACES, "반응": dp.acts(), "자세": {
+        "가": {"몸": dp.SIT, "길이": 1, "칸 ms": 80, "삐짐더함": 1, "잡는 점": [0, -50], "툭": {"뜀": 10},
+              "줄": [[0, {"눌림": 1, "시선": [1, 0], "툭": {"쏠림": 3}, **{k: [0, 1, .2, .1] for k in ("옆", "돌림", "뜀", "꼬리각", "굽이", "늘임")}}]]}}}
+    for way in places_of_numbers(good):
+        for v in WILD:
+            got = cf.clean(spoiled(good, way, v))
+            json.dumps(got, allow_nan=False)
+            assert pack._detail(spoiled(good, way, v)) is not None
+            for q in got.get("자세", {}).values():
+                p = cp.Puppet(model, 1)
+                p.begin(q)
+                for _ in range(40):
+                    p.tick()
+                    assert all(abs(x) < 1e5 for _, _, k in p.plan() for x in k), (way, v)
+
+
+@pytest.mark.parametrize("way", [("서기높이",), ("몸", "줄"), ("꼬리", "기준각"), ("꼬리", "굽이", 0), ("얼굴", "기준", 4), ("몸", "칸들", 0, "눌림")])
+def test_huge_whole_number_in_a_pack(packs, tmp_path, way):
+    """가져올 때는 PackError, 이미 깔린 팩이면 세부 없이 돈다."""
+    text = json.dumps(spoiled(dp.model(), way, 10 ** 400), ensure_ascii=False)
+    out = pack.export_pack(dp.CHAR, str(tmp_path / "a.zip"), packs)
+    with zipfile.ZipFile(out) as a, zipfile.ZipFile(tmp_path / "b.zip", "w") as b:
+        for n in a.namelist():
+            b.writestr(n, text if n.endswith("모델.json") else a.read(n))
+    with pytest.raises(pack.PackError):
+        pack.import_pack(str(tmp_path / "b.zip"), str(tmp_path / "새"))
+    home = tmp_path / "깔림" / dp.CHAR
+    shutil.copytree(os.path.join(packs, dp.CHAR), home)
+    (home / "세부" / "모델.json").write_text(text, encoding="utf-8")
+    assert cp.load_model(str(home / "세부")) is None and cf.load(dp.CHAR, str(tmp_path / "깔림")) is None

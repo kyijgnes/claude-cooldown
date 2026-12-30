@@ -34,6 +34,7 @@ SPRINGS = {"쏠림": (-4.4, 4.4), "눌림": (-2.2, 3.2), "흔들": (-58.0, 58.0)
 REST = {"늘임": 1.0, "꼬리각": 200.0, "굽이": -21.0, "끝": -21.0}
 SWISH = {"꼬리각": (200.0, 5.0, math.tau / 1.5, 0.0), "굽이": (-21.0, 5.0, math.tau / 1.5, 1 / 1.5), "끝": (-21.0, 9.0, math.tau / 1.5, 2 / 1.5)}
 KICK_MAX = 1500.0
+FAR_MAX, TURN_MAX = 4000.0, 20.0     # 모델에 적힌 자리(무대 px)와 틀의 배율이 넘지 못하는 수
 LINES_MAX, POSES_MAX, CELLS_MAX = 40, 200, 200
 SHEET_MAX = 24_000_000      # 칸 모음 한 장의 점 수
 STEP_PX = 8.32              # 걷는 칸 하나에 나아가는 무대 px (발이 안 미끄러지게 거리로 넘긴다)
@@ -93,12 +94,20 @@ class Spring:
 
 
 # ---------------------------------------------------------------- 모델
-def _nums(v, n) -> tuple | None:
+def _nums(v, n, most=1e5) -> tuple | None:
+    """수 `n` 개. inf·nan·float 가 못 담는 큰 정수도 `most` 와 비교하는 데서 걸린다."""
     if not isinstance(v, (list, tuple)) or len(v) != n:
         return None
-    if any(isinstance(x, bool) or not isinstance(x, (int, float)) or not math.isfinite(x) or abs(x) > 1e5 for x in v):
+    if any(isinstance(x, bool) or not isinstance(x, (int, float)) or not abs(x) <= most for x in v):
         return None
     return tuple(float(x) for x in v)
+
+
+def _need(v, n, most=FAR_MAX) -> tuple:
+    got = _nums(v, n, most)
+    if got is None:
+        raise ValueError("수")
+    return got
 
 
 class Sheet:
@@ -109,9 +118,9 @@ class Sheet:
         if not pack._pic_name(name):
             raise ValueError(name)
         self.path = os.path.join(folder, name)
-        self.w, self.h = (int(v) for v in _nums(got["칸"], 2))
-        self.row = int(got["줄"])
-        self.ox, self.oy = _nums(got["원점"], 2)
+        self.w, self.h = (int(v) for v in _need(got["칸"], 2))
+        self.row = int(_need([got["줄"]], 1)[0])
+        self.ox, self.oy = _need(got["원점"], 2)
         self.names = [c if isinstance(c, str) else c["이름"] for c in got["칸들"]]
         if not (8 <= self.w <= 2000 and 8 <= self.h <= 2000 and 1 <= self.row <= 100
                 and 1 <= len(self.names) <= CELLS_MAX):
@@ -158,21 +167,22 @@ class Sheet:
 
 class Model:
     def __init__(self, got: dict, folder: str):
-        self.tall = float(got["서기높이"])
+        self.tall = _need([got["서기높이"]], 1)[0]
         if not 16 <= self.tall <= 2000:
             raise ValueError("서기높이")
         self.sheets = {k: Sheet(got[k], folder) for k in PARTS}
         self.cells = []
         for c in got["몸"]["칸들"]:
-            one = {"이름": c["이름"], "엉덩이": _nums(c["엉덩이"], 2), "얼굴": _nums(c["얼굴"], 6), "머리": _nums(c["머리"], 3),
-                   "눌림": _nums([c.get("눌림", 0)], 1)[0], "꼬리": _nums(c["꼬리"], 4) if "꼬리" in c else None,
-                   "잡는 점": _nums(c["잡는 점"], 2) if "잡는 점" in c else None}
-            if None in (one["엉덩이"], one["얼굴"], one["머리"]) or not one["이름"]:
+            one = {"이름": c["이름"], "엉덩이": _need(c["엉덩이"], 2), "얼굴": _need(c["얼굴"], 6), "머리": _need(c["머리"], 3),
+                   "눌림": _need([c.get("눌림", 0)], 1, 5)[0], "꼬리": _need(c["꼬리"], 4) if "꼬리" in c else None,
+                   "잡는 점": _need(c["잡는 점"], 2) if "잡는 점" in c else None}
+            _need(one["얼굴"][:4], 4, TURN_MAX)
+            if not one["이름"] or one["머리"][1] >= 0 or one["머리"][2] < 0:
                 raise ValueError("몸 칸")
             self.cells.append(one)
         self.bodies: dict[str, dict] = {}       # 무리 → {"값": {수: 칸}} 또는 {"차례": [칸]}
         for i, c in enumerate(self.cells):
-            m = re.fullmatch(r"(.+?)([+-]?\d+)", c["이름"])
+            m = re.fullmatch(r"(.+?)([+-]?\d{1,4})", c["이름"])
             name, n = (m[1], m[2]) if m else (c["이름"], "0")
             body = self.bodies.setdefault(name, {"값": {}, "차례": []})
             if n[0] in "+-":
@@ -183,8 +193,10 @@ class Model:
         if _nums(self.bends, len(self.bends)) is None or _nums(self.tips, len(self.tips)) is None \
                 or len(self.bends) * len(self.tips) > len(self.sheets["꼬리"].names):
             raise ValueError("꼬리")
-        self.tail_base = float(got["꼬리"].get("기준각", 180))
-        self.face_inv = inv(_nums(got["얼굴"]["기준"], 6))
+        self.tail_base = _need([got["꼬리"].get("기준각", 180)], 1)[0]
+        self.face_inv = inv(_need(got["얼굴"]["기준"], 6))
+        _need(self.face_inv[:4], 4, TURN_MAX)
+        _need(self.face_inv, 6)
         self.faces = {n: i for i, n in enumerate(self.sheets["얼굴"].names)}
         self.gaze = {n.rsplit("_", 2)[0] for n in self.faces if n.count("_") == 2}     # 시선이 두 축인 얼굴
         self.ready = False
@@ -234,7 +246,7 @@ def clean_pose(got) -> dict | None:
             "몸", "길이", "되풀이", "툭", "줄", "칸 ms", "잡는 점", "삐짐더함", "메모"}:
         return None
     long, ms, kick = _nums([got.get("길이", 1.0)], 1), _nums([got.get("칸 ms", 80)], 1), _kicks(got.get("툭", {}))
-    rows, grip = got.get("줄", []), _nums(got["잡는 점"], 2) if "잡는 점" in got else ()
+    rows, grip = got.get("줄", []), _nums(got["잡는 점"], 2, FAR_MAX) if "잡는 점" in got else ()
     sulk = _nums([got.get("삐짐더함", 0)], 1)
     if not sulk or not long or not 0.04 <= long[0] <= 120 or not ms or not 20 <= ms[0] <= 5000 or kick is None or grip is None \
             or not isinstance(rows, list) or len(rows) > LINES_MAX:
@@ -444,6 +456,8 @@ class Puppet:
         v["끝"].to(clamp(want("끝", tail[2]) - v["굽이"].s * 0.12, -28, 28), 10, 0.45)
         v["옆"].to(want("옆", 0.0), 14, 0.5)
         v["돌림"].to(want("돌림", 0.0), 14, 0.5)
+        for k in ("뜀", "옆", "돌림", "꼬리각"):
+            self._hold(k)
 
     @property
     def calm(self) -> bool:
