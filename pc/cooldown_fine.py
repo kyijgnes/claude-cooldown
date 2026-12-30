@@ -20,6 +20,8 @@
   몸 가운데는 「몸 가운데」에 적은 가로 자리(안 적으면 0.5)다. 「기준 높이」 px 가 바 높이가 된다:
   모든 그림이 한 배율·한 발 자리라 바뀔 때 몸이 커지거나 튀지 않는다. 원래 동작 그림은 「몸 가운데」에
   `<동작>/<파일>` 로 적은 것만 그렇게 놓고, 안 적은 것은 전처럼 테두리를 걷어 맞춘다.
+- `모델.json` 이 있는 팩은 「그림」 대신 「인형」에 자세 이름(하나나 여럿)을 적는다. 자세는 같은 파일의 「자세」에 있고
+  움직임은 `cooldown_puppet` 이 셈한다. 이때 「자리」의 네모는 0~1 이 아니라 발에서 잰 무대 px 이고 몸 이름별로 적는다.
 - 「격자」는 시간이 아니라 값으로 장을 고르는 그림이다(뒤 축이 먼저 돈다). 축은 `AXES`.
 """
 
@@ -30,12 +32,14 @@ import os
 import random
 
 import cooldown_pack as pack
+import cooldown_puppet as puppet
 
 FOLDER = "세부"
 # 동작 이름 말고 더 있는 「때」
 EVENTS = ("누름", "눌림뗌", "잡음", "급멈춤", "홱", "벽튕김", "바닥튕김", "놓임", "돌아옴", "앉아서누름", "떠남")
 WORDS = ("자리", "방향", "결", "사용량")
-NUMBERS = ("번", "같은 자리", "간격", "단계", "마음", "초", "멈춘 초", "빠르기", "튕김", "높이", "시각")
+NUMBERS = ("번", "같은 자리", "간격", "단계", "마음", "초", "멈춘 초", "빠르기", "튕김", "높이", "시각",
+           "삐짐", "흔든 만큼", "들림")
 CONDS = WORDS + NUMBERS
 AXES = {"몸": -1.0, "꼬리": -1.0, "시선가로": -1.0, "시선세로": -1.0, "오르내림": -1.0, "눌림": 0.0}  # 축: 가장 작은 값
 GRID_MAX = 15       # 축 하나의 단계 수
@@ -73,12 +77,19 @@ def _clean_row(got) -> dict | None:
     """줄 하나. 그림이 없거나 모르는 칸·틀린 조건이 있으면 None."""
     if not isinstance(got, dict):
         return None
+    dolls = got.get("인형", [])
+    dolls = [dolls] if isinstance(dolls, str) else dolls
     pics = _names(got.get("그림"))
-    if not pics:
+    if dolls:
+        if not isinstance(dolls, list) or pics or not all(isinstance(d, str) and d for d in dolls):
+            return None
+        row: dict = {"인형": dolls}
+    elif pics:
+        row = {"그림": pics if len(pics) > 1 else pics[0]}
+    else:
         return None
-    row: dict = {"그림": pics if len(pics) > 1 else pics[0]}
     for k, v in got.items():
-        if k == "그림":
+        if k in ("그림", "인형"):
             continue
         if k in WORDS:
             words = [v] if isinstance(v, str) else v
@@ -95,7 +106,7 @@ def _clean_row(got) -> dict | None:
             if v in ("한 번", "되풀이"):
                 row[k] = v
         elif k == "다음":
-            if pack._pic_name(v):
+            if isinstance(v, str) if dolls else pack._pic_name(v):
                 row[k] = v
         elif k == "다시":
             if isinstance(v, int) and not isinstance(v, bool) and 0 < v < 1000:
@@ -149,6 +160,9 @@ def clean(got) -> dict:
         keep = [r for r in map(_clean_row, rows if isinstance(rows, list) else ()) if r]
         if keep:
             out["반응"][when] = keep[:ROWS_MAX]
+    poses = puppet.clean_poses(got.get("자세"))
+    if poses:
+        out["자세"] = poses
     sway = got.get("흔들림")
     if isinstance(sway, dict):
         keep = {}
@@ -162,12 +176,18 @@ def clean(got) -> dict:
 
 
 # ---------------------------------------------------------------- 그림 한 줄 · 고르기
+DOLL = "인형"
+
+
 class Shot:
     """줄 하나: 조건과 트는 법."""
 
     def __init__(self, when: str, row: dict, folder: str, have: set):
         self.when = when
-        self.pics = [n for n in _names(row["그림"]) if n in have]
+        self.doll = "인형" in row
+        if self.doll:       # 자세 이름은 그림 파일이 아니라 따로 둔 자리의 이름이다
+            folder = os.path.join(folder, DOLL)
+        self.pics = [n for n in row["인형"] if n in have] if self.doll else [n for n in _names(row["그림"]) if n in have]
         self.keys = [os.path.join(folder, n) for n in self.pics]
         self.conds = {k: row[k] for k in CONDS if k in row}
         self.play = row.get("재생", "")
@@ -196,14 +216,18 @@ def _match(want, have) -> bool:
 class Fine:
     """세부 반응이 있는 팩 하나."""
 
-    def __init__(self, conf: dict, folder: str, have: set):
+    def __init__(self, conf: dict, folder: str, have: set, model: "puppet.Model | None" = None):
+        self.model = model
+        self.poses = {os.path.join(folder, DOLL, n): p for n, p in conf.get("자세", {}).items()
+                      if model is not None and p["몸"] in model.bodies}     # 그림 이름 → 자세
+        names = {os.path.basename(k) for k in self.poses}
         self.base = conf.get("기준 높이")
         self.folder = folder
         self.mids = conf.get("몸 가운데", {})
         self.places = conf["자리"]
         self.shots: dict[str, list[Shot]] = {}
         for when, rows in conf["반응"].items():
-            got = [s for s in (Shot(when, r, folder, have) for r in rows) if s.keys]
+            got = [s for s in (Shot(when, r, folder, names if "인형" in r else have) for r in rows) if s.keys]
             if got:
                 self.shots[when] = got
         sway = conf.get("흔들림", {})
@@ -225,6 +249,8 @@ class Fine:
     def pick(self, when: str, facts, now_key: str = "", rng=random) -> tuple[Shot, str] | None:
         """그때 틀 (줄, 그림). 지금 트는 그림이 맞는 줄에 있으면 그대로 둔다."""
         for shot in self.shots.get(when, ()):
+            if shot.doll and not self.model.ready:
+                continue        # 칸을 푸는 동안은 원래 그림으로
             if shot.fits(facts):
                 return shot, now_key if now_key in shot.keys else rng.choice(shot.keys)
         return None
@@ -256,7 +282,8 @@ def load(char: str, root: str = pack.PACK_DIR) -> Fine | None:
     path = os.path.join(folder, pack.META)
     if not os.path.isfile(path):
         return None
-    got = Fine(clean(pack._read_json(path)), folder, {os.path.basename(p) for p in pack.clips(char, FOLDER, root)})
+    got = Fine(clean(pack._read_json(path)), folder, {os.path.basename(p) for p in pack.clips(char, FOLDER, root)},
+               puppet.load_model(folder))
     return got or None
 
 

@@ -13,15 +13,19 @@
   기울이고 늘인다. 끄는 동안 좌우로 안 뒤집는다(흔들 때마다 뒤집히면 몸이 못 따라온다).
 - 바 안에서 누르면 누른 쪽 반대로 살짝 밀렸다 돌아오고, 그림이 바뀔 때 잠깐 눌렸다 펴진다(`POP_SEC`).
   두 그림을 겹쳐 섞지 않는다(잔상).
+- 줄이 「인형」이면 그림 대신 `cooldown_puppet.Puppet` 이 틱마다 그린다(`doll`). `Buddy` 에게는 자세의 길이만큼 도는 그림
+  한 벌로 보인다: `frames` 가 주는 두 장은 폭과 시간을 재는 자리일 뿐이고 화면에는 `image` 가 낸 것이 나온다.
 """
 
 from __future__ import annotations
 
 import math
+import threading
 import time
 
 import cooldown_fine as cf
 import cooldown_pack as pack
+import cooldown_puppet as cp
 
 from . import carry
 
@@ -40,6 +44,9 @@ FLASH_GAP = 0.9
 MOVING = 45.0                   # 이보다 느리면 멈춘 것 (px/초)
 GAZE_REACH = 90.0               # 이만큼 떨어지면 시선 끝
 GAZE_SEC = 0.12
+EYE_REACH = 160.0               # 인형의 눈은 이 안의 커서를 본다
+CALM_SEC = 0.12                 # 잔잔한 인형을 새로 그리는 사이
+SET_DOWN = 300.0                # 바에 내려놓을 때 닿는 빠르기 (px/초)
 AGAIN_SEC = 60.0                # 「번」(누름 말고): 이 안에 되풀이된 수
 FEEL = {"결대로": 0.25, "거꾸로": -0.3, "비빔": -0.05, "하트": 0.35, "먹기": 0.5, "어질": -0.2, "헤롱": -0.3,
         "기절": -0.5, "날아감": -0.3, "포기": -0.4, "깸": -0.15}
@@ -61,8 +68,19 @@ class Facts(dict):
 
 
 class Hands:
-    def __init__(self, buddy, fine: cf.Fine):
+    def __init__(self, buddy, fine: cf.Fine, inline: bool = False):
         self.b, self.f = buddy, fine
+        self.pup = cp.Puppet(fine.model) if fine.poses else None
+        self.cursor = (-99.0, 0.0, 0.0)     # (때, 몸 가운데에서 커서까지)
+        self.sim = self.hand_was = None     # 인형이 마지막으로 셈한 때 · 그때의 손
+        self.foot = None                    # 앞 틱의 발 자리
+        self.plan = self.plan_key = None
+        self.drawn = (-99.0, "", ())       # 마지막으로 새로 그린 (때, 얼굴, (보는 쪽, 몸 칸))
+        if self.pup is not None:
+            if inline:
+                self._open_model()
+            else:
+                threading.Thread(target=self._open_model, daemon=True).start()
         self.sway = cf.Sway()
         self.push = cf.Spring(SHOVE_HZ, SHOVE_DAMP)     # 바 안에서 눌려 밀린 몫 (+ 화면 오른쪽)
         self.stroke = cf.Stroke()
@@ -96,6 +114,84 @@ class Hands:
         self.bent = (None, None)        # 마지막으로 기울여 만든 그림 (key, (그림, dx, dy))
         self.hour = lambda: time.localtime().tm_hour + time.localtime().tm_min / 60
 
+    def _open_model(self) -> None:
+        try:
+            self.f.model.warm(*self._cells())
+        except Exception:  # noqa: BLE001 - 깨진 칸 모음: 인형 없이 원래 그림으로 돈다
+            self.f.model.ready = False
+
+    # ------------------------------------------------ 인형
+    @property
+    def doll(self) -> bool:
+        """지금 인형이 나와 있나."""
+        return self.pup is not None and self.b.clip is not None and self.b.clip.key in self.f.poses
+
+    def scale(self, k: float = 1.0) -> float:
+        """무대 px → 화면 px."""
+        return self.b.height * k / (self.f.base or self.f.model.tall)
+
+    def _cells(self) -> tuple[float, float]:
+        """미리 줄여 둘 칸의 배율: 바 안 · 들었을 때."""
+        return tuple(cp.cell_scale(self.scale(k), self.b.height * k) for k in (1.0, self.b.drag_k()))
+
+    def _doll_tick(self, now: float) -> bool:
+        """인형의 셈을 40ms 씩 지금까지. 그릴 것이 달라졌으면 참."""
+        b, p = self.b, self.pup
+        if self.sim is None or now - self.sim > 0.5:
+            self.sim, self.hand_was = now, self.hand
+            self.foot = None
+        s, sign = self.scale(b._k if b._carry is not None else 1.0), self.sign()
+        x = b._carry.at[0] if b._carry is not None else b.x
+        steps = []
+        while self.sim + cp.DT <= now + 0.004:
+            self.sim += cp.DT
+            steps.append(self.sim)
+        if not steps:
+            return False
+        out = b._carry is not None
+        went = abs(x - self.foot[1]) / s / len(steps) if self.foot is not None and self.foot[0] == out else 0.0
+        self.foot = out, x
+        at, dx, dy = self.cursor
+        p.look = None if now - at > 0.3 or math.hypot(dx, dy) > EYE_REACH else (
+            max(-1.0, min(1.0, sign * dx / GAZE_REACH * 2)), max(-1.0, min(1.0, dy / GAZE_REACH * 2)))
+        p.low, p.base = not out, self.f.base or self.f.model.tall
+        t = b._toss
+        air = (t["vx"] * sign, t["vy"]) if t is not None else None
+        for i, _ in enumerate(steps):
+            hand = self.hand
+            if hand is not None:        # 두 틱을 한꺼번에 셈할 때 손이 순간 이동하지 않게
+                was, q = self.hand_was or hand, (i + 1) / len(steps)
+                hand = was[0] + (hand[0] - was[0]) * q, was[1] + (hand[1] - was[1]) * q
+            p.tick(hand, sign, air, went)
+        self.hand_was = self.hand
+        if not self.doll:
+            return False
+        if self.plan is not None and p.calm and p.face == self.drawn[1] and now - self.drawn[0] < CALM_SEC - 0.004 \
+                and (sign, p.cell_i()) == self.drawn[2]:
+            return False        # 잔잔한 동안은 구운 그림의 한 장 길이만큼 둔다
+        self.plan, self.drawn = p.plan(sign), (now, p.face, (sign, p.cell_i()))
+        key = cp.round_plan(self.plan, s)
+        if key == self.plan_key:
+            return False
+        self.plan_key = key
+        return True
+
+    def _doll_image(self, k: float):
+        """인형 한 장 (그림, dx, dy)."""
+        b, out = self.b, self.b._carry is not None
+        s = self.scale(k)
+        if self.plan is None:
+            self.plan = self.pup.plan(self.sign())
+        key = (cp.round_plan(self.plan, s), round(s, 4), out)
+        if self.bent[0] != key:
+            from PIL import ImageTk
+
+            im, low = cp.draw(self.f.model, self.plan, s, b.height * (b.drag_k() if out else 1.0), self._cells()[out])
+            if b._halo:
+                im = pack.halo(im)
+            self.bent = (key, (ImageTk.PhotoImage(carry.solid(im) if out else im, master=b.c), 0, low))
+        return self.bent[1]
+
     def off(self) -> bool:
         """차림을 입었거나 몸이 달라진 동안은 세부 그림(맨몸)을 안 쓴다."""
         fun = self.b.fun
@@ -119,6 +215,8 @@ class Hands:
 
     def loads(self, clip: pack.Clip) -> bool:
         """판째 한 배율로 줄일 그림인가 (움직이는 그림만. 고정 그림은 효과를 굽는 원래 길)."""
+        if clip.key in self.f.poses:
+            return True
         if clip.key not in self.whole:
             try:
                 self.whole[clip.key] = self.f.mid(clip.key) is not None and pack._moving(clip)
@@ -127,6 +225,15 @@ class Hands:
         return self.whole[clip.key]
 
     def frames(self, clip, height: int, width: int):
+        pose = self.f.poses.get(clip.key)
+        if pose is not None:        # 가만히 있는 몸 한 장으로 폭과 길이만 알린다
+            s = height / (self.f.base or self.f.model.tall)
+            im, low = cp.draw(self.f.model, self.pup.rest_plan(pose), s, height,
+                              self._cells()[height > self.b.height])
+            half = min(im.width, max(8, width)) // 2
+            im = im.crop((im.width // 2 - half, max(0, im.height - low - height), im.width // 2 + half, im.height - low))
+            ms = max(20, round(pose["길이"] * 500))
+            return [(im, ms), (im, ms)], 0
         return cf.load_board(clip, self.f.base, height, width, self.f.shape, self.f.mid(clip.key))
 
     def clip(self, motion: str) -> "pack.Clip | None":
@@ -154,10 +261,20 @@ class Hands:
         if self.shot is None or clip.key != self.shot.next:
             self.shot = self.found.get(clip.key)
         self.shot_at, self.flash_end = now, 0.0
+        if clip.key in self.f.poses:
+            self.pup.begin(self.f.poses[clip.key])
+            self.plan = None
         if not fade and motion in pack.INTERACT and (self.b.clip is None or self.b.clip.key != clip.key):
             self.pop_at = now
         play = self.shot.play if self.shot is not None else ""
         return once if not play else play == "한 번"
+
+    def cuts(self, old: pack.Clip, new: pack.Clip) -> bool:
+        """인형이 드나드는 자리는 옅어지지 않고 눌렸다 펴지며 바뀐다 (인형의 `frames` 는 화면에 나온 그림이 아니다)."""
+        got = old.key in self.f.poses or new.key in self.f.poses
+        if got and new.key not in self.f.poses:
+            self.pop_at = self.b.now()
+        return got
 
     def count(self, what: str, now: float) -> None:
         self.times[what] = [t for t in self.times.get(what, ()) if now - t <= AGAIN_SEC] + [now]
@@ -206,6 +323,12 @@ class Hands:
                 return self.fell
             if k == "사용량":
                 return b._mood
+            if k == "들림":
+                return 1.0 if b.mode == "끌림" else 0.0
+            if k == "삐짐":
+                return self.pup.sulk if self.pup is not None else 0.0
+            if k == "흔든 만큼":
+                return self.pup.shaken if self.pup is not None else 0.0
             if k == "시각":
                 return self.hour()
             return None
@@ -228,6 +351,9 @@ class Hands:
 
     def place_at(self, dx: float, up: float, k: float = 1.0) -> str:
         """발에서 옆으로 `dx`(화면), 위로 `up` 떨어진 곳이 몸의 어디인가."""
+        if self.doll:
+            s = self.scale(k)
+            return self.pup.touch(dx / s, -up / s, self.sign(), self.f.places, self._cells()[self.b._carry is not None])
         w, h, mid = self.board(k)
         key = self.b.clip.key if self.b.clip else ""
         name = pack.os.path.splitext(pack.os.path.basename(key))[0]
@@ -252,6 +378,8 @@ class Hands:
         self.heart.add(TAP_FEEL[min(stage, 2)], now)
         half = max(1.0, b.w / 2)
         self.push.v += -max(-1.0, min(1.0, self.side / half)) * SHOVE_HZ * math.tau * 0.9
+        if self.pup is not None:        # 누른 쪽 반대로 조금 쏠린다
+            self.pup.v["쏠림"].s -= max(-1.0, min(1.0, self.side / half)) * self.sign() * 9
         got = None if self.off() else self.f.pick("누름", self.facts("누름"), b.clip.key if b.clip else "")
         if got is None:
             return False
@@ -306,16 +434,24 @@ class Hands:
         self.speeds, self.turned, self.moved = [], -99.0, b.now()
         self.grain = ""
         self.sway.at = None
+        if self.pup is not None:
+            self.pup.grab(x, y)
+            self.hand_was = x, y
 
     def hold_off(self, now: float) -> tuple[float, float]:
         """손에서 발까지: 처음 잡은 자리에서 그림의 「잡는 점」으로 옮겨 간다."""
-        g = self.shot.grip if self.shot is not None else None
+        doll = self.doll and self.pup.hangs
+        g = self.pup.grip if doll else self.shot.grip if self.shot is not None else None
         if g != self.grip:      # 쥐는 자리가 다른 그림으로 바뀌었다: 거기서부터 옮겨 간다 (툭 튀지 않게)
             self.grip, self.grab_at, self.grab_from = g, now, self.b._grab_off
         if g is None:
             return self.b._grab_off
-        w, h, mid = self.board(self.b._k)
-        want = -self.sign() * (g[0] - mid) * w, (1.0 - g[1]) * h
+        if doll:
+            s = self.scale(self.b._k)
+            want = -self.sign() * g[0] * s, -g[1] * s
+        else:
+            w, h, mid = self.board(self.b._k)
+            want = -self.sign() * (g[0] - mid) * w, (1.0 - g[1]) * h
         p = min(1.0, max(0.0, (now - self.grab_at) / GRIP_SEC))
         p = p * p * (3 - 2 * p)
         off = tuple(a + (c - a) * p for a, c in zip(self.grab_from, want))
@@ -325,7 +461,13 @@ class Hands:
     def dropped(self) -> bool:
         """손을 놓았다. 손이 바 위에 있었으면 참 (매달린 발이 바 아래로 내려가 있어도 바에 놓은 것이다)."""
         at, self.hand, self.sway.at, self.way = self.hand, None, None, ""
-        return at is not None and carry.inside(self.b.c, *at)
+        on_bar = at is not None and carry.inside(self.b.c, *at)
+        if self.pup is not None:
+            self.pup.let_go()
+            if on_bar:
+                self.pup.air = (0.0, SET_DOWN)
+                self.pup.land()
+        return on_bar
 
     def set_down(self) -> bool:
         """바 위에 살며시 놓았다."""
@@ -334,6 +476,11 @@ class Hands:
     def bounced(self, when: str) -> None:
         t = self.b._toss
         t["hits"] = t.get("hits", 0) + 1
+        if self.pup is not None:        # 벽에서는 튕겨 나온 쪽으로 휘고 바닥에서는 눌린다
+            if when == "바닥튕김":
+                self.pup.v["눌림"].s += max(4.0, min(34.0, abs(t["vy"]) * 0.03))
+            else:
+                self.pup.v["흔들"].s += max(-400.0, min(400.0, t["vx"] * self.sign() * 0.5))
         self.flash(when, 0.0)
 
     def poked_out(self) -> bool:
@@ -425,6 +572,8 @@ class Hands:
         if b._toss is not None:
             self.way = "위" if b._toss["vy"] < 0 else "아래"
         dirty = self._settle(now) or dirty
+        if self.pup is not None:
+            dirty = self._doll_tick(now) or dirty
         return self._grid(now) or dirty
 
     def _settle(self, now: float) -> bool:
@@ -520,6 +669,8 @@ class Hands:
     def image(self, big: float, k: float):
         """지금 보일 그림과 발 자리에서 옮길 만큼 (그림, dx, dy). 기울거나 눌리지 않았으면 None(원래 길)."""
         b = self.b
+        if self.doll:
+            return self._doll_image(k)
         angle, sx, sy = self._bend(b.now())
         dx = round(max(-1.0, min(1.0, self.push.x)) * SHOVE_PX) if b._carry is None else 0
         if angle == 0 and sx == 1 and sy == 1:

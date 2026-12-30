@@ -370,7 +370,7 @@ class Buddy:
             self._reels = Reels(self.c, packed=PACKED, inline=inline)
         else:
             self._reels.packed_max = max(self._reels.packed_max, PACKED)
-        self.fine = Hands(self, got)
+        self.fine = Hands(self, got, inline)
         self.fine.warm()
 
     def set_behind(self, on: bool) -> None:
@@ -387,6 +387,10 @@ class Buddy:
             or self.fine is not None and motion in self.fine.f.shots
 
     def _rest(self) -> "pack.Clip | None":
+        if self.fine is not None:
+            got = self.fine.clip("서기")
+            if got is not None:
+                return got
         if self.fun is not None:
             return self.fun.play.rest(self.fun.state.outfit, self.fun.state.stage)
         return pack.rest_clip(self.name, self.root)
@@ -1563,6 +1567,8 @@ class Buddy:
             cy = self.c.winfo_rooty() + self.y1 + self.y - self.height / 2
         except (tk.TclError, TypeError, ValueError):
             return
+        if self.fine is not None:
+            self.fine.cursor = now, px - cx, py - cy
         if abs(px - cx) > WATCH_NEAR or abs(py - cy) > WATCH_NEAR:  # 커서가 갔다
             self._rub["x"] = None
             self._hover = None
@@ -1903,7 +1909,8 @@ class Buddy:
             self._fade_n = 0
             self._refresh_frames()
             self.fi = 0
-            if fade and old_fi >= 0 and old_clip is not None and old_clip.key != clip.key:
+            if fade and old_fi >= 0 and old_clip is not None and old_clip.key != clip.key \
+                    and not (self.fine is not None and self.fine.cuts(old_clip, clip)):
                 self._fade(old_clip, old_fi)
             self.left_ms = self.frames[0][1] if self.frames else 200
         if seconds is None:

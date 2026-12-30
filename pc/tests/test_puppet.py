@@ -1,0 +1,346 @@
+"""부품 인형(`cooldown_puppet` · `skins/fine.py`): 손길마다 값이 다르게 움직이고, 도중에 끼어들어도 안 끊긴다.
+
+그림은 임시 캐릭터(`doll_pack.py`)이고 손은 `buddy_trace.Hand` 의 가짜 손이다.
+"""
+import copy
+import json
+import math
+import os
+import shutil
+import sys
+
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import buddy_trace as bt  # noqa: E402
+import doll_pack as dp  # noqa: E402
+import tkinter as tk  # noqa: E402
+
+import cooldown_fine as cf  # noqa: E402
+import cooldown_pack as pack  # noqa: E402
+import cooldown_puppet as cp  # noqa: E402
+from skins.base import set_palette  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def packs(tmp_path_factory):
+    root = str(tmp_path_factory.mktemp("doll"))
+    dp.build(root)
+    return root
+
+
+@pytest.fixture(scope="module")
+def tkroot():
+    r = tk.Tk()
+    r.withdraw()
+    set_palette("dark")
+    yield r
+    r.destroy()
+
+
+@pytest.fixture
+def hand(tkroot, packs, monkeypatch):
+    return bt.Hand(tkroot, packs, dp.CHAR, monkeypatch.setattr)
+
+
+@pytest.fixture(scope="module")
+def model(packs):
+    m = cp.load_model(os.path.join(packs, dp.CHAR, "세부"))
+    m.warm(0.25)
+    return m
+
+
+SPOT = {"머리": (0, -290), "볼": (0, -190), "배": (0, -90), "발": (30, -8), "꼬리": (-190, -80)}
+
+
+def pose(h):
+    return os.path.basename(h.b.clip.key) if h.b.fine.doll else "(그림)"
+
+
+def press(h, spot):
+    b, s = h.b, h.b.fine.scale()
+    x, y = SPOT[spot]
+    x, y = b.x + b.fine.sign() * x * s, b.y1 + b.y + y * s
+    h.down = True
+    b.catch(x, y)
+    b.react(x, y)
+    return x, y
+
+
+def tap(h, spot):
+    press(h, spot)
+    h.run(.08)
+    h.release()
+    return pose(h)
+
+
+def grab(h, spot, fn, sec):
+    x, y = press(h, spot)
+    for i in range(round(sec / .04)):
+        dx, dy = fn((i + 1) * .04)
+        h.b.drag(x + dx, y + dy)
+        h.run(.04)
+
+
+def lift(t):
+    return -300 * min(1, t / .3)
+
+
+# ------------------------------------------------------------------ 누르기
+@pytest.mark.parametrize("way", [1, -1])
+def test_each_place_moves_differently_both_ways(hand, way):
+    """누른 자리마다 다른 자세. 왼쪽을 보고 있어도 꼬리는 꼬리다."""
+    h = hand
+    for spot in SPOT:
+        h.b._annoy.reset()
+        h.b.target = None       # 걸어가던 길이면 세운다
+        h.b._face(way)
+        h.b._play("서기", 3.0)
+        h.run(.3)
+        assert tap(h, spot) == spot, (spot, way)
+        h.run(3)
+
+
+def test_third_tap_on_same_place(hand):
+    h, got = hand, []
+    for _ in range(3):
+        got.append(tap(h, "배"))
+        h.run(.16)
+    assert got == ["배", "배", "배 거듭"]
+
+
+def test_tail_is_found_where_it_is_now(model):
+    """꼬리를 세우면 세운 자리에서 잡히고, 내려간 자리는 더는 꼬리가 아니다."""
+    p = cp.Puppet(model, 1)
+    p.begin(cp.clean_pose({"몸": dp.SIT, "길이": 9, "줄": [[0, {"꼬리각": 110, "굽이": 0, "끝": 0}]]}))
+    down = p.touch(-190, -80, 1, dp.PLACES, .25)
+    for _ in range(60):
+        p.tick()
+    assert down == "꼬리" and p.touch(-115, -220, 1, dp.PLACES, .25) == "꼬리"
+    assert p.touch(60, -90, 1, dp.PLACES, .25) == "배"
+
+
+def test_interrupted_motion_goes_on_from_where_it_is(hand):
+    """움찔하는 도중에 다른 곳을 눌러도 몸이 한 틱에 튀지 않는다."""
+    h = hand
+    tap(h, "배")
+    h.run(.12)
+    v = h.b.fine.pup.v
+    before = {k: v[k].v for k in ("쏠림", "눌림", "꼬리각")}
+    press(h, "꼬리")
+    h.run(.04)
+    after = {k: v[k].v for k in before}
+    assert abs(before["쏠림"]) > .5
+    assert abs(after["쏠림"] - before["쏠림"]) < 1.6 and abs(after["꼬리각"] - before["꼬리각"]) < 25
+
+
+# ------------------------------------------------------------------ 끌기
+def test_body_lags_and_tail_lags_more(hand):
+    """옆으로 채면 아랫몸이 뒤에 남고, 멈추면 앞으로 넘어갔다가 멎는다. 꼬리가 몸보다 늦다."""
+    h, seen = hand, []
+    v = h.b.fine.pup.v
+    x, y = press(h, "머리")
+    for i in range(70):
+        h.b.drag(x - 700 * min(.3, i * .04), y + lift(i * .04))
+        h.run(.04)
+        seen.append((v["흔들"].v, v["꼬리각"].v - 270))
+    body, tail = zip(*seen)
+    assert min(body) < -6 and max(body) > 6                # 양쪽으로 넘어갔다
+    assert max(map(abs, body[-5:])) < max(map(abs, body)) * .6
+    assert body.index(max(body)) != tail.index(max(tail))
+    assert pose(h) == "들림"
+
+
+def test_up_and_down_stretches_not_swings(hand):
+    h, tall, swing = hand, [], []
+    x, y = press(h, "머리")
+    for i in range(50):
+        h.b.drag(x, y + lift(i * .04) - 90 * math.sin(i * .5))
+        h.run(.04)
+        tall.append(h.b.fine.pup.v["늘임"].v)
+        swing.append(abs(h.b.fine.pup.v["흔들"].v))
+    assert max(tall) - min(tall) > .08 and max(swing) < 1
+
+
+def test_shaken_hard_gets_dizzy_then_sulks(hand):
+    h = hand
+    grab(h, "머리", lambda t: (110 * math.sin(t * 19), lift(t)), 2.4)
+    assert pose(h) == "들림 어질" and h.b.fine.pup.shaken > 2
+    h.down = False
+    h.b.put_down()
+    assert h.b.fine.pup.sulk > 4
+    h.run(.04)
+    assert pose(h) == "서서 어질"
+
+
+def test_held_by_tail_hangs_upside_down(hand):
+    h = hand
+    grab(h, "꼬리", lambda t: (0, lift(t)), 1.6)
+    assert pose(h) == "꼬리 잡힘"
+    head = cp.at(h.b.fine.pup.frame(h.b.fine.sign()), 0, -250)
+    hip = cp.at(h.b.fine.pup.frame(h.b.fine.sign()), -10, -40)
+    assert head[1] > hip[1] + 100       # 머리가 아래
+
+
+def test_hand_stays_on_the_grip(hand):
+    """옮겨 간 뒤에는 흔들려도 늘어나도 손이 잡는 점 위에 있다."""
+    h, b = hand, hand.b
+    x, y = press(h, "배")
+    for i in range(40):
+        hx, hy = x + 60 * math.sin(i * .4), y + lift(i * .04)
+        b.drag(hx, hy)
+        h.run(.04)
+        if i > 15:
+            s = b.fine.scale(b._k)
+            gx, gy = cp.at(b.fine.pup.frame(b.fine.sign()), *b.fine.pup.grip)
+            fx, fy = b._held_at
+            assert math.hypot(fx + gx * s - hx, fy + gy * s - hy) < 1.5, i
+
+
+def test_set_down_is_felt_and_sulks(hand):
+    h = hand
+    grab(h, "머리", lambda t: (-40 * t, 0), .6)
+    h.down = False
+    h.b.put_down()
+    seen, low = [], 0
+    for _ in range(90):
+        h.run(.04)
+        seen.append(pose(h))
+        low = max(low, h.b.fine.pup.v["눌림"].v)
+    assert "내려놓음" in seen and low > .1
+
+
+def test_thrown_body_flies_and_lands(hand):
+    h, low = hand, 0
+    h.drag((lambda q: (-60 - 500 * q ** 4, -200 - 200 * q ** 3), .5))
+    h.run(.2)
+    assert pose(h) == "공중" and h.b.fine.pup.flying
+    for _ in range(200):
+        h.run(.04)
+        low = max(low, h.b.fine.pup.v["눌림"].v)
+    assert not h.b.fine.pup.flying and low > .5
+
+
+# ------------------------------------------------------------------ 커서
+def test_eyes_follow_cursor_and_look_away_when_sulking(hand):
+    h, b = hand, hand.b
+    cx, cy = b.c.winfo_rootx() + b.x, b.c.winfo_rooty() + b.y1 - b.height / 2
+    b._watch_armed = False
+    for dx, want in ((70, "보통_2_0"), (-70, "보통_-2_0")):
+        h.at = cx + dx, cy
+        got = set()
+        for _ in range(12):
+            h.run(.04)
+            got.add(b.fine.pup.face)
+        assert want in got
+    b.fine.pup.sulk = 5
+    h.run(.6)
+    assert pose(h) == "삐짐" and b.fine.pup.face == "못마땅_2"      # 커서는 뒤(-)에 있다
+
+
+def test_stroking_melts(hand):
+    h, b, seen = hand, hand.b, []
+    b._face(1)
+    cx, cy = b.c.winfo_rootx() + b.x, b.c.winfo_rooty() + b.y1 - b.height / 2
+    for i in range(160):
+        q = i % 14
+        h.at = (cx + 30 - 60 * q / 9, cy) if q < 10 else (cx - 30 + 60 * (q - 9) / 5, cy - 50)
+        h.run(.04)
+        if pose(h) not in seen[-1:]:
+            seen.append(pose(h))
+    assert "참음" in seen and seen.index("풀림") > seen.index("참음")
+
+
+# ------------------------------------------------------------------ 바 안
+def test_never_taller_than_the_bar(hand):
+    """눌렸다 튕겨 펴지거나 폴짝 뛰어도 머리가 바 높이를 크게 넘지 않는다."""
+    h, b = hand, hand.b
+    for spot in ("머리", "발", "배"):
+        tap(h, spot)
+        for _ in range(25):
+            h.run(.04)
+            if b.fine.doll:
+                c, m = b.fine.pup.cell(), b.fine.pup.frame(1)
+                top = -cp.at(m, 0, c["머리"][1] - c["머리"][2])[1] * b.fine.scale()
+                assert top <= b.height + 2
+
+
+def test_still_body_is_not_redrawn_every_tick(hand):
+    h = hand
+    h.run(3)
+    drawn = set()
+    n = 50
+    for _ in range(n):
+        h.run(.04)
+        drawn.add(id(h.b._img))
+    assert len(drawn) <= n / 2
+
+
+def test_walk_goes_by_distance(model):
+    """걷는 칸은 나아간 만큼 넘어간다: 빨라도 느려도 발이 안 미끄러진다."""
+    for went in (2.0, 6.0):
+        p = cp.Puppet(model, 1)
+        p.begin(cp.clean_pose({"몸": dp.WALK}))
+        for _ in range(50):
+            p.tick(None, 1, None, went)
+        assert p.walked == pytest.approx(50 * went / cp.STEP_PX)
+
+
+# ------------------------------------------------------------------ 자료
+def test_waits_with_old_picture_until_ready(tkroot, packs, monkeypatch):
+    h = bt.Hand(tkroot, packs, dp.CHAR, monkeypatch.setattr)
+    h.b.fine.f.model.ready = False
+    h.b._play("서기", 3.0)
+    h.run(1)
+    assert pose(h) == "(그림)"
+    h.b.fine.f.model.ready = True
+    h.run(1)
+    assert pose(h) == "서기"
+
+
+def test_broken_model_falls_back(tkroot, packs, tmp_path, monkeypatch):
+    for i, spoil in enumerate((lambda m: m.pop("서기높이"), lambda m: m["몸"].update(파일="../몸.webp"), lambda m: m["몸"].update(칸=[0, 0]),
+                               lambda m: m["얼굴"].update(기준=[0] * 6), lambda m: m["꼬리"].update(굽이="가"), lambda m: m["몸"].update(칸들=[1]))):
+        got = copy.deepcopy(dp.model())
+        spoil(got)
+        home = tmp_path / str(i) / dp.CHAR
+        shutil.copytree(os.path.join(packs, dp.CHAR), home)
+        (home / "세부" / "모델.json").write_text(json.dumps(got, ensure_ascii=False), encoding="utf-8")
+        assert cp.load_model(str(home / "세부")) is None
+        assert cf.load(dp.CHAR, str(tmp_path / str(i))) is None
+    h = bt.Hand(tkroot, str(tmp_path / "0"), dp.CHAR, monkeypatch.setattr)
+    h.run(1)
+    assert h.b.fine is None
+
+
+def test_sheet_smaller_than_said_is_not_used(tkroot, packs, tmp_path, monkeypatch):
+    home = tmp_path / dp.CHAR
+    shutil.copytree(os.path.join(packs, dp.CHAR), home)
+    dp.sheet(str(home / "세부" / "몸.webp"), [dp.body()], 300, 360, 1)
+    h = bt.Hand(tkroot, str(tmp_path), dp.CHAR, monkeypatch.setattr)
+    h.run(1)
+    assert pose(h) == "(그림)"
+
+
+@pytest.mark.parametrize("bad", [
+    {}, {"몸": 3}, {"몸": "앉음", "길이": 0}, {"몸": "앉음", "모름": 1}, {"몸": "앉음", "툭": {"모름": 1}},
+    {"몸": "앉음", "줄": [[0, {"쏠림": "가"}]]}, {"몸": "앉음", "줄": [[0, {"쏠림": [0, 1, 0, 0]}]]}, {"몸": "앉음", "줄": [["가", {}]]},
+    {"몸": "앉음", "줄": [[0, {"모름": 1}]]}, {"몸": "앉음", "줄": [[0, {"뜀": float("inf")}]]}])
+def test_wrong_pose_is_dropped(bad):
+    assert cp.clean_pose(bad) is None
+
+
+def test_cleaning_twice_is_the_same():
+    once = cf.clean({"자세": dp.poses(), "반응": dp.acts(), "자리": dp.PLACES})
+    again = cf.clean(json.loads(json.dumps(once, ensure_ascii=False)))
+    assert json.dumps(once, ensure_ascii=False) == json.dumps(again, ensure_ascii=False)
+    assert set(once["자세"]) == set(dp.poses())
+
+
+def test_pack_file_carries_the_doll(packs, tmp_path):
+    out = pack.export_pack(dp.CHAR, str(tmp_path / "a.zip"), packs)
+    name = pack.import_pack(out, str(tmp_path / "새"))
+    a, b = cf.load(dp.CHAR, packs), cf.load(name, str(tmp_path / "새"))
+    assert b.model is not None and len(b.poses) == len(a.poses)
+    assert {w: len(s) for w, s in b.shots.items()} == {w: len(s) for w, s in a.shots.items()}

@@ -1094,6 +1094,7 @@ PACK_MAX_FILE = 60 * 1024 * 1024  # 팩 파일 자체 (놀이·차림 그림까�
 PACK_MAX_CLIP = 8 * 1024 * 1024  # 풀었을 때 그림 한 장
 PACK_MAX_TOTAL = 120 * 1024 * 1024  # 풀었을 때 전부
 DETAIL = "세부"     # `cooldown_fine.FOLDER`
+MODEL = "모델.json"  # `cooldown_puppet.MODEL`
 PLAY = "놀이"
 PLAY_JSON = "놀이.json"
 SCENES, THINGS = "장면", "물건"  # 동작이 아닌 그림 폴더 (평소에는 안 나온다)
@@ -1150,7 +1151,10 @@ def export_pack(char: str, dest: str, root: str = PACK_DIR) -> str:
                     z.write(p, f"{home}/{SCENES}/{os.path.basename(p)}")
         detail = _detail(_read_json(os.path.join(root, char, DETAIL, META)))
         if detail["반응"]:
-            z.writestr(f"{char}/{DETAIL}/{META}", json.dumps(detail, ensure_ascii=False, indent=1))
+            z.writestr(f"{char}/{DETAIL}/{META}", json.dumps(detail, ensure_ascii=False))
+            model = _model(_read_json(os.path.join(root, char, DETAIL, MODEL)))
+            if model:
+                z.writestr(f"{char}/{DETAIL}/{MODEL}", json.dumps(model, ensure_ascii=False))
             for p in clips(char, DETAIL, root):
                 z.write(p, f"{char}/{DETAIL}/{os.path.basename(p)}")
         data = _read_json(os.path.join(root, char, PLAY, PLAY_JSON))
@@ -1168,6 +1172,17 @@ def _detail(got) -> dict:
     import cooldown_fine
 
     return cooldown_fine.clean(got)
+
+
+def _model(got) -> dict | None:
+    """`세부/모델.json` 이 부품 인형의 모델이면 그대로, 아니면 None."""
+    import cooldown_puppet
+
+    try:
+        cooldown_puppet.Model(got, "")
+        return got
+    except (KeyError, TypeError, ValueError, IndexError, ZeroDivisionError, AttributeError):
+        return None
 
 
 def outfit_names(char: str, root: str = PACK_DIR) -> list[str]:
@@ -1212,7 +1227,7 @@ def _pack_plan(z) -> tuple[str, dict, list, dict, dict]:
     name = clean_name(str(meta.get("캐릭터") or ""))
     if not name or name.startswith("_"):
         raise PackError("캐릭터 이름이 잘못됨")
-    conf, files, total, play, detail = {}, [], 0, {}, {}
+    conf, files, total, play, detail, model = {}, [], 0, {}, {}, None
     per_motion: dict[str, list] = {}
     metas: dict[str, dict] = {}
     for info in z.infolist():
@@ -1248,11 +1263,21 @@ def _pack_plan(z) -> tuple[str, dict, list, dict, dict]:
                 raise PackError("놀이 설정이 깨짐") from None
             play = got if isinstance(got, dict) else {}
             continue
+        if len(parts) == 3 and parts[1:] == [DETAIL, MODEL]:
+            if info.file_size > PACK_MAX_META:
+                raise PackError("인형 설정이 너무 큼")
+            try:
+                model = _model(json.loads(z.read(info).decode("utf-8-sig")))
+            except (ValueError, RecursionError):
+                model = None
+            if model is None:
+                raise PackError("인형 설정이 깨짐")
+            continue
         if len(parts) < 3 or not parts[-1]:
             raise PackError("팩 안에 모르는 파일")
         motion, fname = _pack_folder(parts[1:-1]), parts[-1]
         if fname == META:
-            if info.file_size > PACK_MAX_META:
+            if info.file_size > (PACK_MAX_PLAY if motion == DETAIL else PACK_MAX_META):
                 raise PackError("움직임 설정이 너무 큼")
             try:
                 got = json.loads(z.read(info).decode("utf-8-sig"))
@@ -1285,7 +1310,7 @@ def _pack_plan(z) -> tuple[str, dict, list, dict, dict]:
     metas = {m: _forget(meta, (_named(meta) | set(meta["다음"])) - set(per_motion[m]))
              for m, meta in metas.items() if m in per_motion}
     if detail.get("반응") and DETAIL in per_motion:
-        metas[DETAIL] = detail
+        metas[DETAIL] = {**detail, **({MODEL: model} if model else {})}
     have = {f"{m}/{f}" for m, names in per_motion.items() for f in names}
     for m, meta in ((m, v) for m, v in metas.items() if m != DETAIL):  # 「다음」은 팩 안(차림이면 그 차림 안)에 있는 그림만 가리키게
         home = m[:-len(_last(m))]
@@ -1338,6 +1363,9 @@ def import_pack(src: str, root: str = PACK_DIR) -> str:
                     raise PackError("열리지 않는 그림이 든 팩") from None
             if conf:
                 _write_json(os.path.join(tmp, "설정.json"), conf)
+            model = metas.get(DETAIL, {}).pop(MODEL, None)
+            if model:
+                _write_json(os.path.join(tmp, DETAIL, MODEL), model)
             for motion, meta in metas.items():
                 if motion == DETAIL or not meta_empty(meta):
                     _write_json(os.path.join(tmp, *motion.split("/"), META), meta)
