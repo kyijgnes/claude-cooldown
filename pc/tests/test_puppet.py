@@ -228,10 +228,11 @@ def test_eyes_follow_cursor_and_look_away_when_sulking(hand):
     h, b = hand, hand.b
     cx, cy = b.c.winfo_rootx() + b.x, b.c.winfo_rooty() + b.y1 - b.height / 2
     b._watch_armed = False
+    h.at = cx + 70, cy
     for dx, want in ((70, "보통_2_0"), (-70, "보통_-2_0")):
-        h.at = cx + dx, cy
         got = set()
         for _ in range(12):
+            h.at = h.at[0] + max(-40, min(40, cx + dx - h.at[0])), cy       # 휙 스치면 놀라니 천천히
             h.run(.04)
             got.add(b.fine.pup.face)
         assert want in got
@@ -480,9 +481,21 @@ def test_ears_and_paws_trail_behind_and_dizzy_eyes_turn(model):
     assert {f for f, *_ in out} == {"도는눈_0", "도는눈_1", "도는눈_2"}
 
 
-def test_tail_lies_back_near_the_floor(model):
-    far, near = (max(r[3] for r in shaken(model, floor)[1][30:]) for floor in (2000, 30))
-    assert far > 260 and near < far - 25
+def test_tail_never_goes_under_the_floor(model):
+    """바닥이 가까우면 닿는 만큼만 휘고, 멀면 곧게 늘어진다. 좌우로는 그대로 넘어간다."""
+    for floor in (60, 120, 2000):
+        p, lows, sides = cp.Puppet(model, 1), [], []
+        p.begin(cp.clean_pose({"몸": dp.HANG, "길이": 9, "줄": [[0, {"얼굴": "놀람"}]]}))
+        p.grab(0, 0)
+        for i in range(90):
+            left = p.under          # 이 틱의 셈이 쓰는 값 (앞 틱의 엉덩이)
+            p.tick((25 * math.sin(i * .3), 0), 1, floor=floor)
+            v = p.v
+            if i > 5:
+                lows.append(p._tail_low(v["꼬리각"].v, v["굽이"].v, v["끝"].v, v["흔들"].v) - left)
+                sides.append(v["꼬리각"].v - 270)
+        assert max(lows) <= -14 + 6 + .01
+        assert min(sides) < -8 and max(sides) > 8, floor
 
 
 def test_model_without_ears_and_paws_still_plays(tkroot, packs, tmp_path, monkeypatch):
@@ -500,3 +513,100 @@ def test_model_without_ears_and_paws_still_plays(tkroot, packs, tmp_path, monkey
     assert pose(h) == "서기"
     assert [part for part, _, _ in h.b.fine.pup.plan()] == ["꼬리", "몸", "얼굴"]
     assert shaken(h.b.fine.f.model, 30)[1]
+
+
+def cursor(h, dx, dy=0.0):
+    b = h.b
+    h.at = b.c.winfo_rootx() + b.x + dx, b.c.winfo_rooty() + b.y1 + b.y - b.height / 2 + dy
+
+
+def test_cursor_going_round_makes_dizzy(hand):
+    h, got = hand, []
+    for i in range(70):         # 한 바퀴 0.8초
+        cursor(h, 60 * math.cos(i * math.tau / 20), 60 * math.sin(i * math.tau / 20))
+        h.run(.04)
+        got.append(pose(h))
+    assert "맴돎" not in got[:28] and "맴돎" in got
+    for i in range(60):         # 왔다 갔다만 하면 안 어지럽다
+        cursor(h, 130 + 20 * math.sin(i * .5), -60)
+        h.run(.04)
+    assert pose(h) != "맴돎"
+
+
+def test_cursor_rushing_past_startles_once(hand):
+    h, got = hand, []
+    for _ in range(2):
+        for x in range(-600, 601, 100):
+            cursor(h, x)
+            h.run(.04)
+            got.append(pose(h))
+        h.run(1)
+        got.append("|")
+    first, second = "".join(g + "," for g in got).split("|")[:2]
+    assert "지나감" in first and "지나감" not in second
+
+
+def test_slow_cursor_does_not_startle(hand):
+    h = hand
+    for x in range(-200, 201, 20):
+        cursor(h, x)
+        h.run(.04)
+        assert pose(h) != "지나감"
+
+
+def test_two_taps_in_sleep_then_wakes(hand):
+    h, got = hand, []
+    h.b.set_mood("잠")
+    for _ in range(80):
+        h.run(.1)
+        if h.b.motion == "잠":
+            break
+    for _ in range(3):
+        h.tap()
+        got.append((h.b.motion, pose(h)))
+        h.run(.5)
+    assert got[:2] == [("잠", "잠결")] * 2 and got[2][0] == "깸", got
+
+
+def test_stumbles_when_poked_while_walking(hand):
+    h = hand
+    h.b._face(1)
+    h.b.target = h.b.x + 200
+    for _ in range(50):
+        h.run(.04)
+        if h.b.motion == "걷기":
+            break
+    h.run(.3)
+    assert h.b.motion == "걷기"
+    was = h.b.fine.pup.v["쏠림"].s
+    h.b.fine.tap(h.t, 0, 1)
+    assert h.b.fine.pup.v["쏠림"].s > was + 15 and h.b.fine.pup.v["말랑"].s < -.5
+
+
+def test_wide_strokes_stay_on_the_body(hand):
+    """크게 쓸어 꼬리를 스쳐도 몸을 쓰다듬는 자리로 남는다."""
+    h, b, places, raw = hand, hand.b, [], []
+    b._face(1)
+    for i in range(120):
+        q = i % 14
+        cursor(h, 22 - 44 * q / 9 if q < 10 else -22 + 44 * (q - 9) / 5, 0 if q < 10 else -14)
+        h.run(.04)
+        if i > 40:
+            places.append(b.fine.place)
+            raw += b.fine.over[-1:]
+    assert "꼬리" in [p for _, p in raw]        # 스치기는 했다
+    assert "꼬리" not in places, places
+
+
+def test_sits_with_hanging_tail_only_on_a_window(hand):
+    f = hand.b.fine
+    f.f.shots["앉기"] = f.f.shots["맴돎"]
+    assert f.clip("앉기") is None
+    hand.b._play("앉기", 3.0, busy=True)
+    hand.run(1.5)
+    assert hand.b.motion == "앉기" and pose(hand) != "맴돎"
+    hand.b._carry = object()
+    try:
+        assert f.clip("앉기") is not None
+    finally:
+        hand.b._carry = None

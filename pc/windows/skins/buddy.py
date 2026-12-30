@@ -517,6 +517,8 @@ class Buddy:
         if self.fun is not None and (self.fun.tapped(now) if self.mode == "놀이" else self.fun.nibble(now)):
             return  # 장면이 받았다. 아니면 원래 누르기 반응
         if self.mode == "" and self.motion == "잠":  # 한도가 차 자고 있다: 화들짝 깼다가 다시 잔다
+            if self.fine is not None and self.fine.doze(now):   # 한두 번은 자면서 뒤척인다
+                return
             self._wake()
             return
         if self.mode == "봄":  # 쳐다보던 중에 눌렸다: 누르기가 이긴다
@@ -1568,7 +1570,7 @@ class Buddy:
         except (tk.TclError, TypeError, ValueError):
             return
         if self.fine is not None:
-            self.fine.cursor = now, px - cx, py - cy
+            self.fine.saw(now, px - cx, py - cy)
         if abs(px - cx) > WATCH_NEAR or abs(py - cy) > WATCH_NEAR:  # 커서가 갔다
             self._rub["x"] = None
             self._hover = None
@@ -1603,7 +1605,7 @@ class Buddy:
             self._pick_look("갸웃")
             return
         if look["pick"] is not None:
-            if abs(px - cx) > 6:
+            if abs(px - cx) > 6 and not (self.fine is not None and self.fine.dizzy()):
                 self._face(1 if px > cx else -1)  # 같은 그림을 커서 쪽으로 돌린다
             return
         self._freeze(now)

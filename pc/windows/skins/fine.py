@@ -46,6 +46,10 @@ MOVING = 45.0                   # 이보다 느리면 멈춘 것 (px/초)
 GAZE_REACH = 90.0               # 이만큼 떨어지면 시선 끝
 GAZE_SEC = 0.12
 EYE_REACH = 160.0               # 인형의 눈은 이 안의 커서를 본다
+OVER_SEC = 0.8                  # 쓰다듬는 자리는 이 동안 가장 오래 있은 곳
+DOZE_TAPS = 2                   # 자는 중에 이만큼은 눌러도 안 깬다
+ROUND_FULL, ROUND_NEAR = 540.0, 10.0     # 커서가 이만큼(도) 맴돌면, 가운데에서 이보다 가까우면 안 센다
+PASS_SPEED, PASS_GAP = 1200.0, 4.0       # 커서가 휙 스친 빠르기(px/초)와 다시 반응할 때까지
 CALM_SEC = 0.12                 # 잔잔한 인형을 새로 그리는 사이
 SET_DOWN = 300.0                # 바에 내려놓을 때 닿는 빠르기 (px/초)
 AGAIN_SEC = 60.0                # 「번」(누름 말고): 이 안에 되풀이된 수
@@ -113,6 +117,8 @@ class Hands:
         self.times: dict = {}           # 때 → 최근에 일어난 때들
         self.fell = 0.0
         self.last = buddy.now()
+        self.over = []              # 커서가 요즘 지나온 자리 (때, 자리)
+        self.round, self.round_at = 0.0, -99.0      # 커서가 맴돈 각
         self.low_at = (-99.0, None)     # (물은 때, 화면 아래 끝)
         self.bent = (None, None)        # 마지막으로 기울여 만든 그림 (key, (그림, dx, dy))
         self.hour = lambda: time.localtime().tm_hour + time.localtime().tm_min / 60
@@ -267,12 +273,16 @@ class Hands:
 
     def clip(self, motion: str) -> "pack.Clip | None":
         """그 동작에 지금 맞는 세부 그림. 없으면 None."""
-        if self.off():
+        if self.off() or self._on_bar(motion):
             return None
         got = self.f.pick(motion, self.facts(motion), self.b.clip.key if self.b.clip else "")
         if got is None:
             return None
         return self._found(got)
+
+    def _on_bar(self, motion: str) -> bool:
+        """걸터앉아 꼬리를 늘어뜨리는 그림은 창 위에서만 쓴다 (바에서는 꼬리가 바닥 밑으로 간다)."""
+        return motion == "앉기" and self.pup is not None and self.b._carry is None
 
     def _found(self, got) -> pack.Clip:
         self.found[got[1]] = got[0]
@@ -411,6 +421,8 @@ class Hands:
         self.heart.add(TAP_FEEL[min(stage, 2)], now)
         half = max(1.0, b.w / 2)
         self.push.v += -max(-1.0, min(1.0, self.side / half)) * SHOVE_HZ * math.tau * 0.9
+        if self.pup is not None and self.doll and self.pup.m.bodies[self.pup.pose["몸"]]["차례"]:
+            self.pup.kick({"쏠림": 30, "눌림": 10, "말랑": -0.8})       # 걷다가 건드리면 앞으로 휘청 멈춘다
         if self.pup is not None:        # 누른 쪽 반대로 조금 쏠린다
             self.pup.v["쏠림"].s -= max(-1.0, min(1.0, self.side / half)) * self.sign() * 9
         got = None if self.off() else self.f.pick("누름", self.facts("누름"), b.clip.key if b.clip else "")
@@ -424,6 +436,42 @@ class Hands:
             b.fi = shot.again       # 거듭 누르면 준비 동작은 건너뛴다
             b.left_ms = b.frames[b.fi][1]
         return True
+
+    def doze(self, now: float) -> bool:
+        """자는 중에 눌렸다. 자면서 뒤척이고 말면 참, 거듭 눌러 깰 때면 거짓."""
+        if len([t for t in self.times.get("잠결", ()) if now - t <= AGAIN_SEC]) >= DOZE_TAPS:
+            self.times.pop("잠결")
+            return False
+        return self.flash("잠결", 0.0)
+
+    # ------------------------------------------------ 커서
+    def dizzy(self) -> bool:
+        """맴도는 커서를 보느라 어지러운 중인가 (그동안은 몸을 안 돌린다)."""
+        return self.b.now() < self.flash_end and self.shot is not None and self.shot.when == "맴돎"
+
+    def saw(self, now: float, dx: float, dy: float) -> None:
+        """커서가 몸 가운데에서 (dx, dy) 에 있다. 휙 스치거나 둘레를 맴돌면 그 그림을 튼다."""
+        (was, ox, oy), self.cursor = self.cursor, (now, dx, dy)
+        gap, b = now - was, self.b
+        if not 0 < gap <= 0.15 or b.held or b.mode not in ("", "봄") or b.motion not in ("서기", "쳐다보기", "갸웃"):
+            self.round = 0.0
+            return
+        far, step = math.hypot(dx, dy), math.hypot(dx - ox, dy - oy)
+        if ROUND_NEAR < far <= EYE_REACH and math.hypot(ox, oy) > ROUND_NEAR:
+            turn = math.degrees(math.atan2(ox * dy - oy * dx, ox * dx + oy * dy))
+            if step > 1:
+                self.round = self.round + turn if self.round * turn >= 0 else turn
+                self.round_at = now
+            elif now - self.round_at > 0.6:
+                self.round = 0.0
+        else:
+            self.round = 0.0
+        if abs(self.round) >= ROUND_FULL and self.flash("맴돎"):
+            self.round = math.copysign(ROUND_FULL - 180, self.round)    # 계속 돌면 이어서 튼다
+        elif b.motion == "서기" and step / gap >= PASS_SPEED:
+            q = max(0.0, min(1.0, -(ox * (dx - ox) + oy * (dy - oy)) / (step * step)))
+            if math.hypot(ox + (dx - ox) * q, oy + (dy - oy) * q) <= b.height * 0.7:
+                self.flash("지나감", PASS_GAP)
 
     # ------------------------------------------------ 순간
     def flash(self, when: str, gap: float = FLASH_GAP) -> bool:
@@ -568,7 +616,11 @@ class Hands:
         self.looks(px, py, cx, cy, max(0.0, now - self.last))
         got = self.stroke.feed(fx, now) or ("비빔" if rubbed else "")
         if over:
-            self.place = self.place_at(px - cx, b.height / 2 - (py - cy))
+            at = self.place_at(px - cx, b.height / 2 - (py - cy))
+            self.over = [o for o in self.over if now - o[0] <= OVER_SEC] + [(now, at)]
+            seen = [p for _, p in self.over]
+            if self.place not in seen or seen.count(at) > seen.count(self.place):   # 스치기만 한 자리로는 안 바뀐다
+                self.place = max(seen, key=seen.count)
         if got:
             self.grain = got
             self.heart.add(FEEL[got], now)
@@ -624,7 +676,8 @@ class Hands:
                 and b.fi == len(b.frames) - 1 and b.left_ms <= 0:
             self._swap(cf.clip_of(shot.next), once=False, pop=False)
             return True
-        if b.motion not in LIVE or b.motion not in self.f.shots or now - self.shot_at < DWELL or b.mode == "놀이":
+        if b.motion not in LIVE or b.motion not in self.f.shots or now - self.shot_at < DWELL or b.mode == "놀이" \
+                or self._on_bar(b.motion):
             return False
         key = b.clip.key if b.clip else ""
         if shot is not None and (key == shot.next or shot.when not in (b.motion,)):

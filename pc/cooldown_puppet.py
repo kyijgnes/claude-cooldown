@@ -196,7 +196,9 @@ class Model:
         if "발" in got:
             self.sheets["발"] = Sheet(got["발"], folder,
                                      [f"발{i}" for i in range(1 + max((int(p[3]) for c in self.cells for p in c["발"]), default=0))])
-        self.tail_long = sum(_need(got["꼬리"].get("마디", ()), len(got["꼬리"].get("마디", ()))))     # 0 이면 바닥을 안 피한다
+        self.tail_seg = _need(got["꼬리"].get("마디", ()), len(got["꼬리"].get("마디", ())))     # 비었으면 바닥을 안 피한다
+        if len(self.tail_seg) > 12:
+            raise ValueError("마디")
         self.bodies: dict[str, dict] = {}       # 무리 → {"값": {수: 칸}} 또는 {"차례": [칸]}
         for i, c in enumerate(self.cells):
             m = re.fullmatch(r"(.+?)([+-]?\d{1,4})", c["이름"])
@@ -487,20 +489,43 @@ class Puppet:
         v["말랑"].to(want("말랑", 0.0), 15, 0.2)
         self._hold("말랑")
         self._dangle(loose, pull, sign)
-        lean = None
-        if loose and ground and self.under is not None and self.m.tail_long and not self.pose.get("잡는 점"):
-            left = self.under - 22      # 바닥이 가까우면 꼬리를 뒤로 눕힌다
-            if left < self.m.tail_long:
-                lean = 270 - math.degrees(math.acos(clamp(left / self.m.tail_long, 0, 1))) + v["흔들"].v
-                if v["꼬리각"].v > lean + 10:
-                    v["꼬리각"].v, v["꼬리각"].s = lean + 10, min(v["꼬리각"].s, 0.0)
+        aim, curl = want("꼬리각", tail[0]), want("굽이", tail[1])
+        left = th = None
+        if loose and ground and self.under is not None and self.m.tail_seg and not self.pose.get("잡는 점"):
+            left, th = self.under - 14, v["흔들"].v     # 바닥에 닿는 만큼만 끝이 기운 쪽으로 휜다
+            way = -1 if v["꼬리각"].v - th <= 270 else 1
+            for _ in range(12):
+                if self._tail_low(aim, curl, 0.0, th) <= left:
+                    break
+                curl = clamp(curl + way * 3, -36, 36)
+            for _ in range(22):
+                if self._tail_low(aim, curl, 0.0, th) <= left:
+                    break
+                aim += way * 4
         v["꼬리각"].s += push
-        aim = want("꼬리각", tail[0])
-        v["꼬리각"].to(aim if lean is None else min(aim, lean), 8 if loose else 11, 0.22 if loose else 0.5)
-        v["굽이"].to(clamp(want("굽이", tail[1]) - v["꼬리각"].s * (0.05 if loose else 0.02), -36, 36), 12, 0.5)
+        v["꼬리각"].to(aim, 8 if loose else 11, 0.22 if loose else 0.5)
+        v["굽이"].to(clamp(curl - v["꼬리각"].s * (0.05 if loose else 0.02), -36, 36), 12, 0.5)
         v["끝"].to(clamp(want("끝", tail[2]) - v["굽이"].s * 0.12, -28, 28), 10, 0.45)
+        if left is not None:        # 용수철이 늦어 바닥을 뚫으면 닿은 만큼 바로 휜다
+            way = -1 if v["꼬리각"].v - th <= 270 else 1
+            for _ in range(40):
+                if self._tail_low(v["꼬리각"].v, v["굽이"].v, v["끝"].v, th) <= left + 6:
+                    break
+                if way * v["굽이"].v < 36:
+                    v["굽이"].v += way * 2
+                else:
+                    v["꼬리각"].v += way * 3
         for k in ("뜀", "옆", "돌림", "꼬리각"):
             self._hold(k)
+
+    def _tail_low(self, root, curl, tip, lean) -> float:
+        """꼬리가 뿌리보다 얼마나 아래까지 내려가나 (무대 px)."""
+        low = down = 0.0
+        last = len(self.m.tail_seg) - 1
+        for i, n in enumerate(self.m.tail_seg):
+            down -= math.sin(math.radians(root + i * curl + (tip if i == last else 0.0) - lean)) * n
+            low = max(low, down)
+        return low
 
     def _dangle(self, loose: bool, pull: float, sign: int) -> None:
         """귀와 매달린 발: 머리와 손이 빨라지는 만큼 늦게 따라온다. 「귀」 + 는 바깥으로 눕는 쪽."""
