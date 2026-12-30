@@ -854,7 +854,7 @@ class MainScreen:
     def _buddy_row(self, box: tk.Frame, chars: list[str], now: str | None) -> None:
         """바에 세울 캐릭터 고르기 + 드물게 쓰는 팩 일은 [⋯] 안에 (12-20 사용자: 폰으로 내보내기는 잘 안 쓴다).
         넣은 캐릭터가 없으면 내보낼 것도 없으니 [⋯] 대신 [캐릭터팩 넣기].
-        기본 캐릭터와 클로디는 늘 고를 수 있다(12-31 사용자). 둘은 내 팩이 아니라 [⋯] 의 내보내기에는 없다. 만들기 창은 11-21 에 뺐다(팩은 고르기 화면에서 만든 것만 넣는다)."""
+        기본 캐릭터는 늘 고를 수 있다(12-31 사용자). 내 팩이 아니라 [⋯] 의 내보내기에는 없다. 클로디는 고르는 칸에 없다(12-28). 만들기 창은 11-21 에 뺐다(팩은 고르기 화면에서 만든 것만 넣는다)."""
         if not chars:
             more = self._button(box, "캐릭터팩 넣기", self._pack_in)
         else:
@@ -862,6 +862,8 @@ class MainScreen:
         more.config(pady=2)
         more.pack(side="right", fill="y", padx=(6, 0))
         names, cur = cooldown_pack.choices(chars), now or cooldown_pack.standing_name()
+        if not names:  # 기본 캐릭터의 자료를 못 읽었다
+            return
         bold = tkfont.Font(font=(KR, 9, "bold"))
         if sum(bold.measure(n) + 25 for n in names) <= self.BUDDY_W:
             self._segments(box, [(n, cur == n, lambda n=n: self._set_buddy(n)) for n in names])

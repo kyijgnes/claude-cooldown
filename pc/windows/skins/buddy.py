@@ -214,7 +214,7 @@ def _width(frame) -> int:
 
 
 def mascot(canvas: tk.Canvas, box: tuple[float, float, float, float], **claudi):
-    """카드·아크·표의 마스코트: 고른 캐릭터나 기본 캐릭터, 클로디를 골랐으면 클로디(`claudi` 는 클로디에만 주는 값).
+    """카드·아크·표의 마스코트: 고른 캐릭터나 기본 캐릭터, 둘 다 없으면 클로디(`claudi` 는 클로디에만 주는 값).
     캐릭터는 상자를 안 넘고, 바 위 놀이는 안 켠다. 그림은 창고(`reels.Reels`)에 상한을 두고 쥔다."""
     got = pack.standing()
     if got is None:

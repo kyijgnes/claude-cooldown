@@ -177,11 +177,11 @@ def test_picker(tkroot, screen):  # noqa: F811
         screen._buddy_row(box, pack.characters(), pack.active())
         return _labels(box)
 
-    assert shown() == ["캐릭터팩 넣기", "클로디"]
+    assert shown() == ["캐릭터팩 넣기"]
     put("나비")
-    assert shown() == ["⋯", "나비", "클로디"]
+    assert shown() == ["⋯", "나비"]
     put("가지")
-    assert shown() == ["⋯", "가지", "나비", "클로디"]
+    assert shown() == ["⋯", "가지", "나비"]
     screen._set_buddy("나비")
     assert pack.active() == "나비"
 

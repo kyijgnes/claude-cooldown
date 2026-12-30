@@ -35,11 +35,7 @@ def test_who_stands(tkroot, packs, base, key):  # noqa: F811
     assert who(tkroot, key) == BASE                 # 처음 켬: 팩도 설정도 없음
     save(packs, '{"바 캐릭터": "클로디"}')
     assert who(tkroot, key) == BASE                 # 옛 「고른 것 없음」
-    pack.set_active(pack.CLAUDI)
-    assert who(tkroot, key) == pack.CLAUDI          # 고르는 칸에서 고른 클로디
     put("나비")
-    assert who(tkroot, key) == pack.CLAUDI          # 고른 것은 팩을 넣어도 남는다
-    save(packs, '{"바 캐릭터": "클로디"}')
     assert who(tkroot, key) == "나비"               # 전부터 팩을 쓰던 사람은 그대로
     gone(os.path.join(packs, "설정.json"))
     assert who(tkroot, key) == "나비"
@@ -54,7 +50,7 @@ def test_who_stands(tkroot, packs, base, key):  # noqa: F811
 def test_same_name_in_user_pack_wins(packs, base):  # noqa: F811
     put(BASE)
     assert pack.standing() == (BASE, pack.PACK_DIR)
-    assert pack.choices(pack.characters()) == [BASE, pack.CLAUDI]    # 한 번만 나온다
+    assert pack.choices(pack.characters()) == [BASE]    # 한 번만 나온다
     drop(BASE)
     assert pack.standing() == (BASE, base)
 
@@ -62,7 +58,7 @@ def test_same_name_in_user_pack_wins(packs, base):  # noqa: F811
 def test_missing_data_falls_back_to_claudi(packs):  # noqa: F811
     assert pack.standing() is None
     pack.set_active(BASE)
-    assert pack.standing() is None and pack.choices(pack.characters()) == [pack.CLAUDI]
+    assert pack.standing() is None and pack.choices(pack.characters()) == []
 
 
 def test_picker(tkroot, screen, packs, base):  # noqa: F811
@@ -71,14 +67,14 @@ def test_picker(tkroot, screen, packs, base):  # noqa: F811
         screen._buddy_row(box, pack.characters(), pack.standing_name())
         return _labels(box)
 
-    assert shown() == ["캐릭터팩 넣기", BASE, pack.CLAUDI]
+    assert shown() == ["캐릭터팩 넣기", BASE]
     put("나비")
-    assert shown() == ["⋯", BASE, "나비", pack.CLAUDI]
+    assert shown() == ["⋯", BASE, "나비"]
     screen.app.state = {}
     menu = screen._pack_menu(pack.characters())
     texts = [menu.entrycget(i, "label") for i in range(menu.index("end") + 1)]
     assert not any(BASE in t for t in texts)
-    for name in (BASE, pack.CLAUDI, "나비"):
+    for name in (BASE, "나비"):
         screen._set_buddy(name)
         assert pack.standing_name() == name
 

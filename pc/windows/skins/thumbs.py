@@ -44,7 +44,7 @@ def _face(path: str, _mtime: float, h: int):
 
 
 def _who(c: tk.Canvas, x: float, y: float, s: float = 2) -> None:
-    """위젯에 서는 마스코트: 고른 캐릭터나 기본 캐릭터, 클로디를 골랐으면 클로디. 자리는 클로디와 같다(발끝을 맞춘다)."""
+    """위젯에 서는 마스코트: 고른 캐릭터나 기본 캐릭터, 둘 다 없으면 클로디. 자리는 클로디와 같다(발끝을 맞춘다)."""
     got = cooldown_pack.standing()
     if got is None:
         _claudi(c, x, y, s)
