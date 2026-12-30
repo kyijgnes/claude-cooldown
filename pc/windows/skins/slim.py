@@ -498,6 +498,7 @@ class SlimSkin(Skin):
         self.claudi.home(mascot_cx)
         if self.buddy_name:
             self.claudi.open_play()  # 놀이 자료가 있는 캐릭터만 바 위에서 논다
+            self.claudi.open_fine()  # 세부 반응 그림이 있는 캐릭터만 손길마다 다르게 반응한다
         self._slot_init()
         if self.no_five and not self.compact:  # 글자가 늘 떠 있는 바: 첫 글자도 칸에 맞춰 앉힌다
             self._slot = [(LOADING, P.faint, False)]

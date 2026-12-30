@@ -1,0 +1,553 @@
+"""
+바 캐릭터의 세부 반응: 손길을 재서 `cooldown_fine` 의 줄을 고르고, 매달린 몸을 흔들고, 바뀌는 순간을 잇는다.
+
+`Buddy.fine` 이 이것이다. 팩에 `세부/움직임.json` 이 없으면 None 이고 `buddy.py` 는 전과 똑같이 돈다.
+★ 큰 일(`mode`)과 동작 이름(`motion`)은 `buddy.py` 가 그대로 정한다. 여기서는 그때 나올 **그림만** 바꾼다.
+  그래서 1모션 원칙(상호작용 하나가 끝날 때까지 하나)과 우선순위가 그대로 지켜진다.
+
+- 고르기: `Buddy._pick` 이 `clip(동작)` 을 먼저 묻는다. 맞는 줄이 없으면 원래 그림이다.
+- 이어지는 상태(`LIVE`)는 틱마다 다시 본다: 오래 매달리면, 오래 쓰다듬으면 다음 그림으로 넘어간다.
+  `DWELL` 안에는 안 바꾼다(문턱에서 깜빡이지 않게).
+- 순간(`flash`: 잡음·급멈춤·홱·튕김·앉아서누름)은 한 번 틀고 그 상태의 그림으로 돌아간다. 흔든 단계가 오르면 진다.
+- 끌기: 잡은 점을 축으로 몸이 늦게 따라온다(`cooldown_fine.Sway`). 격자 그림이면 장을 고르고, 그 위에 코드가 조금 더
+  기울이고 늘인다. 끄는 동안 좌우로 안 뒤집는다(흔들 때마다 뒤집히면 몸이 못 따라온다).
+- 바 안에서 누르면 누른 쪽 반대로 살짝 밀렸다 돌아오고, 그림이 바뀔 때 잠깐 눌렸다 펴진다(`POP_SEC`).
+  두 그림을 겹쳐 섞지 않는다(잔상).
+"""
+
+from __future__ import annotations
+
+import math
+import time
+
+import cooldown_fine as cf
+import cooldown_pack as pack
+
+from . import carry
+
+LIVE = ("서기", "끌림", "어질", "헤롱", "기절", "눌림", "간지럼", "쳐다보기", "갸웃", "앉기", "날아감", "허우적",
+        "잠", "자리비움", "뛰기", "허둥")
+DRAGS = ("끌림", "어질", "헤롱", "기절")
+DWELL = 0.3
+POP_SEC, POP = 0.14, 0.09       # 바뀌는 순간 눌리는 시간 · 몫
+GRIP_SEC = 0.18                 # 잡은 자리에서 그림의 「잡는 점」으로 손이 옮겨 가는 시간
+SHOVE_HZ, SHOVE_DAMP = 4.5, 0.30
+SHOVE_PX, SHOVE_TILT = 2.5, 5.0     # 눌렸을 때 밀리는 px · 기우는 도
+MARGIN = 40                     # 떠 있는 창 둘레의 여유: 기울고 늘어난 몸이 안 잘리게
+STOP_FAST, STOP_SLOW, STOP_SPAN = 900.0, 90.0, 0.22     # 급멈춤: 이 빠르기로 오다 이 안에 이만큼으로
+TURN_FAST, TURN_ALONE = 500.0, 0.8                      # 홱: 이 빠르기로 방향을 바꿈 · 앞 바꿈과 이만큼 떨어져야
+FLASH_GAP = 0.9
+MOVING = 45.0                   # 이보다 느리면 멈춘 것 (px/초)
+GAZE_REACH = 90.0               # 이만큼 떨어지면 시선 끝
+GAZE_SEC = 0.12
+AGAIN_SEC = 60.0                # 「번」(누름 말고): 이 안에 되풀이된 수
+FEEL = {"결대로": 0.25, "거꾸로": -0.3, "비빔": -0.05, "하트": 0.35, "먹기": 0.5, "어질": -0.2, "헤롱": -0.3,
+        "기절": -0.5, "날아감": -0.3, "포기": -0.4, "깸": -0.15}
+TAP_FEEL = (-0.03, -0.12, -0.2)     # 누름: 짜증 단계마다
+PACKED = 24 * 1024 * 1024       # 세부 그림은 가짓수가 많다: 풀어 눌러 둔 장면의 상한
+
+
+class Facts(dict):
+    """조건 이름 → 지금 값. 물을 때 셈한다."""
+
+    def __init__(self, get):
+        super().__init__()
+        self.get_ = get
+
+    def get(self, k, default=None):
+        if k not in self:
+            self[k] = self.get_(k)
+        return self[k]
+
+
+class Hands:
+    def __init__(self, buddy, fine: cf.Fine):
+        self.b, self.f = buddy, fine
+        self.sway = cf.Sway()
+        self.push = cf.Spring(SHOVE_HZ, SHOVE_DAMP)     # 바 안에서 눌려 밀린 몫 (+ 화면 오른쪽)
+        self.stroke = cf.Stroke()
+        self.heart = cf.Heart()
+        self.shot: cf.Shot | None = None    # 지금 트는 그림의 줄 (원래 그림이면 None)
+        self.found: dict = {}           # 그림 → 마지막으로 그것을 고른 줄
+        self.whole: dict = {}           # 그림 → 판째 줄일 그림인가
+        self.lasted = 0.0               # 방금 끝난 상태가 이어진 초
+        self.since = self.shot_at = buddy.now()
+        self.state = ""                 # 지금 상태(동작 이름). 바뀌면 `초` 가 0 부터
+        self.flash_end = 0.0            # 순간 그림을 트는 중
+        self.flashed: dict = {}         # 순간 → 마지막으로 튼 때
+        self.place = ""
+        self.grain = ""
+        self.way = ""
+        self.taps = self.same = 0
+        self.tap_place, self.tap_at, self.gap = "", -99.0, 99.0
+        self.stage = 0
+        self.hand = None                # 끄는 손 자리 (캔버스 좌표)
+        self.grab_at, self.grab_from = 0.0, (0.0, 0.0)
+        self.speeds: list = []          # (때, vx, vy)
+        self.turned = -99.0
+        self.moved = buddy.now()
+        self.speed = 0.0
+        self.pop_at = -99.0
+        self.gaze = [0.0, 0.0]
+        self.cell: dict = {}            # 격자 축 → 지금 단계
+        self.times: dict = {}           # 때 → 최근에 일어난 때들
+        self.fell = 0.0
+        self.last = buddy.now()
+        self.bent = (None, None)        # 마지막으로 기울여 만든 그림 (key, (그림, dx, dy))
+        self.hour = lambda: time.localtime().tm_hour + time.localtime().tm_min / 60
+
+    # ------------------------------------------------ 그림
+    def warm(self) -> None:
+        """쓰일 그림을 뒤에서 미리 푼다. 손에 닿는 것부터."""
+        b = self.b
+        for when in (("누름",), ("잡음", *DRAGS, "급멈춤", "홱"), None):
+            for key in self.f.keys(when):
+                clip = cf.clip_of(key)
+                out = any(key in s.keys or key == s.next for w in (*DRAGS, "잡음", "급멈춤", "홱")
+                          for s in self.f.shots.get(w, ()))
+                b._reels.ask(*b._reel(clip, b.drag_k() if out else 1.0, 1.0))
+
+    def loads(self, clip: pack.Clip) -> bool:
+        """판째 한 배율로 줄일 그림인가 (움직이는 그림만. 고정 그림은 효과를 굽는 원래 길)."""
+        if clip.key not in self.whole:
+            try:
+                self.whole[clip.key] = bool(self.f.base) and pack._moving(clip)
+            except OSError:
+                self.whole[clip.key] = False
+        return self.whole[clip.key]
+
+    def frames(self, clip, height: int, width: int):
+        return cf.load_board(clip, self.f.base, height, width, self.f.shape)
+
+    def clip(self, motion: str) -> "pack.Clip | None":
+        """그 동작에 지금 맞는 세부 그림. 없으면 None."""
+        if self.b._layer():
+            return None
+        got = self.f.pick(motion, self.facts(motion), self.b.clip.key if self.b.clip else "")
+        if got is None:
+            return None
+        return self._found(got)
+
+    def _found(self, got) -> pack.Clip:
+        self.found[got[1]] = got[0]
+        return cf.clip_of(got[1])
+
+    def begun(self, motion: str, clip: pack.Clip, once: bool, fade: bool) -> bool:
+        """`_play_clip` 이 그림을 바꾸기 직전에 부른다. 한 번만 틀 것인가를 낸다."""
+        now = self.b.now()
+        if motion != self.state:
+            self.state, self.since = motion, now
+            self.cell = {}
+            if motion in FEEL:
+                self.heart.add(FEEL[motion], now)
+            self.count(motion, now)
+        if self.shot is None or clip.key != self.shot.next:
+            self.shot = self.found.get(clip.key)
+        self.shot_at, self.flash_end = now, 0.0
+        if not fade and motion in pack.INTERACT and (self.b.clip is None or self.b.clip.key != clip.key):
+            self.pop_at = now
+        play = self.shot.play if self.shot is not None else ""
+        return once if not play else play == "한 번"
+
+    def count(self, what: str, now: float) -> None:
+        self.times[what] = [t for t in self.times.get(what, ()) if now - t <= AGAIN_SEC] + [now]
+
+    def size(self, k: float) -> tuple[float, float]:
+        """떠 있는 몸의 폭과 높이 (px)."""
+        b = self.b
+        got = b.frames[b.fi % len(b.frames)] if b.frames else None
+        if got is None or not hasattr(got, "reel"):
+            return b.w * k, b.height * k
+        w, h = got.reel.sizes[got.i]
+        return w * k, h * k
+
+    # ------------------------------------------------ 사실
+    def facts(self, when: str) -> Facts:
+        b, now = self.b, self.b.now()
+        tap = when == "누름"
+
+        def get(k):
+            if k == "자리":
+                return self.place
+            if k == "번":
+                return self.taps if tap else max(1, len([t for t in self.times.get(when, ()) if now - t <= AGAIN_SEC])
+                                                 + (when != self.state and when in pack.MOTIONS))
+            if k == "같은 자리":
+                return self.same
+            if k == "간격":
+                return self.gap
+            if k == "단계":
+                return self.stage
+            if k == "마음":
+                return self.heart.at(now)
+            if k == "초":
+                return now - self.since if when == self.state else self.lasted if when in cf.EVENTS else 0.0
+            if k == "멈춘 초":
+                return now - self.moved
+            if k == "빠르기":
+                return self.speed
+            if k == "방향":
+                return self.way
+            if k == "결":
+                return self.grain
+            if k == "튕김":
+                return (b._toss or {}).get("hits", 0)
+            if k == "높이":
+                return self.fell
+            if k == "사용량":
+                return b._mood
+            if k == "시각":
+                return self.hour()
+            return None
+        return Facts(get)
+
+    # ------------------------------------------------ 자리
+    def sign(self) -> int:
+        """화면 오른쪽이 그림의 앞(+1)인가 뒤(-1)인가."""
+        return 1 if self.b.dir > 0 else -1
+
+    def board(self, k: float = 1.0) -> tuple[float, float]:
+        """지금 그림의 판 크기 (px)."""
+        b = self.b
+        w, h = self.f.shape.get(b.clip.key if b.clip else "", (0, 0))
+        img = b.frames[b.fi % len(b.frames)] if b.frames else None
+        if not w or not self.f.base:
+            return (float(b.w) * k, float(b.height) * k) if img is not None else (b.height * k, b.height * k)
+        s = b.height * k / self.f.base
+        return w * s, h * s
+
+    def place_at(self, dx: float, up: float, k: float = 1.0) -> str:
+        """발에서 옆으로 `dx`(화면), 위로 `up` 떨어진 곳이 몸의 어디인가."""
+        w, h = self.board(k)
+        key = self.b.clip.key if self.b.clip else ""
+        name = pack.os.path.splitext(pack.os.path.basename(key))[0]
+        return self.f.place(0.5 + self.sign() * dx / max(1.0, w), 1.0 - up / max(1.0, h), name, self.b.motion)
+
+    def touch(self, x, y) -> None:
+        """캔버스 (x, y) 를 눌렀다."""
+        b = self.b
+        if x is not None and y is not None:
+            self.place = self.place_at(x - b.x, b.y1 + b.y - y)
+            self.side = x - b.x
+
+    side = 0.0
+
+    # ------------------------------------------------ 누르기
+    def tap(self, now: float, stage: int, taps: int) -> bool:
+        """누름을 정한다. 맞는 줄이 있어 틀었으면 참 (없으면 원래 놀람·짜증·화남)."""
+        b = self.b
+        self.gap = now - self.tap_at
+        self.same = self.same + 1 if taps > 1 and self.place == self.tap_place else 1
+        self.taps, self.stage, self.tap_place, self.tap_at = taps, stage, self.place, now
+        self.heart.add(TAP_FEEL[min(stage, 2)], now)
+        half = max(1.0, b.w / 2)
+        self.push.v += -max(-1.0, min(1.0, self.side / half)) * SHOVE_HZ * math.tau * 0.9
+        got = None if b._layer() else self.f.pick("누름", self.facts("누름"), b.clip.key if b.clip else "")
+        if got is None:
+            return False
+        shot, key = got
+        clip = self._found(got)
+        same = b.clip is not None and b.clip.key == key and b.busy
+        b._play_clip(("놀람", "짜증", "화남")[min(stage, 2)], clip, busy=True, restart=True, once=True)
+        if same and shot.again and shot.again < len(b.frames) and not shot.grid:
+            b.fi = shot.again       # 거듭 누르면 준비 동작은 건너뛴다
+            b.left_ms = b.frames[b.fi][1]
+        return True
+
+    # ------------------------------------------------ 순간
+    def flash(self, when: str, gap: float = FLASH_GAP) -> bool:
+        """순간 그림 하나를 튼다. 끝나면 `tick` 이 상태의 그림으로 돌린다."""
+        b, now = self.b, self.b.now()
+        self.count(when, now)
+        self.lasted = now - self.since
+        if now - self.flashed.get(when, -99.0) < gap or b._layer():
+            return False
+        got = self.f.pick(when, self.facts(when))
+        if got is None:
+            return False
+        until, busy = b.until, b.busy
+        b._play_clip(b.motion, self._found(got), busy=True, restart=True, once=True)
+        b.until, b.busy = until, busy
+        self.flashed[when], self.flash_end = now, now + max(0.12, b._cycle())
+        return True
+
+    def after(self, when: str, motion: str = "") -> float:
+        """일이 끝난 자리에서 한 번 트는 그림(눌림뗌·놓임·돌아옴·떠남). 튼 길이(초), 없으면 0."""
+        b = self.b
+        self.count(when, b.now())
+        self.lasted = b.now() - self.since
+        if b._layer():
+            return 0.0
+        got = self.f.pick(when, self.facts(when))
+        if got is None:
+            return 0.0
+        b._play_clip(motion or b.motion or "서기", self._found(got), 1.0, busy=True, restart=True, once=True)
+        sec = max(0.3, b._cycle())
+        b.until = b.now() + sec
+        return sec
+
+    # ------------------------------------------------ 끌기
+    def grabbed(self, x, y) -> None:
+        """잡아끌기 시작했다. 손은 캔버스 (x, y), 발에서 잰 잡은 자리는 `_grab_off`."""
+        b = self.b
+        ox, oy = b._grab_off
+        self.place = self.place_at(-ox, oy, b._k if b._carry is not None else 1.0)
+        self.hand, self.grab_at, self.grab_from = (x, y), b.now(), (ox, oy)
+        self.speeds, self.turned, self.moved = [], -99.0, b.now()
+        self.grain = ""
+        self.sway.at = None
+
+    def hold_off(self, now: float) -> tuple[float, float]:
+        """손에서 발까지: 처음 잡은 자리에서 그림의 「잡는 점」으로 옮겨 간다."""
+        g = self.shot.grip if self.shot is not None else None
+        if g is None:
+            return self.b._grab_off
+        w, h = self.board(self.b._k)
+        want = -self.sign() * (g[0] - 0.5) * w, (1.0 - g[1]) * h
+        p = min(1.0, max(0.0, (now - self.grab_at) / GRIP_SEC))
+        p = p * p * (3 - 2 * p)
+        off = tuple(a + (c - a) * p for a, c in zip(self.grab_from, want))
+        self.b._grab_off = off
+        return off
+
+    def dropped(self) -> bool:
+        """손을 놓았다. 손이 바 위에 있었으면 참 (매달린 발이 바 아래로 내려가 있어도 바에 놓은 것이다)."""
+        at, self.hand, self.sway.at, self.way = self.hand, None, None, ""
+        return at is not None and carry.inside(self.b.c, *at)
+
+    def set_down(self) -> bool:
+        """바 위에 살며시 놓았다."""
+        return self.after("놓임", "서기") > 0
+
+    def bounced(self, when: str) -> None:
+        t = self.b._toss
+        t["hits"] = t.get("hits", 0) + 1
+        self.flash(when, 0.0)
+
+    def poked_out(self) -> bool:
+        """창 위에 앉은 채 눌렸다. 받아 줄 그림이 있으면 참 (없으면 내려온다)."""
+        ox, oy = self.b._grab_off
+        self.place = self.place_at(-ox, oy, self.b._k)
+        return self.flash("앉아서누름", 0.0)
+
+    def dragged(self, x: float, y: float) -> None:
+        self.hand = x, y
+
+    def _drag_tick(self, now: float, dt: float) -> None:
+        b = self.b
+        self.sway.feed(*self.hand, dt)
+        vx, vy = self.sway.vx, self.sway.vy
+        self.speed += (math.hypot(vx, vy) - self.speed) * min(1.0, dt / 0.12)
+        if math.hypot(vx, vy) > MOVING:
+            self.moved = now
+        self.way = self._way(vx, vy)
+        self.speeds = [s for s in self.speeds if now - s[0] <= STOP_SPAN] + [(now, vx, vy)]
+        if b._stage == 0 and len(self.speeds) > 1:
+            top = max(math.hypot(a, c) for _, a, c in self.speeds)
+            before = max(self.speeds[:-1], key=lambda s: abs(s[1]))[1]
+            if vx * before < 0 and min(abs(vx), abs(before)) >= TURN_FAST:
+                alone = now - self.turned > TURN_ALONE
+                self.turned = now
+                if alone:
+                    self.flash("홱")
+            elif top >= STOP_FAST and math.hypot(vx, vy) <= STOP_SLOW and now - self.turned > TURN_ALONE:
+                self.flash("급멈춤")
+        # 손이 가만히 있어도 잡는 점과 크기는 옮겨 간다: 발 자리를 다시 놓는다
+        ox, oy = self.hold_off(now)
+        x, y = self.hand
+        b._held_at = (x + ox, y + oy)
+        if b._carry is not None:
+            b._carry.move(*carry.screen_of(b.c, *b._held_at))
+        b._dirty = True
+
+    def _way(self, vx: float, vy: float) -> str:
+        if math.hypot(vx, vy) <= MOVING:
+            return "멈춤"
+        if abs(vx) >= abs(vy):
+            return "앞" if vx * self.sign() > 0 else "뒤"
+        return "아래" if vy > 0 else "위"
+
+    # ------------------------------------------------ 커서
+    def rub(self, px, py, cx, cy, now: float, rubbed: bool) -> bool:
+        """커서로 몸을 쓸었나 (결대로·거꾸로·비빔). 새로 쓰다듬기로 볼 만하면 참. `rubbed` 는 좌우로 비볐나."""
+        b = self.b
+        over = abs(px - cx) <= b.w / 2 + 3 and abs(py - cy) <= b.height / 2 + 3
+        fx = 0.5 + self.sign() * (px - cx) / max(1.0, b.w) if over else None
+        self.looks(px, py, cx, cy, max(0.0, now - self.last))
+        got = self.stroke.feed(fx, now) or ("비빔" if rubbed else "")
+        if over:
+            self.place = self.place_at(px - cx, b.height / 2 - (py - cy))
+        if got:
+            self.grain = got
+            self.heart.add(FEEL[got], now)
+        return rubbed or got in ("결대로", "거꾸로")
+
+    def looks(self, px, py, cx, cy, dt: float) -> None:
+        """시선: 커서 쪽 (앞뒤, 위아래) -1~1."""
+        want = (self.sign() * (px - cx) / GAZE_REACH * 2, (py - cy) / GAZE_REACH * 2)
+        k = min(1.0, dt / GAZE_SEC)
+        for i, v in enumerate(want):
+            self.gaze[i] += (max(-1.0, min(1.0, v)) - self.gaze[i]) * k
+
+    # ------------------------------------------------ 틱
+    def tick(self, now: float) -> bool:
+        """`_step` 이 끝날 때마다. 그릴 게 바뀌었으면 참."""
+        b, dt = self.b, max(0.0, now - self.last)
+        self.last = now
+        dirty = False
+        if b.mode == "끌림" and self.hand is not None:
+            self._drag_tick(now, dt)
+            dirty = True
+        elif not self.sway.still():
+            self.sway.feed(None, None, dt)
+            dirty = True
+        if not self.push.still():
+            self.push.step(0.0, min(dt, 0.02))
+            self.push.step(0.0, min(max(0.0, dt - 0.02), 0.02))
+            dirty = True
+        elif self.push.x:
+            self.push.reset()
+            dirty = True
+        if now - self.pop_at < POP_SEC + 0.05:
+            dirty = True
+        if b._toss is not None:
+            self.way = "위" if b._toss["vy"] < 0 else "아래"
+        dirty = self._settle(now) or dirty
+        return self._grid(now) or dirty
+
+    def _settle(self, now: float) -> bool:
+        """한 번짜리가 끝났으면 다음 그림으로, 이어지는 상태면 지금 맞는 그림으로."""
+        b = self.b
+        if b._layer() or not b.frames:
+            return False
+        if self.flash_end:
+            if now < self.flash_end:
+                return False
+            self.flash_end = 0.0
+            return self._back()
+        shot = self.shot
+        if shot is not None and shot.next and b.clip is not None and b.clip.key in shot.keys and b._once \
+                and b.fi == len(b.frames) - 1 and b.left_ms <= 0:
+            self._swap(cf.clip_of(shot.next), once=False, pop=False)
+            return True
+        if b.motion not in LIVE or b.motion not in self.f.shots or now - self.shot_at < DWELL or b.mode == "놀이":
+            return False
+        key = b.clip.key if b.clip else ""
+        if shot is not None and (key == shot.next or shot.when not in (b.motion,)):
+            return False        # 끝 그림에 머문다 · 누름이나 일 끝의 그림을 트는 중
+        got = self.f.pick(b.motion, self.facts(b.motion), key)
+        if got is None:         # 맞던 조건이 지나갔다: 원래 그림으로
+            return shot is not None and self._back()
+        if got[1] == key:
+            return False
+        if b._reels is not None and not b._reels.ready(*b._reel(cf.clip_of(got[1]), b._want_k()
+                                                                 if b._carry is not None else 1.0)):
+            return False        # 풀리는 동안은 지금 그림 그대로 (틱을 멈추지 않는다)
+        self._swap(self._found(got), once=False)
+        return True
+
+    def _back(self) -> bool:
+        """순간 그림이 끝났다: 그 상태의 그림으로."""
+        b = self.b
+        clip = b._pick(b.motion, stable=True)
+        if clip is None:
+            return False
+        self._swap(clip, once=False)
+        return True
+
+    def _swap(self, clip, once: bool, pop: bool = True) -> None:
+        b = self.b
+        until, busy = b.until, b.busy
+        b._play_clip(b.motion, clip, busy=busy, restart=True, once=once)
+        b.until, b.busy = until, busy
+        if not pop:
+            self.pop_at = -99.0
+
+    def on_grid(self) -> bool:
+        return self.shot is not None and bool(self.shot.grid) and self.b.clip is not None \
+            and self.b.clip.key in self.shot.keys
+
+    def _grid(self, now: float) -> bool:
+        """격자 그림이면 값으로 장을 고른다."""
+        b = self.b
+        if not self.on_grid() or not b.frames:
+            return False
+        s, i = self.sign(), 0
+        rest = 0.0 if self.sway.b.v or self.speed > MOVING else 1.0
+        idle = 0.30 * math.sin(now * 2.6) * max(rest, 1.0 - min(1.0, abs(self.sway.t.x) * 4))
+        vals = {"몸": self.sway.body * s, "꼬리": self.sway.tail * s + idle,
+                "시선가로": self.gaze[0], "시선세로": self.gaze[1],
+                "오르내림": max(-1.0, min(1.0, b._toss["vy"] / 900)) if b._toss else 0.0,
+                "눌림": min(1.0, (now - self.since) / 1.0)}
+        for axis, n in self.shot.grid:
+            at = self.cell[axis] = cf.step_of(vals[axis], cf.AXES[axis], n, self.cell.get(axis))
+            i = i * n + at
+        i = min(i, len(b.frames) - 1)
+        if i == b.fi:
+            return False
+        b.fi = i
+        return True
+
+    # ------------------------------------------------ 그리기
+    def _bend(self, now: float) -> tuple[float, float, float]:
+        """(시계 방향 도, 가로 배, 세로 배). 아무 일 없으면 (0, 1, 1)."""
+        b, f = self.b, self.f
+        angle, long = 0.0, 0.0
+        if not self.sway.still():
+            angle -= self.sway.body * f.tilt
+            long += self.sway.long * f.stretch
+        if b._carry is None and self.push.x:
+            angle += max(-1.0, min(1.0, self.push.x)) * SHOVE_TILT
+        p = (now - self.pop_at) / POP_SEC
+        if 0 <= p < 1:
+            long -= POP * (1 - p) ** 2
+        if b._carry is None:
+            long = min(0.0, long)       # 바 안에서는 바 높이를 안 넘는다
+        return round(angle * 2) / 2, 1 - round(long * 50) / 50 * 0.6, 1 + round(long * 50) / 50
+
+    def image(self, big: float, k: float):
+        """지금 보일 그림과 발 자리에서 옮길 만큼 (그림, dx, dy). 기울거나 눌리지 않았으면 None(원래 길)."""
+        b = self.b
+        angle, sx, sy = self._bend(b.now())
+        dx = round(max(-1.0, min(1.0, self.push.x)) * SHOVE_PX) if b._carry is None else 0
+        if angle == 0 and sx == 1 and sy == 1:
+            return None if not dx else (False, dx, 0)
+        out = b._carry is not None
+        grip = self.shot.grip if out and self.shot is not None else None
+        key = (b.clip.key, b._flip(), big, round(k, 2), b.fi, angle, sx, sy, grip, out)
+        if self.bent[0] != key:
+            from PIL import ImageTk
+
+            im = b._raw_for(b.clip, b._flip(), big)[0][b.fi][0]
+            z = k / big
+            if out:     # 손이 쥔 점(없으면 등 위쪽)을 축으로
+                w, h = self.board(k)
+                px = -b._grab_off[0] if grip else 0.0
+                py = min(im.height * z, b._grab_off[1]) if grip else im.height * z * 0.85
+            else:
+                px = py = 0.0
+            pic, m = bend(im, angle, sx * z, sy * z, (im.width / 2 + px / z, im.height - py / z), z)
+            self.bent = (key, (ImageTk.PhotoImage(carry.solid(pic) if out else pic, master=b.c), 0, m))
+        img, x, y = self.bent[1]
+        return img, x + dx, y
+
+
+def bend(im, angle: float, sx: float, sy: float, pivot, z: float = 1.0):
+    """그림을 `pivot`(그림 안 좌표)을 축으로 돌리고(시계 방향 도) 늘인다. `z` 는 안 늘었을 때의 배율. 낸 그림의 **아래 가운데에서 `m` 위**가
+    원래 발 자리다: (그림, m)."""
+    from PIL import Image
+
+    w, h = im.size
+    zw, zh = w * sx, h * sy
+    a = math.radians(angle)
+    co, si = math.cos(a), math.sin(a)
+    m = math.ceil(max(zw, zh) * abs(si)) + 3
+    # 축이 놓일 점: 늘인 뒤에도 축은 제자리 (늘기 전 크기의 자리)
+    bw, bh = math.ceil(max(zw, w * z)) + 2 * m, math.ceil(max(zh, h * z)) + 2 * m
+    cx = bw / 2 + (pivot[0] - w / 2) * z
+    cy = bh - m - (h - pivot[1]) * z
+    if pivot[1] >= h:       # 발이 축이다: 바닥에 붙어 눌린다
+        cy = bh - m
+    data = (co / sx, si / sx, pivot[0] - (co * cx + si * cy) / sx,
+            -si / sy, co / sy, pivot[1] - (-si * cx + co * cy) / sy)
+    return im.convert("RGBa").transform((bw, bh), Image.AFFINE, data, Image.BICUBIC).convert("RGBA"), m

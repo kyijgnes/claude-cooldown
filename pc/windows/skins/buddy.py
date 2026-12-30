@@ -98,12 +98,14 @@ import time
 import tkinter as tk
 
 import cooldown_dino as dino
+import cooldown_fine
 import cooldown_pack as pack
 import cooldown_play
 
 from . import carry, wins
 from .base import P, Annoy, ShakeMeter
 from .claudi import Claudi
+from .fine import MARGIN, Hands
 from .reels import Raw
 
 TICK_MS = 40
@@ -226,6 +228,7 @@ def mascot(canvas: tk.Canvas, box: tuple[float, float, float, float], **claudi):
     for motion in ("놀람", "뛰기", "날아감", "헉헉", "허우적", "어질", "헤롱", "기절"):  # 누르고 끌 때 멈칫하지 않게
         b._warm(b._pick(motion, stable=True), now=False)
     b._warm(b._pick("끌림", stable=True), CARRY_K, now=False)
+    b.open_fine()
     return b
 
 
@@ -340,6 +343,7 @@ class Buddy:
         self._reels = None  # reels.Reels: 그림을 눌러 쥐고 상한을 둔다
         self._img = None    # 지금 보이는 그림 (창고가 버려도 화면에서 안 사라지게 쥔다)
         self._tripped = ""  # 틱에서 마지막으로 난 예외
+        self.fine: Hands | None = None  # 세부 반응 (`open_fine`): `세부` 그림이 있는 팩만. 없으면 전과 똑같이 돈다
         self.keep = 0.0     # 바 안에 선 물건에게 내준 오른쪽 폭
         self.on_poke = None  # 앱이 건다: 바 옆에서 노는 캐릭터를 눌렀다 (바를 누른 것처럼 새로 고침)
 
@@ -354,6 +358,21 @@ class Buddy:
         self._reels = Reels(self.c, inline=inline)
         self.fun = Stage(self, play)
 
+    def open_fine(self, inline: bool = False) -> None:
+        """세부 반응 그림이 있는 팩이면 켠다 (`fine.py`)."""
+        got = cooldown_fine.load(self.name, self.root)
+        if got is None:
+            return
+        from .fine import PACKED
+        from .reels import Reels
+
+        if self._reels is None:
+            self._reels = Reels(self.c, packed=PACKED, inline=inline)
+        else:
+            self._reels.packed_max = max(self._reels.packed_max, PACKED)
+        self.fine = Hands(self, got)
+        self.fine.warm()
+
     def set_behind(self, on: bool) -> None:
         """바가 전체 화면 창 뒤로 갔다(`on`)·돌아왔다: 물건을 거두고 바 안에서 쉰다."""
         if self.fun is not None:
@@ -364,7 +383,8 @@ class Buddy:
         return self.fun.state.outfit if self.fun is not None else ""
 
     def _own(self, motion: str) -> bool:
-        return pack.own(self.name, motion, self.root, layer=self._layer())
+        return pack.own(self.name, motion, self.root, layer=self._layer()) \
+            or self.fine is not None and motion in self.fine.f.shots
 
     def _rest(self) -> "pack.Clip | None":
         if self.fun is not None:
@@ -372,6 +392,10 @@ class Buddy:
         return pack.rest_clip(self.name, self.root)
 
     def _pick(self, motion: str, stable: bool = False) -> "pack.Clip | None":
+        if self.fine is not None:
+            got = self.fine.clip(motion)
+            if got is not None:
+                return got
         if self.fun is not None and self.fun.state.stage:
             return self.fun.play.motion(motion, self.fun.state.outfit, self.fun.state.stage)
         return pack.pick_clip(self.name, motion, self.root, avoid=self._avoid(motion), stable=stable,
@@ -456,6 +480,8 @@ class Buddy:
         self._touched = now
         self._watch_armed = False
         self._pending = self._press_at = now
+        if self.fine is not None:
+            self.fine.touch(x, y)
         self._press_worn(now)
 
     def tap_up(self) -> None:
@@ -466,7 +492,8 @@ class Buddy:
         if self._out_press:  # 바 밖에서 눌렀다 그냥 뗐다: 하던 일을 잇는다. 앉은 중이면 내려온다
             self._out_press = False
             if self.mode == "앉음":
-                self._hop_off()
+                if self.fine is None or not self.fine.poked_out():
+                    self._hop_off()
             elif self.mode == "놀이":
                 self._tap(self.now())
                 if self.on_poke is not None:
@@ -506,6 +533,11 @@ class Buddy:
         self._walk_clip = None
         self.mode = "" if self.mode == "복귀" else self.mode
         keep = now + STREAK_GAP  # 다음 누름까지 지금 그림 그대로 (사이에 평소 그림이 안 끼게)
+        if self.fine is not None and self.fine.tap(now, stage, self._taps):     # 누른 자리와 수에 맞는 그림
+            self.vy += POKE_VY * 0.5
+            self._tap_motion = self.motion
+            self.until = now + max(self._cycle(), STREAK_GAP)
+            return
         if stage == 0 and self._tap_motion not in ("짜증", "화남"):
             # ★ 누를 때마다 처음부터 한 번 (11-21 사용자: 놀람은 누를 때마다). 빠른 둘째 누름은 깡충 후보:
             # 셋째가 곧 안 오면 `_hop_settle` 이 깡충으로 올린다
@@ -562,6 +594,8 @@ class Buddy:
         self._ret = None
         self._then_home = self.mode == "복귀" or abs(self.x - self.home_x) > 2
         self.mode = ""
+        if self.fine is not None:
+            self.fine.touch(x, y)
         self.vy += POKE_VY * 0.5
         self._play("하트", HEART_SEC, busy=True, restart=True)
 
@@ -662,6 +696,8 @@ class Buddy:
             self.until = self.now()
             return
         self.vy += POKE_VY * 1.2
+        if self.fine is not None and self.fine.after("눌림뗌", "눌림"):
+            return
         self._play("눌림", 0.6, busy=True)  # 눌림 그대로 튕겨 오른다 (같은 그림이라 바뀌지 않는다)
 
     def unmorph(self) -> None:
@@ -879,6 +915,8 @@ class Buddy:
 
     def _out_size(self) -> tuple[float, float]:
         """떠 있는 창에 지금 그려진 그림의 폭·높이."""
+        if self.fine is not None:       # 기운 그림의 빈 둘레는 빼고 몸만큼
+            return self.fine.size(self._k)
         img = self._out_image()
         if img is None:
             return self.w * self._k, self.height * self._k
@@ -946,9 +984,16 @@ class Buddy:
             self._shake.reset()
             self._stage = 0
             self._trail = []
+            if self.fine is not None:
+                self.fine.grabbed(x, y)
             self._play("끌림", 3600, busy=True, restart=True)
+            if self.fine is not None:
+                self.fine.flash("잡음", 0.0)
         now = self.now()
         self._touched = now
+        if self.fine is not None:
+            self._drag_fine(x, y, now)
+            return
         nx, bottom = x + self._grab_off[0], y + self._grab_off[1]
         self._set_stage(self._shake.feed(nx, bottom, now))
         self._trail = [p for p in self._trail if now - p[0] <= 0.15] + [(now, nx, bottom)]
@@ -961,6 +1006,23 @@ class Buddy:
         if self._carry is not None:
             try:
                 self._carry.move(*carry.screen_of(self.c, nx, bottom))
+            except tk.TclError:
+                pass
+        self._dirty = True
+
+    def _drag_fine(self, x: float, y: float, now: float) -> None:
+        """세부 반응이 있는 캐릭터를 끄는 중: 몸이 늦게 따라오는 것은 틱마다 `fine` 이 셈한다. 좌우로 안 뒤집는다."""
+        self._set_stage(self._shake.feed(x, y, now))
+        self.fine.dragged(x, y)
+        ox, oy = self.fine.hold_off(now)
+        self._held_at = (x + ox, y + oy)
+        self._trail = [p for p in self._trail if now - p[0] <= 0.15] + [(now, x, y)]
+        self.vy = 0.0
+        if self._carry is None:
+            self._lift_out()
+        if self._carry is not None:
+            try:
+                self._carry.move(*carry.screen_of(self.c, *self._held_at))
             except tk.TclError:
                 pass
         self._dirty = True
@@ -984,7 +1046,10 @@ class Buddy:
             if self.fun is not None:        # 머리에 쓴 것이 큰 차림도 안 잘리게
                 w, h = max(w, int(self.max_w * self.fun.tallest * k) + 8), max(
                     h, int(self.height * self.fun.tallest * k) + 12 + HEADROOM)
-            self._carry = carry.Carry(self.c, w, h, (w / 2, h - 4))
+            low = 4
+            if self.fine is not None:       # 기울고 늘어난 몸이 안 잘리게
+                w, h, low = w + 2 * MARGIN, h + 2 * MARGIN, low + MARGIN
+            self._carry = carry.Carry(self.c, w, h, (w / 2, h - low))
             self._carry.on_grip(self._pad_down, self._pad_move, self._pad_up)
             self._k = 1.0
             self._resize()
@@ -1028,6 +1093,7 @@ class Buddy:
         if self.mode != "끌림":
             return
         now = self.now()
+        on_hand = self.fine is not None and self.fine.dropped()
         nx, bottom = self._held_at
         if self._carry is not None:
             self._out_prev = self._carry.at
@@ -1037,7 +1103,7 @@ class Buddy:
         self._stage = 0
         throw = self._throw_velocity(now)
         self._trail = []
-        on_bar = self._carry is None or carry.inside(self.c, nx, bottom - self.height / 2)
+        on_bar = self._carry is None or on_hand or carry.inside(self.c, nx, bottom - self.height / 2)
         if dizzy and not on_bar:
             # 바 밖에서 흔들다 놓았다: 떠 있는 창 그대로 그 자리에서 비틀대거나 뻗었다가 돌아간다
             self.target = None
@@ -1059,6 +1125,9 @@ class Buddy:
                 self._faint(STAGES[stage])
             elif self.x < self.x0 - 2:
                 self._eat()
+            elif self.fine is not None and self.fine.set_down():    # 살며시 놓았다: 한마디 하고 돌아간다
+                self.mode = ""
+                self._then_home = True
             else:
                 self._go_home()
             return
@@ -1088,6 +1157,8 @@ class Buddy:
         top, bottom = box[1], box[3]
         if floor - y < FLAIL_DROP or not top <= y <= top + (bottom - top) * FLAIL_TOP:
             return False
+        if self.fine is not None:
+            self.fine.fell = floor - y
         fall = math.sqrt(2 * (floor - y) / GRAVITY)
         vx = max(-THROW_MAX, min(THROW_MAX, (fx - x) / max(0.1, fall)))
         self._start_toss(vx, 0.0, flail=True)
@@ -1174,7 +1245,7 @@ class Buddy:
         t["x"] += t["vx"] * dt
         t["y"] += t["vy"] * dt
         left, top, right, _ = t["box"]
-        k = self._k
+        k, vx = self._k, t["vx"]
         half = self.max_w * k / 2
         # 벽·천장·바 끝에 부딪히면 튕기기만 한다. 그림은 날아감 그대로 (11-22: 꽈당으로 안 바꾼다)
         if t["x"] < left + half:
@@ -1186,6 +1257,8 @@ class Buddy:
         if t["y"] - self.height * k < top:
             t["y"], t["vy"] = top + self.height * k, abs(t["vy"]) * 0.5
         self._bar_end_hit(t, half)
+        if self.fine is not None and vx * t["vx"] < 0:
+            self.fine.bounced("벽튕김")
         settled = False
         if t["y"] >= t["floor"]:
             t["y"] = t["floor"]
@@ -1193,6 +1266,8 @@ class Buddy:
                 t["vy"] = -t["vy"] * BOUNCE
                 t["vx"] *= 0.75
                 t["bounces"] += 1
+                if self.fine is not None:
+                    self.fine.bounced("바닥튕김")
             else:
                 settled = True
         try:
@@ -1256,7 +1331,8 @@ class Buddy:
         if self.motion != "꽈당":
             self._play("꽈당", 3600, busy=True, restart=True)
         self.until = now + 3600
-        self._kapow = {"rise_at": now + KAPOW_LIE}
+        lie = KAPOW_LIE if self.fine is None or self.fine.shot is None else max(KAPOW_LIE, self._cycle())
+        self._kapow = {"rise_at": now + lie}
 
     def _kapowing(self, now: float) -> bool:
         k = self._kapow
@@ -1403,6 +1479,9 @@ class Buddy:
         if self.fun is not None:
             self.fun.touch()
         self._end_look()
+        if self.fine is not None:
+            self.fine.touch(x, y)
+            self.fine.way = "위" if delta > 0 else "아래"
         self._spins = [t for t in self._spins if now - t <= SPIN_WINDOW] + [now]
         if len(self._spins) >= SPIN_FAINT:  # 너무 돌렸다: 어지러워 비틀댄다 (기절은 흔들기 3단계 전용)
             self._spins = []
@@ -1489,7 +1568,10 @@ class Buddy:
             self._hover = None
             self._watch_armed = True
             if self._look is not None:
+                saw = self._look.get("pick")
                 self._end_look()
+                if saw and self.fine is not None:
+                    self.fine.after("떠남", "서기")
             return
         if not self._watch_armed:  # 방금 누르거나 끈 손이다 (한 번 떠났다 와야 본다)
             return
@@ -1502,6 +1584,8 @@ class Buddy:
             self._rub["x"] = None
             self._hover = None
         rubbed = self._rubbed(px, py, cx, cy, now)
+        if self.fine is not None:
+            rubbed = self.fine.rub(px, py, cx, cy, now, rubbed)
         if look["pick"] == "간지럼":
             return
         if rubbed:  # 문질렀다: 간지럼으로 올라가 떠날 때까지 그대로
@@ -1666,6 +1750,8 @@ class Buddy:
     def _size(self, clip: pack.Clip) -> float:
         """그림에 적힌 크기. 바 안과 바 옆에서 노는 동안은 바의 높이를, 떨어져 바에 누웠거나 숨을 고르는 동안은
         `OUT_UP` 을 더한 높이를 못 넘는다."""
+        if self.fine is not None and self.fine.loads(clip):
+            return 1.0      # 판째 한 배율이라 따로 줄이지 않는다
         free = self._carry is not None and not (self.fun is not None and self.fun.out)
         if free and self.mode in ("꽈당", "헉헉"):
             return min(clip.size, (self.y1 - self.y0 + cooldown_play.TUNE.OUT_UP + 0.01) / self.height)
@@ -1675,10 +1761,12 @@ class Buddy:
         """창고에서 찾을 이름과, 없으면 그림을 푸는 일 (다른 스레드에서 돈다: 여기서 Tk 를 부르지 않는다)."""
         wide = clip.effect in (*WIDE_FX, "헤롱")
         big = k = float(big or 1.0) * (self._size(clip) if size is None else size)
-        width, height, halo = self._wide(k) if wide else int(self.max_w * k), int(self.height * k), self._halo
+        whole = self.fine is not None and self.fine.loads(clip)
+        width, height, halo = self._wide(k) if wide or whole else int(self.max_w * k), int(self.height * k), self._halo
+        read = self.fine.frames if whole else pack.load_clip
 
         def make():
-            raw, loop_from = pack.load_clip(clip, height, width)
+            raw, loop_from = read(clip, height, width)
             return ([(pack.halo(im), ms) for im, ms in raw] if halo else raw), loop_from
 
         return (clip.key, clip.effect, big, width), make
@@ -1803,6 +1891,8 @@ class Buddy:
         self._shown = False
         self._later = None      # 다른 그림이 먼저 나왔다
         if clip != self.clip or motion != self.motion or restart:
+            if self.fine is not None:
+                once = self.fine.begun(motion, clip, once, fade)
             self._once, self._rising = once, False
             old_clip = self.clip
             old_fi = self.fi - self._fade_n
@@ -1972,7 +2062,7 @@ class Buddy:
         return self.fun is not None and self.fun.to_closet == "비킴"
 
     def _advance(self, ms: float) -> bool:
-        if len(self.frames) < 2:
+        if len(self.frames) < 2 or self.fine is not None and self.fine.on_grid():
             return False
         self.left_ms -= ms
         moved = False
@@ -2011,6 +2101,8 @@ class Buddy:
         now = self.now() if now is None else now
         if self.fun is not None:
             self.fun.pulse(now)
+        if self.fine is not None:
+            return self._step_fine(now)
         if self._carry is None:
             return self._step(now)
         self._out_prev = self._carry.at
@@ -2018,6 +2110,16 @@ class Buddy:
         dirty = self._step(now)
         if self._carry is not None:
             self._carry.cover(self._out_rect())  # 잡기 창을 새 자리로 (잡을 수 없는 때면 걷는다)
+        return dirty
+
+    def _step_fine(self, now: float) -> bool:
+        if self._carry is not None:
+            self._out_prev = self._carry.at
+            self._ease_size(now - self._last)
+        dirty = self._step(now)
+        dirty = self.fine.tick(now) or dirty
+        if self._carry is not None:
+            self._carry.cover(self._out_rect())
         return dirty
 
     def _want_k(self) -> float:
@@ -2141,6 +2243,8 @@ class Buddy:
                 self._ret = None
                 self.mode = ""
                 self.until = 0
+                if self.fine is not None:
+                    self.fine.after("돌아옴", "서기")
             dirty = True
         elif self.target is not None and not self.busy:
             d = self.target - self.x
@@ -2196,12 +2300,15 @@ class Buddy:
             rest = self._rest()
             if rest is not None:
                 self._play_clip("서기", rest, random.uniform(REST_MIN, REST_MAX))
+            if self.fine is not None:
+                self.fine.after("돌아옴", "서기")
         return True
 
     def _tick(self, gen: int) -> None:
         if gen != self._gen or not self.c.winfo_exists():
             if self.fun is not None:
                 self.fun.close()
+            if self._reels is not None and (self.fun is not None or self.fine is not None):
                 self._reels.close()
             return
         try:
@@ -2239,8 +2346,11 @@ class Buddy:
         if self._carry is not None:
             self._draw_carried()
             return
-        img = self._img = self.frames[self.fi % len(self.frames)][0]
+        bent = self.fine.image(1.0, 1.0) if self.fine is not None else None
+        img = self._img = bent[0] if bent and bent[0] else self.frames[self.fi % len(self.frames)][0]
         x, y = self.x, self.y1 + self.y + (2 if self.held else 0)
+        if bent:
+            x, y = x + bent[1], y + bent[2]
         shake = self._shaking(self.now())
         if shake > 0:  # 곧 변신한다: 틱마다 좌우로
             x += max(1.0, MORPH_SHAKE * shake) * (1 if self._ticks % 2 else -1)
@@ -2292,7 +2402,8 @@ class Buddy:
             except tk.TclError:
                 pass
         cv = self._carry.canvas
-        img = self._out_image()
+        bent = self.fine.image(self._want_k(), self._k) if self.fine is not None else None
+        img = bent[0] if bent else self._out_image()
         if img is None:
             return
         self._img = img
@@ -2301,6 +2412,8 @@ class Buddy:
                 cv.create_image(self._carry.ax, self._carry.ay, image=img, anchor="s", tags=TAG)
             else:
                 cv.itemconfigure(TAG, image=img)
+            if self.fine is not None:
+                cv.coords(TAG, self._carry.ax + (bent[1] if bent else 0), self._carry.ay + (bent[2] if bent else 0))
             if self.fun is not None:
                 cv.itemconfigure(TAG, state="hidden" if self.fun.gone else "normal")
         except tk.TclError:

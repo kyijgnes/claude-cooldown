@@ -18,6 +18,7 @@
                                         남아 있어도 안 읽는다(지우지 않는다).
                                         먹기는 11-22 에 상호작용으로 되살렸다)
             설정.json              {"보는 쪽": "오른쪽"}  그림 속 캐릭터가 보는 쪽
+            세부/                  손길마다 다른 그림과 움직임.json (`cooldown_fine` 이 읽는다. 없어도 된다)
             놀이/                  놀이.json 과 물건·장면 그림 (`cooldown_play` 가 읽는다. 없어도 된다)
             차림/<차림 이름>/<동작>/  차림을 입은 그림. 같은 폴더 구조의 작은 팩(`layer`)
 
@@ -1080,6 +1081,7 @@ def _forget(meta: dict, names: set) -> dict:
 #     팩.json                {"형식": 1, "캐릭터": "<이름>"}
 #     <이름>/설정.json        캐릭터 설정 (보는 쪽 등)
 #     <이름>/<동작>/<그림>    동작 폴더마다 그림
+#     <이름>/세부/움직임.json · <이름>/세부/<그림>    세부 반응 (있으면. 옛 버전은 모르는 동작으로 보고 건너뛴다)
 #     <이름>/놀이/놀이.json · <이름>/놀이/{물건,장면}/<그림>            놀이 자료 (있으면)
 #     <이름>/차림/<차림>/<동작>/<그림> · <이름>/차림/<차림>/장면/<그림>   차림 (있으면)
 # ★ 남이 만든 파일을 받는 길이라 넣을 때 다 의심한다: 경로 탈출(`..`·절대경로·드라이브)·
@@ -1091,6 +1093,7 @@ PACK_MANIFEST = "팩.json"
 PACK_MAX_FILE = 60 * 1024 * 1024  # 팩 파일 자체 (놀이·차림 그림까지 든 팩)
 PACK_MAX_CLIP = 8 * 1024 * 1024  # 풀었을 때 그림 한 장
 PACK_MAX_TOTAL = 120 * 1024 * 1024  # 풀었을 때 전부
+DETAIL = "세부"     # `cooldown_fine.FOLDER`
 PLAY = "놀이"
 PLAY_JSON = "놀이.json"
 SCENES, THINGS = "장면", "물건"  # 동작이 아닌 그림 폴더 (평소에는 안 나온다)
@@ -1145,6 +1148,11 @@ def export_pack(char: str, dest: str, root: str = PACK_DIR) -> str:
             if layer:
                 for p in clips(char, SCENES, root, layer):
                     z.write(p, f"{home}/{SCENES}/{os.path.basename(p)}")
+        detail = _detail(_read_json(os.path.join(root, char, DETAIL, META)))
+        if detail["반응"]:
+            z.writestr(f"{char}/{DETAIL}/{META}", json.dumps(detail, ensure_ascii=False, indent=1))
+            for p in clips(char, DETAIL, root):
+                z.write(p, f"{char}/{DETAIL}/{os.path.basename(p)}")
         data = _read_json(os.path.join(root, char, PLAY, PLAY_JSON))
         if data:
             z.writestr(f"{char}/{PLAY}/{PLAY_JSON}", json.dumps(data, ensure_ascii=False, indent=1))
@@ -1153,6 +1161,13 @@ def export_pack(char: str, dest: str, root: str = PACK_DIR) -> str:
                     z.write(p, f"{char}/{PLAY}/{sub}/{os.path.basename(p)}")
     os.replace(tmp, dest)
     return dest
+
+
+def _detail(got) -> dict:
+    """`세부/움직임.json` 을 걸러 낸 것."""
+    import cooldown_fine
+
+    return cooldown_fine.clean(got)
 
 
 def outfit_names(char: str, root: str = PACK_DIR) -> list[str]:
@@ -1170,7 +1185,7 @@ PACK_MAX_PLAY = 1024 * 1024  # 놀이.json
 def _pack_folder(parts: list[str]) -> str | None:
     """캐릭터 폴더 아래 폴더 이름들 → 넣을 자리. 이 앱이 모르는 동작이면 None, 모양이 틀리면 PackError."""
     if len(parts) == 1:
-        return parts[0] if parts[0] in MOTIONS else None
+        return parts[0] if parts[0] in MOTIONS or parts[0] == DETAIL else None
     if len(parts) == 2 and parts[0] == PLAY:
         return "/".join(parts) if parts[1] in (THINGS, SCENES) else None
     if len(parts) == 3 and parts[0] == OUTFITS:
@@ -1197,7 +1212,7 @@ def _pack_plan(z) -> tuple[str, dict, list, dict, dict]:
     name = clean_name(str(meta.get("캐릭터") or ""))
     if not name or name.startswith("_"):
         raise PackError("캐릭터 이름이 잘못됨")
-    conf, files, total, play = {}, [], 0, {}
+    conf, files, total, play, detail = {}, [], 0, {}, {}
     per_motion: dict[str, list] = {}
     metas: dict[str, dict] = {}
     for info in z.infolist():
@@ -1243,7 +1258,9 @@ def _pack_plan(z) -> tuple[str, dict, list, dict, dict]:
                 got = json.loads(z.read(info).decode("utf-8-sig"))
             except ValueError:
                 raise PackError("움직임 설정이 깨짐") from None
-            if motion and _last(motion) in MOTIONS:
+            if motion == DETAIL:
+                detail = _detail(got)
+            elif motion and _last(motion) in MOTIONS:
                 metas[motion] = clean_meta(got)
             continue
         if not fname.lower().endswith(EXTS) or clean_name(fname) != fname:
@@ -1267,8 +1284,10 @@ def _pack_plan(z) -> tuple[str, dict, list, dict, dict]:
     # 그림이 없는 동작의 움직임.json 은 버리고, 남은 것은 그 폴더 그림 이름만 남긴다
     metas = {m: _forget(meta, (_named(meta) | set(meta["다음"])) - set(per_motion[m]))
              for m, meta in metas.items() if m in per_motion}
+    if detail.get("반응") and DETAIL in per_motion:
+        metas[DETAIL] = detail
     have = {f"{m}/{f}" for m, names in per_motion.items() for f in names}
-    for m, meta in metas.items():  # 「다음」은 팩 안(차림이면 그 차림 안)에 있는 그림만 가리키게
+    for m, meta in ((m, v) for m, v in metas.items() if m != DETAIL):  # 「다음」은 팩 안(차림이면 그 차림 안)에 있는 그림만 가리키게
         home = m[:-len(_last(m))]
         nxt = {k: [t for t in v if home + t in have] for k, v in meta["다음"].items()}
         meta["다음"] = {k: v for k, v in nxt.items() if v}
@@ -1320,7 +1339,7 @@ def import_pack(src: str, root: str = PACK_DIR) -> str:
             if conf:
                 _write_json(os.path.join(tmp, "설정.json"), conf)
             for motion, meta in metas.items():
-                if not meta_empty(meta):
+                if motion == DETAIL or not meta_empty(meta):
                     _write_json(os.path.join(tmp, *motion.split("/"), META), meta)
             if play:
                 _write_json(os.path.join(tmp, PLAY, PLAY_JSON), play)
