@@ -54,7 +54,8 @@ ROUND_FULL, ROUND_NEAR = 540.0, 10.0     # 커서가 이만큼(도) 맴돌면, �
 PASS_SPEED, PASS_GAP = 1200.0, 4.0       # 커서가 휙 스친 빠르기(px/초)와 다시 반응할 때까지
 CALM_SEC = 0.12                 # 잔잔한 인형을 새로 그리는 사이
 PULL_FROM = 12.0                # 꾹 누른 뒤 이만큼(px) 끌어야 늘어난다
-FLAT_BY = 12.0                  # 이만큼(px) 내리누르면 다 납작해진다 (작은 바에서 손끝 떨림에 안 눌리게)
+PRESS_FROM = 7.0                # 아래로는 바 끝까지 남은 자리가 좁아 이만큼이면 눌린다
+FLAT_BY = 10.0                  # 누른 자리에서 이만큼(px) 내리누르면 다 납작해진다 (배에서 화면 끝까지 8px 쯤 남는다)
 BALL_FROM = 4                   # 휠을 `SPIN_WINDOW` 안에 이만큼 굴리면 공이 된다
 SET_DOWN = 300.0                # 바에 내려놓을 때 닿는 빠르기 (px/초)
 AGAIN_SEC = 60.0                # 「번」(누름 말고): 이 안에 되풀이된 수
@@ -127,7 +128,7 @@ class Hands:
         self.low_at = (-99.0, None)     # (물은 때, 화면 아래 끝)
         self.bent = (None, None)        # 마지막으로 기울여 만든 그림 (key, (그림, dx, dy))
         self.pulled = self.chain_end = -99.0
-        self.pull_at = (0.0, 0.0)           # 늘이기 시작한 손 자리
+        self.pull_at = (0.0, 0.0)           # 늘이려고 누른 손 자리
         self.back = False                   # 등을 돌렸다가 아직 안 돌아봤다
         self.hour = lambda: time.localtime().tm_hour + time.localtime().tm_min / 60
 
@@ -504,7 +505,8 @@ class Hands:
         self.pulled = b.now()
         b._play_clip("늘임", cf.clip_of(self.f.still), 3600, busy=True, restart=True)
         p.pull_on()
-        self.pull_at = self.hand = self.hand_was = x, y
+        self.pull_at = b._grab_from     # 끌기 시작한 데서 재면 바 아래까지 남은 자리가 모자라 덜 눌린다
+        self.hand = self.hand_was = x, y
 
     def pull_off(self) -> None:
         self.hand = None

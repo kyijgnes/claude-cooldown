@@ -86,6 +86,12 @@ def test_pressed_down_goes_flat_and_pops(hand):
     assert hand.b.mode == "" and p.flat.v < .05
 
 
+def test_belly_has_room_to_be_pressed_flat(hand):
+    x, y = squeeze(hand, "배")      # 배는 바닥에서 가깝다: 바 안에서만 내려도 다 눌린다
+    pull(hand, x, y, 0, bt.H - 1 - y)
+    assert cell(hand) == "납작+1", hand.b.fine.pup.flat.v
+
+
 def test_pulled_too_far_lets_go_of_the_floor(hand):
     x, y = squeeze(hand)
     pull(hand, x, y, 0, -160, 1.2)
@@ -125,7 +131,7 @@ def test_third_pull_braces(hand):
     p, long = hand.b.fine.pup, []
     for i in range(3):
         x, y = squeeze(hand)
-        pull(hand, x, y, 0, -30, 1)
+        pull(hand, x, y, 0, -16, 1)
         long.append(p.long.v)
         assert p.face.startswith("화남") == (i == 2)
         let_go(hand)
@@ -142,7 +148,9 @@ def test_four_spins_make_a_ball_that_rolls_and_opens(hand):
     assert b.mode == ""
     spin(hand, 1)
     assert b.mode == "공" and cell(hand) == "공+0"
-    assert "꼬리" not in [r[0] for r in b.fine.pup.plan(1)]
+    names, plan = [c["이름"] for c in b.fine.pup.m.cells], b.fine.pup.plan(1)
+    assert "꼬리" not in [r[0] for r in plan]
+    assert [names[r[1]] for r in plan[:2]] == ["공꼬리+0", "공+0"] and plan[0][2] == plan[1][2]     # 감은 꼬리가 같이 구른다
     a, x = b.fine.pup.ball["각"], b.x
     hand.run(.4)
     assert b.fine.pup.ball["각"] > a + 40 and abs(b.x - x) > 1

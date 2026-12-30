@@ -64,6 +64,12 @@ def round_body():
     return im
 
 
+def ball_tail():
+    im = Image.new("RGBA", (300, 360), (0, 0, 0, 0))
+    ImageDraw.Draw(im).arc((50, 152, 258, 358), 90, 250, fill=TIP, width=26)
+    return im
+
+
 def tail(bend, tip):
     im = Image.new("RGBA", (280, 280), (0, 0, 0, 0))
     d, x, y, a = ImageDraw.Draw(im), 240.0, 140.0, 180.0
@@ -154,7 +160,7 @@ def model():
         + [cell(f"{HANG}{n:+d}", 0, hang=True) for n in range(-2, 3)] \
         + [cell(f"{LIFT}{n:+d}", n) for n in range(-1, 2)] \
         + [tall(f"긴몸+{i}", k) for i, k in enumerate(LONGS)] + [tall(f"납작+{i}", k) for i, k in enumerate(FLATS)] \
-        + [{**cell("공+0"), "중심": [4, -92]}] + [cell(f"{BACK}{n:+d}", n) for n in range(-1, 2)]
+        + [{**cell("공+0"), "중심": [4, -92]}, cell("공꼬리+0")] + [cell(f"{BACK}{n:+d}", n) for n in range(-1, 2)]
     return {
         "서기높이": 340,
         "몸": {"파일": "몸.webp", "칸": [300, 700], "줄": 6, "원점": [150, 688], "칸들": cells},
@@ -170,8 +176,8 @@ def build(root, name=CHAR):
     os.makedirs(fine, exist_ok=True)
     sit = [body(n) for n in range(-1, 2)]
     sheet(os.path.join(fine, "몸.webp"), [on_floor(b) for b in [body(n) for n in range(-4, 5)] + [body(low=True)] * 4 + [body()] * 5 + sit
-                                         + [longer(k) for k in LONGS + FLATS] + [round_body()] + sit], 300, 700, 6)
-    sheet(os.path.join(fine, "귀.webp"), [ear()] * 62, 50, 60, 8)
+                                         + [longer(k) for k in LONGS + FLATS] + [round_body(), ball_tail()] + sit], 300, 700, 6)
+    sheet(os.path.join(fine, "귀.webp"), [ear()] * 64, 50, 60, 8)
     sheet(os.path.join(fine, "발.webp"), [paw()] * 2, 44, 50, 2)
     sheet(os.path.join(fine, "꼬리.webp"), [tail(b, t) for t in TIPS for b in BENDS], 280, 280, 5)
     sheet(os.path.join(fine, "얼굴.webp"), [face(n) for n in FACES], 120, 60, 6)

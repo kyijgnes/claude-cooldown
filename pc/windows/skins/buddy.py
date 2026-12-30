@@ -105,7 +105,7 @@ import cooldown_play
 from . import carry, wins
 from .base import P, Annoy, ShakeMeter
 from .claudi import Claudi
-from .fine import MARGIN, PULL_FROM, Hands
+from .fine import MARGIN, PRESS_FROM, PULL_FROM, Hands
 from .reels import Raw
 
 TICK_MS = 40
@@ -982,7 +982,8 @@ class Buddy:
             return
         if self.mode == "" and self.held and self._hold_show is None and self._carry is None \
                 and self.fine is not None and self.fine.can_pull():
-            if math.hypot(x - self._grab_from[0], y - self._grab_from[1]) >= PULL_FROM:
+            dx, dy = x - self._grab_from[0], y - self._grab_from[1]
+            if math.hypot(dx, dy) >= PULL_FROM or dy >= max(PRESS_FROM, abs(dx)):
                 self._pull(x, y)
             return
         if self.mode != "끌림":

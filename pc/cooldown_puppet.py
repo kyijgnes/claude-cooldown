@@ -15,7 +15,7 @@
   둘 다 셈으로만 흔들린다(「귀」 값은 두 귀가 같이 눕는 만큼). 「말랑」은 몸이 옆으로 퍼지는 만큼.
 - 얼굴 `이름_0 … 이름_2` 가 있으면 「이름」만 적어도 0.16초마다 돌아가며 나온다 (도는 눈).
 - 꾹 누른 채 끌면 늘어나거나(`긴몸+0 … 긴몸+3`) 납작해진다(`납작+0 · 납작+1`). 칸의 「길이」는 머리 높이가 앉은 몸의 몇 배인가이고,
-  지금 값과의 차이만 늘이고 줄인다. 휠로 말면 `공+0` 이 「중심」을 축으로 구른다. 이 칸들이 없는 모델은 전과 같다.
+  지금 값과의 차이만 늘이고 줄인다. 휠로 말면 `공+0` 이 「중심」을 축으로 구른다. `공꼬리+0` 은 그 뒤에 같이 구르는 꼬리다. 이 칸들이 없는 모델은 전과 같다.
 - 「얼굴없음」 칸은 얼굴을 안 그리고(등을 돌린 몸), 「꼬리앞」 칸은 꼬리를 맨 앞에 그린다.
 - 자세의 「다음」은 끝나면 잇는 자세, 「삐짐빼기」는 1초에 풀리는 삐짐, 「풀리면」은 그렇게 다 풀렸을 때의 자세.
 - 좌표는 무대 px(서 있는 키가 「서기높이」), 원점은 발 가운데, y 는 아래가 +. 오른쪽을 보는 몸에서 잰다. 각은 도(시계 방향 +).
@@ -51,9 +51,9 @@ SHAKE_FULL = 4.4            # 흔든 만큼의 끝
 SULK_MAX = 8.0
 HEAVY = 900.0               # 이보다 빨리 닿으면 세게 떨어진 것
 SULKY = 3.0                 # 삐짐이 이보다 크면 등을 돌리고 앉는다
-LONG, FLAT, BALL = "긴몸", "납작", "공"
+LONG, FLAT, BALL, BALL_TAIL = "긴몸", "납작", "공", "공꼬리"
 LONG_AT, FLAT_AT = (1.12, 1.46, 1.78, 2.12), (0.3, 0.66)    # 이 값부터 다음 칸
-LONG_MAX, POP_AT = 2.3, 2.6     # 늘어나는 끝 · 이만큼 넘게 당기면 발이 떨어진다
+LONG_MAX, POP_AT = 2.3, 2.45     # 늘어나는 끝 · 이만큼 넘게 당기면 발이 떨어진다
 FLAT_PX = 40.0              # 이만큼(무대 px) 누르면 다 납작해진다
 BALL_SEC, NAP_SEC = 6.0, 15.0   # 공이 가만히 있다 풀리는 시간 · 공인 채 자는 시간
 FINE_PX = 56                # 이보다 큰 그림은 두 배로 그려 줄이지 않는다
@@ -227,6 +227,7 @@ class Model:
         self.pulls = all(set(range(n)) <= set(self.bodies.get(k, {"값": ()})["값"]) for k, n in ((LONG, len(LONG_AT)), (FLAT, len(FLAT_AT))))
         ball = self.bodies.get(BALL, {"값": {}})["값"].get(0)
         self.ball = ball if ball is not None and self.cells[ball]["중심"] else None
+        self.ball_tail = self.bodies.get(BALL_TAIL, {"값": {}})["값"].get(0)
         self.bends, self.tips = got["꼬리"]["굽이"], got["꼬리"]["끝"]
         if _nums(self.bends, len(self.bends)) is None or _nums(self.tips, len(self.tips)) is None \
                 or len(self.bends) * len(self.tips) > len(self.sheets["꼬리"].names):
@@ -435,7 +436,7 @@ class Puppet:
         self.pulls += 1
 
     def pull_to(self, along: float, up: float) -> None:
-        """당기기 시작한 자리에서 손까지 (앞쪽, 위쪽) 무대 px."""
+        """누른 자리에서 손까지 (앞쪽, 위쪽) 무대 px."""
         if self.pull is not None:
             self.pull["가로"], self.pull["위"] = along, up
 
@@ -486,13 +487,13 @@ class Puppet:
 
     def _squeeze(self, c: dict) -> tuple[float, float]:
         """늘이고 줄일 배율 (가로, 세로): 칸에 적힌 길이와 지금 값의 차이만."""
-        low = 1 - self.flat.v * 0.66
+        low, wide = 1 - self.flat.v * 0.7, 1 + max(0.0, self.flat.v) * 0.16     # 납작하면 낮고 넓게
         name = self._shape()
         if name is not None:
             tall = (self.long.v if name[0] == LONG else low) / c["길이"]
         else:
             tall = low if self.flat.v > 0.02 else clamp(self.long.v, 0.86, 1.14)
-        return clamp(1 / math.sqrt(tall), 0.9, 1.12), tall
+        return clamp(1 / math.sqrt(tall), 0.9, 1.12) * wide, tall
 
     def _shape(self) -> tuple | None:
         """늘어나거나 납작해져 다른 칸을 쓸 때 (무리, 번호)."""
@@ -826,7 +827,10 @@ class Puppet:
         i, j = near(m.bends, self.v["굽이"].v), near(m.tips, self.v["끝"].v)
         left = (self.v["굽이"].v - m.bends[i]) * 1.5        # 칸 사이 값은 뿌리에서 조금 더 돌려 메운다
         spin = -(self.v["꼬리각"].v - m.tail_base + left) - (0.0 if self.hangs else self.lean.v)     # 몸이 기울어도 꼬리는 안 눕는다
-        tail = [] if self.ball is not None else [("꼬리", j * len(m.bends) + i, mul(mul(b, move(*c["엉덩이"])), turn(spin)))]
+        if self.ball is not None:       # 공을 감싼 꼬리는 같은 틀로 그려 같이 구른다
+            tail = [("몸", m.ball_tail, b)] if m.ball_tail is not None else []
+        else:
+            tail = [("꼬리", j * len(m.bends) + i, mul(mul(b, move(*c["엉덩이"])), turn(spin)))]
         front, f = c["꼬리앞"], b
         if not self.hangs and self.ball is None:    # 얼굴은 안 늘어난다: 늘인 배율을 머리 가운데에서 되돌린다
             (wide, tall), (x, y, _) = self._squeeze(c), c["머리"]
