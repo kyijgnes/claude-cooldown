@@ -46,7 +46,8 @@
   통통 튀다 멈춘다. 나는 동안은 날아감 하나에 버둥(`pack` 기본 효과, 움직이는 그림에도 덧입힘). 부딪혀도
   꽈당으로 안 바꾼다(11-22). 멈추면 그 자리에서 헉헉 `PANT_SEC` 숨을 고르고 뛰어 돌아온다.
 - 창 제목 줄에 앉기: 다른 창 제목 줄 위에 놓으면(`wins.title_bar_at`) 거기 앉아 있다가(앉기 하나), 그 창이
-  움직이거나 닫히면 떨어져(중력) 돌아오고, 누르거나 `PERCH_SEC` 지나면 내려온다.
+  움직이거나 닫히면 떨어져(중력) 돌아오고, 누르거나 `PERCH_SEC` 지나면 내려온다. 엎드린 몸이 있는 인형은 엎드려 쉬다
+  자고 `fine.REST_SEC` 뒤에 내려온다(12-31 사용자, `Hands.resting`). 창이 가려지거나 전체 화면이 떠도 허공에 안 남는다.
   내려올 때는 던진 것과 달리 부드럽다(12-16 사용자: 너무 과하게 튄다): 날아감 그림으로(앉은 채 떨어지지 않게), 눌렀을 때만 엉덩이를 떼듯
   살짝 들렸다가(`DROP_LIFT`) `DROP_MAX` 안의 빠르기로 떨어지고, 튕기지 않고 살짝 눌렸다 펴지며 바로 뛰어 돌아간다.
 - 먹기: 바 안 사용량 막대 위(캐릭터 칸 왼쪽)에 놓으면 먹기 그림을 `EAT_SEC` 틀고 뛰어 돌아간다(11-22).
@@ -107,7 +108,7 @@ import cooldown_puppet
 from . import carry, wins
 from .base import P, Annoy, ShakeMeter
 from .claudi import Claudi
-from .fine import MARGIN, PRESS_FROM, PULL_FROM, Hands
+from .fine import MARGIN, PRESS_FROM, PULL_FROM, REST_SIDE, Hands
 from .reels import Raw
 
 TICK_MS = 40
@@ -299,6 +300,7 @@ class Buddy:
         self._pace = 1.0  # 그림 넘기는 빠르기 (뛰어 돌아갈 때 점점 빨라진다)
         self._trail: list[tuple[float, float, float]] = []  # 최근 끈 자리 (때, x, 발 y) — 던진 빠르기
         self._toss: dict | None = None  # 던져져 날아가는 중 (화면 좌표)
+        self._behind = False
         self._perch: dict | None = None  # 창 제목 줄에 앉은 중
         self._tap_at = -99.0
         self._spins: list[float] = []
@@ -385,6 +387,7 @@ class Buddy:
 
     def set_behind(self, on: bool) -> None:
         """바가 전체 화면 창 뒤로 갔다(`on`)·돌아왔다: 물건을 거두고 바 안에서 쉰다."""
+        self._behind = on
         if self.fun is not None:
             self.fun.behind = on
 
@@ -1490,7 +1493,9 @@ class Buddy:
     def _sit(self, found) -> None:
         hwnd, (l, t, r, b) = found
         try:
-            sx = min(max(self._carry.at[0], l + wins.SIDE_IN), r - wins.SIDE_IN)
+            rest = self.fine is not None and self.fine.rest()
+            side = REST_SIDE if rest else wins.SIDE_IN
+            sx = min(max(self._carry.at[0], l + side), r - side)
             self._carry.move(sx, t + 1)
         except (tk.TclError, AttributeError):
             self._return_home()
@@ -1505,17 +1510,34 @@ class Buddy:
         if self.mode == "앉음":
             self._start_toss(0.0, -math.sqrt(2 * DROP_GRAVITY * DROP_LIFT), drop=True)
 
+    def _fall_off(self) -> None:
+        woke = self.fine is not None and self.fine.asleep
+        self._start_toss(0.0, 0.0, drop=True)
+        if woke:
+            self.fine.startle()
+
     def _perching(self, now: float) -> bool:
         p = self._perch
         if p is None or self._carry is None:
             self._return_home()
             return True
+        nap = self.fine is not None and self.fine.nap is not None
+        if nap and self._behind:        # 전체 화면이 떴다: 그 위를 날아가지 않고 곧장 바 안에 가 있는다
+            self._land()
+            self.mode, self.x, self.y, self.busy, self.until = "", self.home_x, 0.0, False, 0
+            self._play("서기", 1.2)
+            return True
         if self._ticks % PERCH_CHECK == 0:
             rect = wins.rect_of(p["hwnd"])
             if rect is None or max(abs(a - b) for a, b in zip(rect, p["rect"])) > 2:
-                self._start_toss(0.0, 0.0, drop=True)  # 앉은 창이 움직이거나 닫혔다: 떨어진다
+                self._fall_off()  # 앉은 창이 움직이거나 닫혔다: 떨어진다
                 return True
-        if now - p["since"] > PERCH_SEC:
+        if nap:
+            how = self.fine.resting(now)
+            if how:
+                self._fall_off() if how == "떨어짐" else self._hop_off()
+                return True
+        elif now - p["since"] > PERCH_SEC:
             self._hop_off()
             return True
         if now >= self.until:  # 앉아 있는 동안 내내 앉기 하나 (빌린 그림이어도 같은 것을 이어 둔다)

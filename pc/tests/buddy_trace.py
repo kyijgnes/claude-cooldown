@@ -39,6 +39,9 @@ class Hand:
         patch(wins, "screen_box", lambda *_: SCREEN)
         patch(wins, "title_bar_at", lambda *_: self.titles)
         patch(wins, "rect_of", lambda *_: self.titles and self.titles[1])
+        self.hidden = False
+        if hasattr(wins, "covered"):
+            patch(wins, "covered", lambda *_: self.hidden)
         random.seed(seed)
         self.canvas = tk.Canvas(root, width=W, height=H)
         self.ox = self.oy = 0

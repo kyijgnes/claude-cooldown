@@ -40,6 +40,11 @@ GRIP_SEC = 0.18                 # 잡은 자리에서 그림의 「잡는 점」
 SHOVE_HZ, SHOVE_DAMP = 4.5, 0.30
 SHOVE_PX, SHOVE_TILT = 2.5, 5.0     # 눌렸을 때 밀리는 px · 기우는 도
 GRAVITY, SLOW = {False: 2600.0, True: 1800.0}, 0.72      # 던져짐 · 앉은 창에서 내려옴 (px/초²), 던져져 나는 동안의 시간 흐름. `buddy` 와 같은 값
+# 앉힌 창 위에서 (초): 엎드리기까지 · 엎드려 있다 졸기까지 · 앉힌 때부터 내려오기까지
+LIE_SEC, NAP_SEC, REST_SEC = 3.0, 60.0, 600.0
+SEEN_EVERY, SEEN_MISS = 1.0, 2      # 앉은 창이 가려졌는지 보는 틈 · 잇달아 이만큼 가려졌으면 내려온다
+DOZE_DRAW = 0.24                    # 자는 동안 다시 그리는 틈
+REST_SIDE = 24                      # 엎드린 몸이 창 끝에서 들어와 있을 px
 MARGIN = 40                     # 떠 있는 창 둘레의 여유: 기울고 늘어난 몸이 안 잘리게
 STOP_FAST, STOP_SLOW, STOP_SPAN = 900.0, 90.0, 0.22     # 급멈춤: 이 빠르기로 오다 이 안에 이만큼으로
 TURN_FAST, TURN_ALONE = 500.0, 0.8                      # 홱: 이 빠르기로 방향을 바꿈 · 앞 바꿈과 이만큼 떨어져야
@@ -147,6 +152,7 @@ class Hands:
         self.stared = False                 # 그 커서와 이미 눈싸움했다 (얼굴에서 비켜야 다시)
         self.chase_at = None                # 커서를 보느라 맴돈 때. 멈추면 제 꼬리를 쫓는다
         self.game, self.game_end = (), 0.0  # 지금 하는 놀이의 자세들과 끝날 때
+        self.nap = None                     # 앉힌 창 위에서 쉬는 중 (`rest`)
         self.freed_till = 0.0               # 한도가 풀려 기뻐하는 것을 이때까지 미뤄 둔다
         self.freed_shown = None             # 보여 줬으면 부른다
         self.here = [0.0, None]             # 사람이 있는지 다음에 볼 때 · 언제부터 있었나
@@ -231,7 +237,7 @@ class Hands:
         self.hand_was = self.hand
         if not self.doll:
             return False
-        if self.plan is not None and p.calm and p.face == self.drawn[1] and now - self.drawn[0] < CALM_SEC - 0.004 \
+        if self.plan is not None and p.calm and p.face == self.drawn[1] and now - self.drawn[0] < (DOZE_DRAW if self.asleep else CALM_SEC) - 0.004 \
                 and (sign, p.cell_i()) == self.drawn[2]:
             return False        # 잔잔한 동안은 구운 그림의 한 장 길이만큼 둔다
         self.plan, self.drawn = p.plan(sign), (now, p.face, (sign, p.cell_i()))
@@ -911,8 +917,72 @@ class Hands:
         self.once(motion, key)
         return self.f.poses[key]["길이"]
 
+    # ------------------------------------------------ 창 위에서 쉬기
+    def rest(self) -> bool:
+        """창 위에 앉혔다: 걸터앉았다가 엎드리고, 졸다가 자고, 기지개를 켜고 내려온다. 그런 몸이 없으면 거짓."""
+        b = self.b
+        self.nap = None
+        if not self.tumbles or not all(self.f.pose("창" + n) for n in ("엎드림", "졸음", "잠", "깸", "기지개")):
+            return False
+        now = b.now()
+        self.nap = {"때": "앉음", "다음": now + LIE_SEC, "끝": now + REST_SEC, "기분": b._mood, "볼 때": now + SEEN_EVERY, "가림": 0, "갈": False}
+        return True
+
+    def _lie(self, stage: str, sec: float) -> None:
+        self.nap["때"], self.nap["다음"] = stage, self.b.now() + sec
+        self.pup.chin = stage != "기지개"
+        self.b._play_clip("앉기", cf.clip_of(self.f.pose("창" + stage)), 3600, busy=True, restart=True)
+
+    @property
+    def asleep(self) -> bool:
+        return self.nap is not None and self.nap["때"] in ("졸음", "잠")
+
+    def _wake_out(self, leave: bool) -> None:
+        """자다 깬다. `leave` 면 깬 뒤 내려온다."""
+        self.nap["갈"] = leave
+        self._lie("깸", self.f.poses[self.f.pose("창깸")]["길이"])
+
+    def resting(self, now: float) -> str:
+        """창 위에서 쉬는 한 틱 → "" 그대로 · "내려옴" 제 발로 · "떨어짐" 앉은 데가 안 보인다."""
+        b, n = self.b, self.nap
+        if now >= n["볼 때"]:
+            n["볼 때"] = now + SEEN_EVERY
+            n["가림"] = n["가림"] + 1 if wins.covered(b._perch["hwnd"], b._carry.at[0], b._perch["rect"][1] + 6) else 0
+            if n["가림"] >= SEEN_MISS:
+                return "떨어짐"
+        if not n["갈"] and (b._mood == "오류" != n["기분"] or now < self.freed_till and self._here(now)):       # 알릴 것이 생겼다: 바로 가서 보인다
+            if not self.asleep:
+                return "내려옴"
+            self._wake_out(True)
+        n["기분"] = b._mood
+        if now < n["다음"]:
+            return ""
+        stage, long = n["때"], lambda name: self.f.poses[self.f.pose("창" + name)]["길이"]
+        if stage == "기지개" or stage == "깸" and n["갈"]:
+            return "내려옴"
+        if now >= n["끝"]:
+            self._lie("기지개", long("기지개"))
+        elif stage in ("앉음", "깸"):
+            self._lie("엎드림", min(NAP_SEC, n["끝"] - now))
+        elif stage == "엎드림":
+            self._lie("졸음", long("졸음"))
+        else:
+            self._lie("잠", n["끝"] - now)
+        return ""
+
+    def startle(self) -> None:
+        """자다가 떨어진다: 놀라 버둥댄다."""
+        p = self.pup
+        p.mien = "놀람", 0.6
+        p.kick({"귀": -320})
+        if p.fall is not None:
+            p.fall["버둥"] = 1.0
+
     def poked_out(self) -> bool:
         """창 위에 앉은 채 눌렸다. 받아 줄 그림이 있으면 참 (없으면 내려온다)."""
+        if self.asleep:
+            self._wake_out(False)
+            return True
         ox, oy = self.b._grab_off
         self.place = self.place_at(-ox, oy, self.b._k)
         return self.flash("앉아서누름", 0.0)
@@ -1019,6 +1089,10 @@ class Hands:
         b = self.b
         if self.off() or not b.frames:
             return False
+        if self.nap is not None:
+            if b.mode == "앉음":
+                return False
+            self.nap, self.pup.chin = None, False
         if self.flash_end:
             if now < self.flash_end:
                 return False

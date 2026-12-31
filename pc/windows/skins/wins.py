@@ -156,6 +156,31 @@ def rect_of(hwnd):
         return None
 
 
+def covered(hwnd, sx: float, sy: float) -> bool:
+    """그 창의 (sx, sy) 가 안 보이나: 앞에 다른 창이 덮었거나 다른 바탕 화면에 있다. 못 재면 거짓."""
+    u = _user32()
+    if u is None:
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        if _cloaked(hwnd):
+            return True
+        u.GetWindow.restype, u.GetWindow.argtypes = wintypes.HWND, [wintypes.HWND, wintypes.UINT]
+        me, over = os.getpid(), u.GetWindow(hwnd, 3)        # GW_HWNDPREV: 바로 앞 창
+        for _ in range(400):
+            if not over:
+                return False
+            r = _rect(u, over)
+            if r and r[0] <= sx < r[2] and r[1] <= sy < r[3] and r[2] - r[0] >= 80 and r[3] - r[1] >= 40 and _usable(u, over, me):
+                return True
+            over = u.GetWindow(over, 3)
+    except Exception:  # noqa: BLE001
+        pass
+    return False
+
+
 def screen_box(widget) -> tuple[float, float, float, float]:
     """가상 화면 네모 (left, top, right, bottom)."""
     u = _user32()

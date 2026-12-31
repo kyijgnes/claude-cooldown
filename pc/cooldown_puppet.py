@@ -227,6 +227,12 @@ class Model:
         if "발" in got:
             self.sheets["발"] = Sheet(got["발"], folder,
                                      [f"발{i}" for i in range(1 + max((int(p[3]) for c in self.cells for p in c["발"]), default=0))])
+        self.chin = ()          # 엎드려 턱을 괸 앞발. 든 앞발(매달린 몸의 마지막 발) 칸을 턱 밑에 놓는다
+        hung = next((c["발"] for c in self.cells if c["잡는 점"] and c.get("발")), None)
+        flat = next((c for c in self.cells if re.fullmatch(PRONE + r"[+-]?\d+", c["이름"])), None)
+        if hung and flat and not flat.get("발"):
+            x, r = flat["얼굴"][4], flat["머리"][2]
+            self.chin = (x - r * 0.36, -r * 0.33, 10.0, hung[-1][3]), (x + r * 0.24, -r * 0.33, -10.0, hung[-1][3])
         self.tail_seg = _need(got["꼬리"].get("마디", ()), len(got["꼬리"].get("마디", ())))     # 비었으면 바닥을 안 피한다
         if len(self.tail_seg) > 12:
             raise ValueError("마디")
@@ -375,6 +381,23 @@ def clean_poses(got) -> dict:
 OWN = {
     "엎어짐": {"몸": PRONE, "길이": 9, "줄": [[0, {"얼굴": "질끈", "눌림": 1.6, "귀": 14, "꼬리각": 160, "굽이": -8, "끝": 0}],
                                          [0.5, {"얼굴": "어질", "눌림": [1.0, 0.4, 0.9, 0], "귀": 10, "꼬리각": 175, "굽이": -10, "끝": [0, 10, 0.9, 0]}]]},
+    # 창 위: 턱을 괴고 엎드렸다가 하품하고 잔다. 꼬리는 창 가장자리로 늘어뜨린다
+    "창엎드림": {"몸": PRONE, "길이": 16, "되풀이": True, "줄": [
+        [t, {"얼굴": face, "시선": look, "눌림": [0.5, 0.2, 3.2, 0], "귀": ear, "꼬리각": 262, "굽이": 0, "끝": [-14, 15, 3.2, 0]}]
+        for t, face, look, ear in ((0, "보통", [0, 1], 0), (3.8, "보통", [1, 0], -6), (7.4, "반감음", [0, 1], 6), (10.4, "보통", [-1, 0], 0),
+                                   (12.8, "보통", [0, 1], 0))]},
+    "창졸음": {"몸": PRONE, "길이": 6.4, "줄": [
+        [t, {"얼굴": face, "눌림": down, "말랑": soft, "귀": ear, "꼬리각": 264, "굽이": 0, "끝": -20}]
+        for t, face, down, soft, ear in ((0, "반감음", 0.6, 0, 4), (1.2, "감음", 0.9, 0, 8), (1.9, "반감음", 0.5, 0, 0), (2.8, "헉", -1.0, -0.06, 18),
+                                         (4.2, "감음", 0.9, 0.03, 8), (5.0, "반감음", 0.8, 0, 6), (5.5, "감음", 1.0, 0, 8))]},
+    "창잠": {"몸": PRONE, "길이": 4.0, "되풀이": True, "줄": [[0, {"얼굴": "감음", "눌림": [0.7, 0.6, 4.0, 0], "말랑": [0.02, 0.02, 4.0, 0], "귀": 8,
+                                                           "꼬리각": 264, "굽이": 0, "끝": -20}]]},
+    "창깸": {"몸": PRONE, "길이": 1.7, "줄": [
+        [t, {"얼굴": face, "눌림": down, "귀": ear, "꼬리각": 262, "굽이": 0, "끝": -10}]
+        for t, face, down, ear in ((0, "반감음", 0.2, [0, 16, 0.16, 0]), (0.6, "감음", 0.8, 4), (1.0, "반감음", 0.4, 0), (1.4, "보통", 0.3, 0))]},
+    "창기지개": {"몸": PRONE, "길이": 2.0, "줄": [
+        [t, {"얼굴": face, "눌림": down, "말랑": soft, "귀": ear, "꼬리각": tail, "굽이": 0, "끝": 0}]
+        for t, face, down, soft, ear, tail in ((0, "반감음", 0.4, 0, 0, 262), (0.4, "감음", 1.6, 0.1, 14, 170), (1.2, "감음", -1.4, -0.1, -10, 130), (1.7, "보통", 0, 0, 0, 160))]},
     "일어남": {"몸": "앉음", "길이": 0.6, "줄": [[0, {"얼굴": "반감음", "눌림": 1.2, "귀": 8}], [0.3, {"얼굴": "더못마땅", "눌림": 0.2}]]},
 }
 
@@ -421,6 +444,7 @@ class Puppet:
         self.mien = ("", 0.0)   # 잠깐 짓는 얼굴과 남은 초
         self.fall = None        # 공중에서 도는 몸 (`launch`)
         self.due = 0.6          # 바닥에 닿을 때까지 남은 초
+        self.chin = False       # 엎드려 앞발에 턱을 괴었나
         self.plop = 0.0         # 털썩 주저앉아 있는 남은 초
         self.slip = (0.0, 0.0)  # 자세가 바뀌며 어긋난 자리 (앞, 아래 무대 px). 금세 사라진다
         self.smooth = False     # 바 밖인가: 자세가 바뀌어도 몸의 자리와 각을 잇는다
@@ -1049,6 +1073,7 @@ class Puppet:
         else:
             tail = [("꼬리", j * len(m.bends) + i, mul(mul(b, move(*c["엉덩이"])), turn(spin)))]
         front, f = c["꼬리앞"], b
+        paws = m.chin if self.chin and self.fall is None and self.pose["몸"] == PRONE else c.get("발", ())
         if not self.hangs and self.ball is None:    # 얼굴은 안 늘어난다: 늘인 배율을 머리 가운데에서 되돌린다
             (wide, tall), (x, y, _) = self._squeeze(c), c["머리"]
             if wide != 1 or tall != 1:
@@ -1056,7 +1081,7 @@ class Puppet:
         return [*(() if front else tail),
                 ("몸", self.cell_i(), b),
                 *(("귀", self.cell_i() * 2 + k, mul(mul(b, move(*p)), turn(self.ears[k].v))) for k, p in enumerate(c.get("귀", ()))),
-                *(("발", int(p[3]), mul(mul(b, move(p[0], p[1])), turn(self.paws[k].v - p[2]))) for k, p in enumerate(c.get("발", ()))),
+                *(("발", int(p[3]), mul(mul(b, move(p[0], p[1])), turn(self.paws[k].v - p[2]))) for k, p in enumerate(paws)),
                 *(tail if front else ()),
                 *(() if c["얼굴없음"] else [("얼굴", m.faces.get(self.face, 0), mul(mul(f, c["얼굴"]), m.face_inv))])]
 
