@@ -134,6 +134,7 @@ class Hands:
         self.last = buddy.now()
         self.over = []              # 커서가 요즘 지나온 자리 (때, 자리)
         self.round, self.round_at = 0.0, -99.0      # 커서가 맴돈 각
+        self.far = None                 # 매달린 몸이 닿는 가장 먼 자리 (`room`)
         self.low_at = (-99.0, None)     # (물은 때, 화면 아래 끝)
         self.bent = (None, None)        # 마지막으로 기울여 만든 그림 (key, (그림, dx, dy))
         self.pulled = self.chain_end = -99.0
@@ -165,6 +166,17 @@ class Hands:
     def scale(self, k: float = 1.0) -> float:
         """무대 px → 화면 px."""
         return self.b.height * k / (self.f.base or self.f.model.tall)
+
+    def room(self) -> tuple[int, int, int]:
+        """떠 있는 창에 있어야 할 자리: 발에서 옆 · 위 · 아래로 몇 px. 꼬리를 잡혀 거꾸로 매달리면 몸이 발 아래로 내려간다."""
+        k = self.b.drag_k()
+        if self.pup is None:
+            return 0, 0, 0
+        if not self.f.model.ready:      # 막 켜서 아직 못 잰다: 넉넉히
+            return (math.ceil(self.b.height * k * 1.6),) * 3
+        if self.far is None:
+            self.far = self.f.model.reach(self.f.poses.values(), self._cells()[1])
+        return tuple(math.ceil(v * self.scale(k)) + 2 for v in self.far)
 
     def _cells(self) -> tuple[float, float]:
         """미리 줄여 둘 칸의 배율: 바 안 · 들었을 때."""

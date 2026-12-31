@@ -1121,6 +1121,9 @@ class Buddy:
                 w, h, low = w + 2 * MARGIN, h + 2 * MARGIN, low + MARGIN
             if pulled:                      # 끝까지 늘어나 옆으로 누운 몸까지
                 w, h = max(w, self.height * 5), max(h, self.height * 3 + low)
+            if self.fine is not None:
+                half, up, down = self.fine.room()
+                w, h, low = max(w, 2 * half), max(h - low, up) + max(low, down), max(low, down)
             self._carry = carry.Carry(self.c, w, h, (w / 2, h - low))
             self._carry.on_grip(self._pad_down, self._pad_move, self._pad_up)
             self._k = 1.0

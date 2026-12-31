@@ -39,6 +39,7 @@ MORE = ("귀", "발")         # 없어도 되는 층
 SPRINGS = {"쏠림": (-4.4, 4.4), "눌림": (-2.2, 3.2), "흔들": (-58.0, 58.0), "휨": (-2.0, 2.0), "늘임": (0.8, 1.2),
            "꼬리각": (-180.0, 540.0), "굽이": (-36.0, 36.0), "끝": (-28.0, 28.0),
            "뜀": (0.0, 400.0), "옆": (-200.0, 200.0), "돌림": (-720.0, 720.0), "말랑": (-0.2, 0.24), "귀": (-38.0, 38.0)}
+TALL_MAX = 1.14            # 들린 몸이 늘어나는 끝
 PAW_MAX = 70.0              # 매달린 발이 도는 끝
 REST = {"늘임": 1.0, "꼬리각": 200.0, "굽이": -21.0, "끝": -21.0}
 SWISH = {"꼬리각": (200.0, 5.0, math.tau / 1.5, 0.0), "굽이": (-21.0, 5.0, math.tau / 1.5, 1 / 1.5), "끝": (-21.0, 9.0, math.tau / 1.5, 2 / 1.5)}
@@ -251,6 +252,29 @@ class Model:
                 s.cells(z)
             s.opened = None
         self.ready = True
+
+    def reach(self, poses, s: float) -> tuple[float, float, float]:
+        """`poses` 를 어느 쪽으로 돌리고 늘여도 다 들어가는 자리 (발에서 옆 · 위 · 아래로, 무대 px).
+        매달린 자세는 「잡는 점」을 축으로 돈다. `s` 는 미리 줄여 둔 칸의 배율."""
+        def far(part, i, x, y):     # 칸의 원점을 축에서 (x, y) 에 두었을 때 가장 먼 모서리
+            sh = self.sheets[part]
+            im, l, t = sh.cells(s)[i]
+            return max(math.hypot(x + (l + a) / s - sh.ox, y + (t + b) / s - sh.oy) for a in (0, im.width) for b in (0, im.height))
+        tail = max(far("꼬리", i, 0, 0) for i in range(len(self.bends) * len(self.tips)))
+        half = up = down = 0.0
+        for body, g in {(p["몸"], p.get("잡는 점") or self.grip(p["몸"])) for p in poses}:
+            got = self.bodies.get(body)
+            if g is None or got is None:
+                continue
+            r = 0.0
+            for i in (*got["값"].values(), *got["차례"]):
+                c = self.cells[i]
+                r = max(r, far("몸", i, -g[0], -g[1]), math.hypot(c["엉덩이"][0] - g[0], c["엉덩이"][1] - g[1]) + tail,
+                        *(math.hypot(x - g[0], y - g[1]) + far("귀", i * 2 + k, 0, 0) for k, (x, y) in enumerate(c.get("귀", ()))),
+                        *(math.hypot(p[0] - g[0], p[1] - g[1]) + far("발", int(p[3]), 0, 0) for p in c.get("발", ())))
+            r *= TALL_MAX * 1.08
+            half, up, down = max(half, r + abs(g[0])), max(up, r - g[1]), max(down, r + g[1])
+        return half, up, down
 
     def grip(self, body: str):
         got = self.bodies.get(body)
@@ -661,7 +685,7 @@ class Puppet:
         else:
             v["휨"].to(want("휨", 0.0), 12, 0.8)
         v["늘임"].to(want("늘임", long), 13, 0.3 if self.held else 0.5)
-        v["늘임"].v = clamp(v["늘임"].v, 0.9, 1.14)
+        v["늘임"].v = clamp(v["늘임"].v, 0.9, TALL_MAX)
         v["쏠림"].to(want("쏠림", 0.0), 9, 0.32)
         v["눌림"].to(want("눌림", 0.0), 17, 0.34)
         self._hold("쏠림")
