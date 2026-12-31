@@ -110,7 +110,6 @@ def test_builder_keeps_only_what_widget_reads(tmp_path, packs):  # noqa: F811
     assert os.listdir(os.path.join(out, BASE, "세부")) == ["ㄱ.png"]
 
 
-@pytest.mark.skipif(not os.path.isdir(os.path.join(REAL, BASE)), reason="기본 캐릭터 자료가 없음")
 @pytest.mark.parametrize("key", KEYS)
 def test_real_data(tkroot, packs, monkeypatch, key):  # noqa: F811
     """실제로 실리는 자료: 그림이 다 있고 인형이 켜지고 다섯 디자인에서 선다."""

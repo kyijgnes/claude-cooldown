@@ -24,6 +24,7 @@ onedir 은 exe 옆 `_internal\` 에서 그대로 돌아 임시 폴더가 없고,
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -36,7 +37,8 @@ import cooldown_env  # noqa: E402
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 WIN = os.path.join(ROOT, "windows")
-BUILTIN = os.path.join(ROOT, "builtin")  # 기본 캐릭터 그림 (builtin_pack.py 가 만든다. 저장소에는 없을 수 있다)
+BUILTIN = os.path.join(ROOT, "builtin")  # 기본 캐릭터 그림 (builtin_pack.py 가 만들어 저장소에 넣어 둔 것)
+TERMS = os.path.join(os.path.dirname(ROOT), "그림 이용 조건.md")  # 그 그림의 이용 조건. exe 옆에 같이 나간다
 ICON = os.path.join(WIN, "앱아이콘.ico")
 NAME = "클로드 쿨다운"
 # ★★ **PC 버전은 한 곳에서만 적는다: `pc/version.txt`.** 릴리스 태그(v0.11)와 이 exe·zip 이름이 그걸 따른다.
@@ -121,8 +123,7 @@ def build() -> int:
     ]
     for mod in HIDDEN:
         cmd += ["--hidden-import", mod]
-    if os.path.isdir(BUILTIN):
-        cmd += ["--add-data", BUILTIN + os.pathsep + "builtin"]
+    cmd += ["--add-data", BUILTIN + os.pathsep + "builtin"]
 
     print("빌드 중… (처음이면 1~2분 걸린다)")
     # ★ 환경을 걷어내고 부른다. 오염된 셸에서 빌드하면(다른 PyInstaller 앱이 물려준
@@ -141,7 +142,74 @@ def zip_dir(folder: str, out: str) -> None:
                 z.write(full, os.path.join(top, os.path.relpath(full, folder)))
 
 
+def _names(got):
+    """json 안의 글자 전부 (이름표까지)."""
+    if isinstance(got, dict):
+        for k, v in got.items():
+            yield k
+            yield from _names(v)
+    elif isinstance(got, list):
+        for v in got:
+            yield from _names(v)
+    elif isinstance(got, str):
+        yield got
+
+
+def data_wrong() -> list[str]:
+    """기본 캐릭터 자료와 이용 조건에서 빠지거나 깨진 것. 하나라도 있으면 짓지 않는다
+    (그대로 내보내면 팩이 없는 사람에게 클로디가 선다)."""
+    import cooldown_fine
+    import cooldown_pack as pack
+    from PIL import Image
+
+    root = BUILTIN
+    bad = [] if os.path.isfile(TERMS) and os.path.getsize(TERMS) else [os.path.basename(TERMS)]
+    home = os.path.join(root, pack.DEFAULT)
+    if not os.path.isdir(home):
+        return bad + [home]
+    bad += [f"{m} 그림" for m in pack.MOTIONS if not pack.own(pack.DEFAULT, m, root)]
+    for base, _dirs, names in os.walk(home):
+        for name in names:
+            path = os.path.join(base, name)
+            try:
+                if name.endswith(".json"):
+                    with open(path, encoding="utf-8-sig") as f:
+                        got = json.load(f)
+                    # 적힌 그림이 옆에 다 있나
+                    bad += [os.path.relpath(os.path.join(base, n), root) for n in set(_names(got))
+                            if n.lower().endswith(pack.EXTS) and n not in names]
+                else:
+                    with Image.open(path) as im:
+                        im.load()
+            except (OSError, ValueError):
+                bad.append(os.path.relpath(path, root))
+    try:
+        fine = cooldown_fine.load(pack.DEFAULT, root)
+    except Exception:  # noqa: BLE001  깨진 자료는 무엇이든 '못 씀' 이다
+        fine = None
+    if fine is None or fine.model is None:
+        bad.append(f"{pack.DETAIL} 모델")
+    return bad
+
+
+def zip_lacks(path: str) -> list[str]:
+    """다 만든 zip 에 안 실린 자료 (크기까지 같아야 실린 것)."""
+    with zipfile.ZipFile(path) as z:
+        got = {i.filename.split("/", 1)[-1]: i.file_size for i in z.infolist()}
+    want = {os.path.basename(TERMS): TERMS}
+    for base, _dirs, names in os.walk(BUILTIN):
+        for name in names:
+            full = os.path.join(base, name)
+            want["_internal/builtin/" + os.path.relpath(full, BUILTIN).replace(os.sep, "/")] = full
+    return [k for k, full in want.items() if got.get(k) != os.path.getsize(full)]
+
+
 def main() -> int:
+    bad = data_wrong()
+    if bad:
+        print("빌드 안 함: 기본 캐릭터 자료나 이용 조건이 모자람: " + ", ".join(bad))
+        print("  pc/builtin 은 builtin_pack.py 로 만들고, 이용 조건은 저장소 맨 위에 둔다.")
+        return 1
     make_icon()
     code = build()
     if code != 0:
@@ -170,6 +238,7 @@ def main() -> int:
     # 새 버전 알림이 내 버전을 여기서 읽는다(`cooldown_newver.current`)
     with open(os.path.join(final, "version.txt"), "w", encoding="utf-8") as f:
         f.write(ver)
+    shutil.copyfile(TERMS, os.path.join(final, os.path.basename(TERMS)))
     exe = os.path.join(final, f"{NAME}.exe")
     total = sum(
         os.path.getsize(os.path.join(b, f)) for b, _d, fs in os.walk(final) for f in fs
@@ -180,8 +249,11 @@ def main() -> int:
     named = os.path.join(ROOT, "dist", f"claude-cooldown-v{ver}.zip")
     zip_dir(final, named)
     print(f"릴리스용: {named}  ({os.path.getsize(named) / 1024 / 1024:.1f} MB)")
-    if not os.path.isdir(BUILTIN):
-        print("★ 기본 캐릭터 자료(pc/builtin) 없이 지었다: 팩이 없는 사람에게 클로디가 선다. builtin_pack.py 로 만들고 다시 지을 것.")
+    lacks = zip_lacks(named)
+    if lacks:
+        os.remove(named)
+        print("빌드 실패: zip 에 안 실린 것: " + ", ".join(lacks))
+        return 1
     print("받는 사람은 zip 을 풀고 안의 exe 를 더블클릭한다. 파이썬은 필요 없다.")
     print("★ 새 exe 를 한 번 띄워야 자동 실행 바로가기가 이 폴더로 옮겨 앉는다.")
     shutil.rmtree(os.path.join(ROOT, "build"), ignore_errors=True)
