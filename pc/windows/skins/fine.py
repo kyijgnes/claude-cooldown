@@ -39,6 +39,7 @@ POP_SEC, POP = 0.14, 0.09       # 바뀌는 순간 눌리는 시간 · 몫
 GRIP_SEC = 0.18                 # 잡은 자리에서 그림의 「잡는 점」으로 손이 옮겨 가는 시간
 SHOVE_HZ, SHOVE_DAMP = 4.5, 0.30
 SHOVE_PX, SHOVE_TILT = 2.5, 5.0     # 눌렸을 때 밀리는 px · 기우는 도
+GRAVITY, SLOW = {False: 2600.0, True: 1800.0}, 0.72      # 던져짐 · 앉은 창에서 내려옴 (px/초²), 던져져 나는 동안의 시간 흐름. `buddy` 와 같은 값
 MARGIN = 40                     # 떠 있는 창 둘레의 여유: 기울고 늘어난 몸이 안 잘리게
 STOP_FAST, STOP_SLOW, STOP_SPAN = 900.0, 90.0, 0.22     # 급멈춤: 이 빠르기로 오다 이 안에 이만큼으로
 TURN_FAST, TURN_ALONE = 500.0, 0.8                      # 홱: 이 빠르기로 방향을 바꿈 · 앞 바꿈과 이만큼 떨어져야
@@ -213,6 +214,9 @@ class Hands:
         t = b._toss
         air = (t["vx"] * sign, t["vy"]) if t is not None else None
         floor = self._floor(now, s) if out else None
+        p.smooth = out
+        if t is not None:
+            p.due = self._due(t)
         for i, _ in enumerate(steps):
             hand = self.hand
             if hand is not None:        # 두 틱을 한꺼번에 셈할 때 손이 순간 이동하지 않게
@@ -862,11 +866,50 @@ class Hands:
         t = self.b._toss
         t["hits"] = t.get("hits", 0) + 1
         if self.pup is not None:        # 벽에서는 튕겨 나온 쪽으로 휘고 바닥에서는 눌린다
+            self.pup.air, self.pup.due = (t["vx"] * self.sign(), t["vy"]), self._due(t)
             if when == "바닥튕김":
-                self.pup.v["눌림"].s += max(4.0, min(34.0, abs(t["vy"]) * 0.03))
+                self.pup.hit_floor(abs(t["vy"]) / 0.5)
             else:
-                self.pup.v["흔들"].s += max(-400.0, min(400.0, t["vx"] * self.sign() * 0.5))
+                self.pup.hit_wall(t["vx"] * self.sign())
         self.flash(when, 0.0)
+
+    @staticmethod
+    def _due(t: dict) -> float:
+        """지금 빠르기로 바닥에 닿을 때까지의 초."""
+        g, slow = GRAVITY[t["drop"]], 1.0 if t["flail"] or t["drop"] else SLOW
+        return (-t["vy"] + math.sqrt(t["vy"] ** 2 + 2 * g * max(0.0, t["floor"] - t["y"]))) / g / slow
+
+    def launch(self) -> None:
+        """던져지거나 떨어지기 시작했다 (`_toss` 를 막 만들었다). 몸이 지금 자리와 각에서 이어져 난다."""
+        b, p, t = self.b, self.pup, self.b._toss
+        p.due = self._due(t)
+        p.launch(t["vx"] * self.sign(), t["vy"], t["flail"])
+        s = self.scale(b._k)        # 어긋난 만큼은 나는 자리를 옮겨 메운다 (바닥 밑으로 가는 것은 몸이 메운다)
+        dx, dy = p.slip[0] * self.sign() * s, min(p.slip[1] * s, max(0.0, t["floor"] - t["y"]))
+        t["x"], t["y"] = t["x"] + dx, t["y"] + dy
+        p.slip = p.slip[0] - dx * self.sign() / s, p.slip[1] - dy / s
+        b._carry.move(t["x"], t["y"])
+
+    @property
+    def tumbles(self) -> bool:
+        """날 때 몸이 도는 인형인가."""
+        return self.pup is not None and self.f.model.ready and self.bare() and "날아감" in self.f.shots
+
+    def flop(self, motion: str, sec: float) -> bool:
+        """엎어져 있는다. 그 자세가 있으면 참."""
+        key = self.f.pose("엎어짐")
+        if not key or not self.tumbles:
+            return False
+        self.b._play_clip(motion, cf.clip_of(key), sec, busy=True, restart=True, once=True)
+        return True
+
+    def rise(self, motion: str) -> float:
+        """엎어졌다 일어난다. 걸리는 초."""
+        key = self.f.pose("일어남")
+        if not key:
+            return 0.0
+        self.once(motion, key)
+        return self.f.poses[key]["길이"]
 
     def poked_out(self) -> bool:
         """창 위에 앉은 채 눌렸다. 받아 줄 그림이 있으면 참 (없으면 내려온다)."""

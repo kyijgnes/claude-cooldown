@@ -231,6 +231,9 @@ class Fine:
         self.still = ""             # 늘어나거나 공인 동안의 자세 (몸은 셈이 고른다)
         if self.poses and model.sit:
             self.still = os.path.join(folder, DOLL, STILL)
+            for n, p in puppet.OWN.items():     # 엎드린 몸이 있으면 쓰는 자세. 팩에 같은 이름이 있으면 그것을 쓴다
+                if puppet.PRONE in model.bodies:
+                    self.poses.setdefault(os.path.join(folder, DOLL, n), puppet.clean_pose(p))
             self.poses[self.still] = {"몸": model.sit, "길이": 1.0, "되풀이": True, "툭": {}, "줄": [], "칸 ms": 80.0}
         self.base = conf.get("기준 높이")
         self.folder = folder

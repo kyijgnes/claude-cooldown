@@ -102,6 +102,7 @@ import cooldown_dino as dino
 import cooldown_fine
 import cooldown_pack as pack
 import cooldown_play
+import cooldown_puppet
 
 from . import carry, wins
 from .base import P, Annoy, ShakeMeter
@@ -169,6 +170,8 @@ SPIN_SEC = 1.2      # 휠 한 번에 도는 시간 (더 굴리면 늘어남)
 SPIN_WINDOW = 3.0
 SPIN_FAINT = 10     # SPIN_WINDOW 안에 이만큼 굴리면 어지러워 헤롱 (기절은 흔들기 3단계 전용)
 WATCH_NEAR = 90     # 커서가 이만큼(px) 안이면 쳐다본다
+HOP_LAST = 150.0    # 도는 인형은 이보다 느리게 닿을 때까지 튄다 (px/초)
+SPLAT_LIE = 0.8     # 세게 던져져 엎어져 있는 시간
 KAPOW_LIE = 1.3     # 꽈당: 내려앉아 누워 있는 시간 (그다음 일어나는 장면)
 RISE_HOLD = 0.15    # 다 일어난 뒤 잠깐 섰다가 돌아간다
 RUB_TURNS = 4       # 커서로 캐릭터 위를 좌우로 이만큼 오가면(쓰다듬기) 간지럼
@@ -1306,7 +1309,12 @@ class Buddy:
         self._toss = {"x": x, "y": y, "vx": vx, "vy": vy, "t": now + pause, "start": now,
                       "floor": floor, "box": box, "bounces": 0, "bar": bar, "flail": flail,
                       "drop": drop}
-        if vx:
+        doll = self.fine is not None and self.fine.tumbles
+        if doll:        # 도는 몸이라 던진 쪽으로 돌아서지 않고, 멈칫하지도 않는다
+            self._toss["t"] = now
+            self._toss["fast"] = 0.0 if drop else math.hypot(vx, vy)
+            self.fine.launch()
+        elif vx:
             self._face(1 if vx > 0 else -1)
         self._play("허우적" if flail else "날아감", 3600, busy=True, restart=True)
 
@@ -1321,6 +1329,7 @@ class Buddy:
             return True
         dt = min(0.06, max(0.0, now - t["t"])) * (1.0 if t["flail"] else TOSS_SLOW)
         t["t"] = now
+        doll = "fast" in t
         t["vy"] += GRAVITY * dt
         t["x"] += t["vx"] * dt
         t["y"] += t["vy"] * dt
@@ -1330,10 +1339,12 @@ class Buddy:
         # 벽·천장·바 끝에 부딪히면 튕기기만 한다. 그림은 날아감 그대로 (11-22: 꽈당으로 안 바꾼다)
         if t["x"] < left + half:
             t["x"], t["vx"] = left + half, abs(t["vx"]) * WALL_BOUNCE
-            self._face(1)
+            if not doll:
+                self._face(1)
         elif t["x"] > right - half:
             t["x"], t["vx"] = right - half, -abs(t["vx"]) * WALL_BOUNCE
-            self._face(-1)
+            if not doll:
+                self._face(-1)
         if t["y"] - self.height * k < top:
             t["y"], t["vy"] = top + self.height * k, abs(t["vy"]) * 0.5
         self._bar_end_hit(t, half)
@@ -1342,10 +1353,12 @@ class Buddy:
         settled = False
         if t["y"] >= t["floor"]:
             t["y"] = t["floor"]
-            if t["vy"] > 260 and not t["flail"]:  # 바닥에 튕긴다 (허우적대며 떨어진 건 그대로 내려앉는다)
+            if t["vy"] > (HOP_LAST if doll else 260) and not t["flail"]:  # 바닥에 튕긴다 (허우적대며 떨어진 건 그대로 내려앉는다)
                 t["vy"] = -t["vy"] * BOUNCE
                 t["vx"] *= 0.75
                 t["bounces"] += 1
+                if doll:        # 눌린 채 잠깐 붙어 있다가 뜬다
+                    t["t"] = now + min(0.1, 0.03 + abs(t["vy"]) * 0.00006)
                 if self.fine is not None:
                     self.fine.bounced("바닥튕김")
             else:
@@ -1356,6 +1369,10 @@ class Buddy:
             pass
         if settled and t["flail"]:  # 화면 위쪽에서 허우적대며 떨어졌다: 땅에서 꽈당
             self._kapow_land(now)
+        elif settled and doll and t["fast"] > cooldown_puppet.SPLAT and self.fine.flop("헉헉", 3600):      # 세게 던져졌다: 엎어졌다가 일어난다
+            self._toss = None
+            self.mode, self.target = "꽈당", None
+            self._kapow = {"rise_at": now + SPLAT_LIE}
         elif settled:  # 날아갔다 땅에 닿았다: 헉헉 숨 고르고 돌아간다
             self._pant(now)
         elif now - t["start"] > TOSS_MAX:
@@ -1408,6 +1425,10 @@ class Buddy:
         self._toss = None
         self.mode = "꽈당"
         self.target = None
+        if self.fine is not None and self.fine.flop("꽈당", 3600):
+            self.until = now + 3600
+            self._kapow = {"rise_at": now + KAPOW_LIE}
+            return
         if self.motion != "꽈당":
             self._play("꽈당", 3600, busy=True, restart=True)
         self.until = now + 3600
@@ -1424,6 +1445,9 @@ class Buddy:
             if now < k["rise_at"]:
                 return False
             k["rise_at"] = None  # 일어난다: 꽈당 그림 끝의 일어나는 장면 (없으면 곧 돌아간다)
+            if self.fine is not None and self.fine.tumbles:
+                self.until = now + (self.fine.rise(self.motion) or RISE_HOLD)
+                return True
             n = pack.rise_steps(self.clip) if self.clip is not None else 0
             if n and len(self.frames) > n:
                 self._rising = True

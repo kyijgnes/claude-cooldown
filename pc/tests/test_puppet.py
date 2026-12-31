@@ -219,7 +219,7 @@ def test_thrown_body_flies_and_lands(hand):
     assert pose(h) == "공중" and h.b.fine.pup.flying
     for _ in range(200):
         h.run(.04)
-        low = max(low, h.b.fine.pup.v["눌림"].v)
+        low = max(low, h.b.fine.pup.flat.v, h.b.fine.pup.v["눌림"].v)
     assert not h.b.fine.pup.flying and low > .5
 
 

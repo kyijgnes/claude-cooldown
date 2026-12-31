@@ -13,7 +13,7 @@ import fine_pack as fp  # noqa: E402
 
 CHAR = "인형족"
 WHITE, INK, TIP = fp.WHITE, fp.INK, fp.TIP
-SIT, WALK, HANG, LIFT, BACK = "앉음", "걷기", "매달림", "발듦", "등돌림"
+SIT, WALK, HANG, LIFT, BACK, PRONE = "앉음", "걷기", "매달림", "발듦", "등돌림", "엎드림"
 LONGS, FLATS = (1.3, 1.63, 1.95, 2.27), (0.67, 0.46)
 FACES = [f"보통_{x}_{y}" for y in (-1, 0, 1) for x in (-2, -1, 0, 1, 2)] + [
     "반감음", "감음", "못마땅", "못마땅_-2", "못마땅_2", "놀람", "어질", "흐뭇", "도는눈_0", "도는눈_1", "도는눈_2", "질끈", "헉", "아찔", "더못마땅", "화남"]
@@ -135,7 +135,7 @@ def acts():
         "기절": [{"들림": 1, "인형": "들림 어질"}, {"인형": "서서 어질"}],
         "사냥": [{"인형": "사냥"}], "눈싸움": [{"삐짐": 0, "인형": "눈싸움"}], "한도풀림": [{"인형": "한도풀림"}],
         "맴돎": [{"인형": "맴돎"}], "지나감": [{"인형": "지나감"}], "잠결": [{"인형": "잠결"}],
-        "날아감": [{"인형": "공중"}], "놓임": [{"인형": "내려놓음"}], "쳐다보기": [{"인형": "서기"}],
+        "날아감": [{"인형": "공중"}], "허우적": [{"인형": "공중"}], "놓임": [{"인형": "내려놓음"}], "쳐다보기": [{"인형": "서기"}],
         "눌림": [{"인형": "꾹"}],
         "간지럼": [{"삐짐": [3, 9], "결": "결대로", "인형": "달램"}, {"결": "결대로", "초": [0, 1.5], "인형": "참음"}, {"결": "결대로", "인형": "풀림"}, {"인형": "거꾸로"}]}
 
@@ -163,7 +163,8 @@ def model():
         + [cell(f"{HANG}{n:+d}", 0, hang=True) for n in range(-2, 3)] \
         + [cell(f"{LIFT}{n:+d}", n) for n in range(-1, 2)] \
         + [tall(f"긴몸+{i}", k) for i, k in enumerate(LONGS)] + [tall(f"납작+{i}", k) for i, k in enumerate(FLATS)] \
-        + [{**cell("공+0"), "중심": [4, -92]}, cell("공꼬리+0")] + [cell(f"{BACK}{n:+d}", n) for n in range(-1, 2)]
+        + [{**cell("공+0"), "중심": [4, -92]}, cell("공꼬리+0")] + [cell(f"{BACK}{n:+d}", n) for n in range(-1, 2)] \
+        + [cell(f"{PRONE}+0", low=True)]
     return {
         "서기높이": 340,
         "몸": {"파일": "몸.webp", "칸": [300, 700], "줄": 6, "원점": [150, 688], "칸들": cells},
@@ -179,8 +180,8 @@ def build(root, name=CHAR):
     os.makedirs(fine, exist_ok=True)
     sit = [body(n) for n in range(-1, 2)]
     sheet(os.path.join(fine, "몸.webp"), [on_floor(b) for b in [body(n) for n in range(-4, 5)] + [body(low=True)] * 4 + [body()] * 5 + sit
-                                         + [longer(k) for k in LONGS + FLATS] + [round_body(), ball_tail()] + sit], 300, 700, 6)
-    sheet(os.path.join(fine, "귀.webp"), [ear()] * 64, 50, 60, 8)
+                                         + [longer(k) for k in LONGS + FLATS] + [round_body(), ball_tail()] + sit + [body(low=True)]], 300, 700, 6)
+    sheet(os.path.join(fine, "귀.webp"), [ear()] * 72, 50, 60, 8)
     sheet(os.path.join(fine, "발.webp"), [paw()] * 2, 44, 50, 2)
     sheet(os.path.join(fine, "꼬리.webp"), [tail(b, t) for t in TIPS for b in BENDS], 280, 280, 5)
     sheet(os.path.join(fine, "얼굴.webp"), [face(n) for n in FACES], 120, 60, 6)

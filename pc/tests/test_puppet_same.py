@@ -64,7 +64,7 @@ def play(job, want):
 
 
 def _play(job, want):
-    """위젯의 셈에 같은 손길을 넣는다 → [(값, [꼬리, 몸, 귀, 발])]. 떨어지는 빠르기와 높이는 위젯이 따로 셈하므로 기준의 것을 쓴다."""
+    """위젯의 셈에 같은 손길을 넣는다 → [(값, [꼬리, 몸, 귀, 발])]. 매달린 높이는 위젯이 따로 셈하므로 기준의 것을 쓴다."""
     p, sign, rows = cp.Puppet(cp.Model(dp.model(), ""), 1), job["쪽"], []
     pulled = job.get("당김")
     p.pose, p.lull = {**p.pose, "몸": dp.HANG if "손" in job and not pulled else dp.SIT}, True
@@ -89,10 +89,8 @@ def _play(job, want):
                 p.pull_to((x - x0) * sign, y0 - y)
                 hand = None
         elif hand is None and "손" in job:
-            if now["때"] != "떨어짐":
-                break           # 닿은 틱부터는 위젯이 다른 차례로 내려앉는다
-            p.let_go()
-        p.tick(hand, sign, (now["낙하"][0] * sign, now["낙하"][1]) if now["때"] == "떨어짐" else None,
+            break               # 손을 떠나면 위젯의 몸은 돌며 난다 (`launch`)
+        p.tick(hand, sign, None,
                floor=job.get("바닥", 8000) - now["y"] + hung[1] if hung else None)
         gx, gy = p.grip or (0, 0)       # 만져보기는 쥔 손에서, 위젯은 발에서 잰다
         rows.append(([p.v[k].v for k in KEYS] + [p.shaken, p.sulk, p.v["말랑"].v] + [e.v for e in p.ears] + [f.v for f in p.paws[:4]]
@@ -107,7 +105,7 @@ def gaps(want):
     for name, job in jobs().items():
         worst = (0.0, "")
         got = play(job, want[name])
-        assert len(got) == job["틱"] or name.startswith("던짐") and len(got) > 25, (name, len(got))
+        assert len(got) == job["틱"] or name.startswith("던짐") and len(got) == len(job["손"]) - 1, (name, len(got))
         assert len(want[name]) == job["틱"]
         for i, (row, (vals, plan)) in enumerate(zip(want[name], got)):
             assert len(row["그림"]) == len(plan)

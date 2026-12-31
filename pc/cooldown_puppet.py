@@ -39,6 +39,12 @@ MORE = ("귀", "발")         # 없어도 되는 층
 SPRINGS = {"쏠림": (-4.4, 4.4), "눌림": (-2.2, 3.2), "흔들": (-58.0, 58.0), "휨": (-2.0, 2.0), "늘임": (0.8, 1.2),
            "꼬리각": (-180.0, 540.0), "굽이": (-36.0, 36.0), "끝": (-28.0, 28.0),
            "뜀": (0.0, 400.0), "옆": (-200.0, 200.0), "돌림": (-720.0, 720.0), "말랑": (-0.2, 0.24), "귀": (-38.0, 38.0)}
+PRONE, PRONE_AT = "엎드림", 75.0  # 엎드린 몸 · 매달린 몸을 이만큼(도) 앞으로 눕힌 것과 같다
+# 공중에서 도는 몸. 각은 몸 가운데를 축으로 머리가 앞으로 넘어가는 쪽이 +
+SPIN_AT = (1500.0, 2900.0)  # 이보다 빨리(px/초) 던지면 한 바퀴 · 두 바퀴
+SPIN_RATE = 720.0           # 도는 빠르기의 끝 (도/초). 닿을 때까지 이보다 빨라야 하면 덜 돈다
+SPLAT = 2000.0              # 이보다 빨리 던져졌으면 엎어진다
+SLIP_K = 0.8                # 자세가 바뀔 때 어긋난 자리가 틱마다 이만큼 남는다
 TALL_MAX = 1.14            # 들린 몸이 늘어나는 끝
 PAW_MAX = 70.0              # 매달린 발이 도는 끝
 REST = {"늘임": 1.0, "꼬리각": 200.0, "굽이": -21.0, "끝": -21.0}
@@ -95,6 +101,11 @@ def at(m, x, y):
 
 def clamp(v, a, b):
     return a if v < a else b if v > b else v
+
+
+def round_off(deg: float) -> float:
+    """같은 쪽을 보는 각을 -180~180 으로."""
+    return deg - 360.0 * math.floor((deg + 180.0) / 360.0)
 
 
 def near(rows, v) -> int:
@@ -360,6 +371,14 @@ def clean_poses(got) -> dict:
     return out
 
 
+# 팩에 없어도 엎드린 몸만 있으면 쓰는 자세
+OWN = {
+    "엎어짐": {"몸": PRONE, "길이": 9, "줄": [[0, {"얼굴": "질끈", "눌림": 1.6, "귀": 14, "꼬리각": 160, "굽이": -8, "끝": 0}],
+                                         [0.5, {"얼굴": "어질", "눌림": [1.0, 0.4, 0.9, 0], "귀": 10, "꼬리각": 175, "굽이": -10, "끝": [0, 10, 0.9, 0]}]]},
+    "일어남": {"몸": "앉음", "길이": 0.6, "줄": [[0, {"얼굴": "반감음", "눌림": 1.2, "귀": 8}], [0.3, {"얼굴": "더못마땅", "눌림": 0.2}]]},
+}
+
+
 # ---------------------------------------------------------------- 인형
 class Puppet:
     """상태와 셈. `tick` 이 40ms 하나, `plan` 이 그릴 목록이다."""
@@ -400,13 +419,21 @@ class Puppet:
         self.popped = False     # 너무 당겨 발이 떨어졌다
         self.ball = None        # 공 {"각", "빠르기", "초", "잠", "간", "풀림"}
         self.mien = ("", 0.0)   # 잠깐 짓는 얼굴과 남은 초
+        self.fall = None        # 공중에서 도는 몸 (`launch`)
+        self.due = 0.6          # 바닥에 닿을 때까지 남은 초
+        self.plop = 0.0         # 털썩 주저앉아 있는 남은 초
+        self.slip = (0.0, 0.0)  # 자세가 바뀌며 어긋난 자리 (앞, 아래 무대 px). 금세 사라진다
+        self.smooth = False     # 바 밖인가: 자세가 바뀌어도 몸의 자리와 각을 잇는다
         self.room = None        # 바 안에서 뒤·앞으로 갈 수 있는 무대 px. 그보다 멀리 뛰지 않는다
 
     # ---- 자세
     def begin(self, pose: dict) -> None:
         """자세를 처음부터. 용수철 값은 그대로라 앞 자세에서 이어진다."""
+        was = self.whole() if self.smooth and not self.held and self.fall is None else None
         self.pose, self.t, self.line, self.vals = pose, 0.0, 0, {}
         self.pull = self.ball = None
+        if was is not None:
+            self.join(*was)
         self.kick(pose["툭"])
         self.sulk = min(SULK_MAX, self.sulk + pose.get("삐짐더함", 0.0))
         self._lines()
@@ -443,10 +470,118 @@ class Puppet:
         """매달리는 점: 자세에 적은 것, 없으면 몸 칸의 것."""
         return self.pose.get("잡는 점") or self.m.grip(self.pose["몸"])
 
+    # ---- 공중에서 도는 몸
+    def _half(self) -> tuple[float, float]:
+        """몸 가운데 (앞, 바닥에서 위로 무대 px). 머리 꼭대기와 발의 한가운데다."""
+        x, y, r = self.cell()["머리"]
+        return x / 2, (r - y) / 2
+
+    def whole(self) -> tuple[float, float, float]:
+        """지금 몸 가운데의 자리 (앞, 아래) 와 기운 각."""
+        x, h = self._half()
+        if self.fall is not None:
+            return *at(self.frame(1), x, -h), self.fall["각"]
+        lean = self.v["돌림"].v + (self.v["흔들"].v if self.hangs else self.lean.v)
+        return *at(self.frame(1), x, -h), lean + (PRONE_AT if self.pose["몸"] == PRONE else 0.0)
+
+    def join(self, x: float, y: float, lean: float) -> None:
+        """새 자세가 앞 자세의 자리(`whole`)와 각에서 이어지게 한다."""
+        v = self.v
+        lean = round_off(lean - (PRONE_AT if self.pose["몸"] == PRONE else 0.0))
+        v["돌림"].v, self.slip = lean, (0.0, 0.0)
+        v["흔들"].v = self.lean.v = 0.0
+        a, b, _ = self.whole()
+        self.slip = x - a, y - b
+
+    def launch(self, vx: float, vy: float, prone: bool = False) -> None:
+        """손이나 자리를 떠나 난다. (앞쪽 vx, 아래 vy) px/초. `prone` 은 떨어져 엎어질 것."""
+        x, y, lean = self.whole()
+        v, fast = self.v, math.hypot(vx, vy)
+        speed = v["돌림"].s + (v["흔들"].s if self.hangs else self.lean.s)
+        for k in ("흔들", "돌림"):
+            v[k].v = v[k].s = 0.0
+        self.lean.v = self.lean.s = 0.0
+        way = -1 if vx < -150 else 1
+        n = 0 if prone else min(sum(fast > a for a in SPIN_AT), int(self.due * SPIN_RATE / 360 + 0.2))
+        self.held, self.hand, self.flying, self.air = False, None, True, (vx, vy)
+        self.fall = {"각": round_off(lean), "빠르기": clamp(speed, -500, 500), "끝": way * 360.0 * n if n else None, "버둥": 1.0 if prone else 0.35,
+                     "엎": (prone or fast > SPLAT) and PRONE in self.m.bodies, "튐": 0, "초": 0.0, "떨": prone, "가로": Spring(), "세로": Spring(),
+                     "길이": (Spring(), Spring())}
+        self.slip = (0.0, 0.0)
+        a, b, _ = self.whole()
+        self.slip = x - a, y - b
+
+    def _tumble(self) -> None:
+        """날아가는 쪽과 닿을 때까지 남은 시간에 맞춰 돈다: 갑자기 멈추거나 거꾸로 닿지 않는다."""
+        f, (vx, vy) = self.fall, self.air
+        f["초"] += DT
+        if f["끝"] is not None:
+            want = (f["끝"] - f["각"]) / max(self.due, 0.12)
+            f["빠르기"] += (clamp(want, -SPIN_RATE, SPIN_RATE) - f["빠르기"]) * 0.3
+        else:
+            lean = 58 * math.tanh(vx / 700) + (24 * (-1) ** f["튐"] * clamp(-vy / 300 + 0.4, 0, 1) if f["튐"] and abs(vx) < 250 else 0.0)         # 오를 때는 머리부터, 내려올 때는 발부터
+            goal = lean * (0.3 + 0.7 * clamp(-vy / 700, -1, 1))
+            goal += (16 if f["떨"] else 7) * math.sin(f["초"] * 9)
+            if f["엎"] and (f["튐"] or f["떨"]):
+                goal += (PRONE_AT - goal) * clamp(1.3 - self.due / 0.3, 0, 1)
+            f["빠르기"] += (81 * (goal - f["각"]) - 10 * f["빠르기"]) * DT
+        f["각"] += f["빠르기"] * DT
+        fast = math.hypot(vx, vy)
+        long, twice = clamp(fast * 0.00011, 0, 0.24), 2 * math.atan2(vy, vx)
+        for s, k in zip(f["길이"], (math.cos(twice), math.sin(twice))):
+            s.to(long * k, 15, 0.7)
+        for k in ("가로", "세로"):
+            f[k].to(0.0, 21, 0.28)
+            f[k].v = clamp(f[k].v, -0.42, 0.2)
+
+    def hit_floor(self, vy: float) -> None:
+        """바닥에 닿아 튄다. `vy` 는 닿은 빠르기."""
+        f = self.fall
+        if f is None:
+            return
+        f["튐"] += 1
+        f["각"], f["끝"] = round_off(f["각"]), None
+        f["빠르기"] = f["빠르기"] * 0.35 + clamp(self.air[0] * 0.12, -170, 170)
+        f["세로"].s -= clamp(vy * 0.0085, 2.5, 13)
+        self.kick({"귀": clamp(vy * 0.2, 40, 320), "말랑": 0.4})
+
+    def hit_wall(self, vx: float) -> None:
+        """벽에 닿아 튄다. `vx` 는 튕겨 나온 빠르기 (앞쪽 +)."""
+        f = self.fall
+        if f is None:
+            return
+        way = 1 if vx > 0 else -1
+        f["가로"].s -= clamp(abs(vx) * 0.011, 3, 13)
+        f["빠르기"] = way * clamp(abs(f["빠르기"]) * 0.6 + abs(vx) * 0.12, 60, 420)
+        if f["끝"] is not None or abs(vx) > SPIN_AT[0] / 2:
+            f["각"] = round_off(f["각"])
+            f["끝"] = 360.0 * way if self.due * SPIN_RATE * 0.8 > abs(360 * way - f["각"]) else 0.0
+
+    def _pressed(self) -> tuple[float, float, float]:
+        """화면 쪽으로 늘고 눌린 틀 (가로, 비낌, 세로)."""
+        f = self.fall
+        (a, b), x, y = (s.v for s in f["길이"]), f["가로"].v, f["세로"].v
+        return 1 + a + x - 0.5 * y, b, 1 - a + y - 0.5 * x
+
+    def _whirl(self, sign: int) -> tuple:
+        """도는 몸의 틀. 어느 쪽으로 누워도 몸의 맨 아래가 발 높이다."""
+        f, (x, h), v = self.fall, self._half(), self.v
+        wx, skew, wy = self._pressed()
+        r, a = h * 0.58, math.radians(f["각"])
+        low = (h - r) * abs(skew * math.sin(a) - wy * math.cos(a)) + r * math.hypot(skew, wy)
+        m = mul(grow(sign, 1), move(x + self.slip[0], self.slip[1] - low))
+        m = mul(mul(m, (wx, skew, skew, wy, 0.0, 0.0)), turn(f["각"]))
+        return mul(mul(m, grow(1 + v["말랑"].v, 1 - 0.45 * v["말랑"].v)), move(-x, h))
+
     # ---- 손과 공중
     def grab(self, x: float, y: float) -> None:
+        was, whirl = self.whole() if self.smooth else None, self.fall
         self.held, self.flying, self.hand, self.hv = True, False, (x, y), None
-        self.pull, self.ball, self.popped = None, None, False
+        self.pull, self.ball, self.popped, self.fall = None, None, False, None
+        if was is not None:
+            self.join(*was)
+            if whirl is not None:
+                self.v["돌림"].s = whirl["빠르기"] * 0.5
         self.shaken = self.front = 0.0
         self.v["늘임"].s += 1.6
         self.v["말랑"].s -= 1.2
@@ -513,7 +648,11 @@ class Puppet:
         else:
             self.long.to(1.0, 17, 0.2)
             self.lean.to(0.0, 15, 0.25)
-            self.flat.to(0.0, 22, 0.45)
+            if self.plop > 0:
+                self.plop -= DT
+                self.flat.to(0.62, 16, 0.6)
+            else:
+                self.flat.to(0.0, 22, 0.45)
         self.long.v, self.flat.v = clamp(self.long.v, 0.8, 2.34), clamp(self.flat.v, -0.12, 1)
 
     def _squeeze(self, c: dict) -> tuple[float, float]:
@@ -583,15 +722,26 @@ class Puppet:
         g["빠르기"], g["더"] = g["빠르기"] + g["더"], 0.0     # 이 틱의 손길은 다음 틱부터 구른다
 
     def land(self) -> None:
-        """공중에서 바닥에 닿았다."""
-        vx, vy = self.air
-        self.flying, self.air = False, (0.0, 0.0)
-        self.v["눌림"].s += clamp(vy * 0.016, 4, 34)
-        self.v["말랑"].s += clamp(vy * 0.0012, 0.3, 2.4)
-        self.v["쏠림"].s += clamp(vx * 0.03, -40, 40)
-        self.v["흔들"].v = self.v["흔들"].s = self.v["늘임"].s = 0.0
-        self.v["늘임"].v = 1.0
-        self.v["꼬리각"].s -= vy * 0.12
+        """바닥에 닿았다. 날다 닿았으면 도는 채로 내려앉는다: 각과 자리를 잇고, 철퍼덕 눌렸다 편다."""
+        vy, was, f, v = self.air[1], self.whole(), self.fall, self.v
+        self.fall, self.flying, self.air = None, False, (0.0, 0.0)
+        v["늘임"].v, v["늘임"].s = 1.0, 0.0
+        v["흔들"].v = v["흔들"].s = 0.0
+        if f is None:       # 손이 바닥에 내려놓았다
+            v["눌림"].s += clamp(vy * 0.016, 4, 34)
+            v["말랑"].s += clamp(vy * 0.0012, 0.3, 2.4)
+            v["꼬리각"].s -= vy * 0.12
+            return
+        self.join(*was)
+        v["돌림"].s = f["빠르기"] * 0.3
+        if self.pose["몸"] == PRONE:
+            v["눌림"].s += clamp(vy * 0.016, 10, 30)
+        else:
+            self.flat.s += clamp(vy * 0.012, 6, 15)
+            self.plop = 0.5
+        v["꼬리각"].s -= max(0.0, v["꼬리각"].v - 205) * 14
+        v["말랑"].s += clamp(vy * 0.0012, 0.3, 1.6)
+        self.kick({"귀": clamp(vy * 0.2, 40, 300)})
 
     # ---- 한 틱
     def tick(self, hand=None, sign: int = 1, air=None, went: float = 0.0, floor=None) -> None:
@@ -625,13 +775,19 @@ class Puppet:
             push = -0.05 * ax * sign
             self.front = was[0]
         elif air is not None:
-            self.flying, self.air = True, air
+            if self.fall is None:
+                self.launch(*air)
+            self.air = air
             fx, fy = air
-            long = 1 + clamp(abs(fy) * 0.00006, 0, 0.1)
-            tail = [270 - clamp(fx * 0.04, -60, 60), 0.0, 0.0] if fy < -200 else \
-                [200 - clamp(fx * 0.03, -40, 40) - clamp(fy * 0.03, 0, 70), -12.0, 10.0]
+            self._tumble()
+            back = math.degrees(math.atan2(fy, -fx)) if math.hypot(fx, fy) > 120 else 270.0
+            back = (back + self.fall["각"] + 5.0) % 360.0 - 5.0       # 가던 길 쪽으로 끌린다. 배 앞으로는 안 넘어온다
+            most = 285 if self.due > 0.2 else 205 + self.fall["각"]      # 닿기 앞에는 바닥에서 거둔다
+            tail = [clamp(back, 95, clamp(most, 110, 285)) + 10 * math.sin(self.clock * 13), clamp(self.fall["빠르기"] * 0.05, -24, 24), 16 * math.sin(self.clock * 13 - 1.2)]
         elif self.flying:
             self.land()
+        x, y = self.slip[0] * SLIP_K, self.slip[1] * SLIP_K
+        self.slip = (x, min(0.0, y) if self.low else y) if abs(x) + abs(y) > 0.3 else (0.0, 0.0)     # 바 안에서는 바닥 밑으로 안 내려간다
         if not self.held:
             self.shaken = max(0.0, self.shaken - 0.6 * DT)
             self.sulk = max(0.0, self.sulk - DT)
@@ -681,7 +837,7 @@ class Puppet:
             tail = [270 + v["흔들"].v * 0.35, 0.0, 0.0]
             v["휨"].to(clamp(want("휨", -v["흔들"].s * 0.011), -2, 2), 16, 0.7)
         elif self.flying:
-            v["휨"].to(clamp(want("휨", -self.air[0] * 0.002), -2, 2), 12, 0.7)
+            v["휨"].to(clamp(want("휨", -self.fall["빠르기"] * 0.004 + 1.3 * self.fall["버둥"] * math.sin(self.clock * 11)), -2, 2), 12, 0.7)
         else:
             v["휨"].to(want("휨", 0.0), 12, 0.8)
         v["늘임"].to(want("늘임", long), 13, 0.3 if self.held else 0.5)
@@ -696,7 +852,7 @@ class Puppet:
         aim, curl = want("꼬리각", tail[0]), want("굽이", tail[1])
         left = th = None
         if loose and ground and self.under is not None and self.m.tail_seg and not self.pose.get("잡는 점"):
-            left, th = self.under - 14, v["흔들"].v     # 바닥에 닿는 만큼만 끝이 기운 쪽으로 휜다
+            left, th = self.under - 14, self.fall["각"] if self.fall is not None else v["흔들"].v     # 바닥에 닿는 만큼만 끝이 기운 쪽으로 휜다
             way = -1 if v["꼬리각"].v - th <= 270 else 1
             for _ in range(12):
                 if self._tail_low(aim, curl, 0.0, th) <= left:
@@ -746,7 +902,12 @@ class Puppet:
             e.to(side * out - (v["흔들"].v * 0.12 if loose else 0.0), 17 if k else 14, 0.3)
             e.v = clamp(e.v, low, high)
         for k, f in enumerate(self.paws):
-            if loose:
+            if loose and self.fall is not None:     # 가던 길 쪽으로 끌리며 버둥댄다
+                fx, fy = self.air
+                drag = round_off(270 - math.degrees(math.atan2(fy, -fx)) - self.fall["각"]) if math.hypot(fx, fy) > 120 else 0.0
+                f.to(clamp(drag * 0.5, -42, 42) + 34 * self.fall["버둥"] * math.sin(self.clock * 19 + k * 2.1), 14, 0.4)
+                f.v = clamp(f.v, -PAW_MAX, PAW_MAX)
+            elif loose:
                 f.s += 0.3 * pull * DT * (1 + 0.12 * k)
                 f.to(-v["흔들"].v * 0.75, 8.5 + 1.4 * k, 0.18)
                 f.v = clamp(f.v, -PAW_MAX, PAW_MAX)
@@ -757,7 +918,7 @@ class Puppet:
     def calm(self) -> bool:
         """숨 쉬고 꼬리만 살랑이는 중인가 (틱마다 새로 그릴 것 없이)."""
         v = self.v
-        return not self.held and not self.flying and self.ball is None and not self.bent and self.lid < 0 and abs(v["쏠림"].s) < 1.5 and abs(v["눌림"].s) < 1.5 \
+        return not self.held and not self.flying and abs(self.slip[0]) + abs(self.slip[1]) < 0.5 and self.ball is None and not self.bent and self.lid < 0 and abs(v["쏠림"].s) < 1.5 and abs(v["눌림"].s) < 1.5 \
             and abs(v["꼬리각"].s) < 25 and abs(v["뜀"].s) < 20 and abs(v["옆"].s) < 20 and abs(v["돌림"].s) < 10 \
             and abs(v["말랑"].s) < 0.06 and all(abs(e.s) < 25 for e in self.ears)
 
@@ -842,8 +1003,15 @@ class Puppet:
     def frame(self, sign: int = 1) -> tuple:
         """몸 칸의 원점 px → 발에서 잰 무대 px."""
         c, v = self.cell(), self.v
+        if self.fall is not None:
+            return self._whirl(sign)
         if self.vals.get("뒤집기"):
             sign = -sign
+        if self.slip != (0.0, 0.0):
+            return mul(move(self.slip[0] * sign, self.slip[1]), self._frame(sign, c, v))
+        return self._frame(sign, c, v)
+
+    def _frame(self, sign: int, c: dict, v: dict) -> tuple:
         q = v["눌림"].v + c["눌림"]
         sx, sy = 1 + 0.035 * q, 1 - 0.075 * q
         sx, sy = sx * (1 + v["말랑"].v), sy * (1 - 0.45 * v["말랑"].v)
