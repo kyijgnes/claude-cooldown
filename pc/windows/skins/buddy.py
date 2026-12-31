@@ -1821,10 +1821,9 @@ class Buddy:
         return ((self.busy and self.motion in pack.INTERACT) or self._pending is not None or self.held
                 or self._hop_at is not None or self.fine is not None and self.fine.sulking)
 
-    def freed(self) -> None:
-        """한도 하나가 막 풀렸다 (세부 자료가 있는 캐릭터만, `base.feel`)."""
-        if not self.fine.freed():
-            self.celebrate()
+    def freed(self, left: float, shown) -> None:
+        """한도가 풀렸고 아직 안 보여 줬다 (세부 자료가 있는 캐릭터만, `base.feel`). `left` 초 안에 사람이 보면 `shown()`."""
+        self.fine.freed(left, shown)
 
     def celebrate(self) -> None:
         if self.mode or self._interacting():

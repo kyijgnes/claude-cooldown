@@ -65,7 +65,7 @@ HUNT_TURNS, HUNT_GAP, HUNT_REST = 4, 4.0, 3.0   # 잇달아 되돌린 수 · 다
 STARE_SEC, STARE_GAP, STARE_STILL = 2.0, 180.0, 1.5     # 얼굴 위에 가만히 둔 초 · 다시 할 때까지 · 이만큼(px)은 가만히 둔 것
 STARE_MET = 60.0                # 만진 지 이 안일 때만 (숫자를 보거나 읽느라 얼굴 위에 둔 커서에는 안 한다)
 CHASE_WAIT, CHASE_LATE = 0.5, 4.0   # 맴돌던 커서가 멈춘 뒤 제 꼬리를 쫓기까지 · 이보다 늦으면 만다
-FREED_KEEP = 600.0              # 한도가 풀렸는데 다른 일을 하는 중이면 이만큼 기다렸다 기뻐한다
+HERE_SEC, HERE_WAIT, HERE_EVERY = 60.0, 1.5, 0.5     # 입력이 이 안에 있었으면 사람이 있다 · 잇달아 이만큼 있어야 한도 풀림을 보여 준다 · 보는 틈
 IDLE = ("서기", "쳐다보기", "갸웃")
 AGAIN_SEC = 60.0                # 「번」(누름 말고): 이 안에 되풀이된 수
 FEEL = {"결대로": 0.25, "거꾸로": -0.3, "비빔": -0.05, "하트": 0.35, "먹기": 0.5, "어질": -0.2, "헤롱": -0.3,
@@ -146,6 +146,8 @@ class Hands:
         self.chase_at = None                # 커서를 보느라 맴돈 때. 멈추면 제 꼬리를 쫓는다
         self.game, self.game_end = (), 0.0  # 지금 하는 놀이의 자세들과 끝날 때
         self.freed_till = 0.0               # 한도가 풀려 기뻐하는 것을 이때까지 미뤄 둔다
+        self.freed_shown = None             # 보여 줬으면 부른다
+        self.here = [0.0, None]             # 사람이 있는지 다음에 볼 때 · 언제부터 있었나
         self.hour = lambda: time.localtime().tm_hour + time.localtime().tm_min / 60
 
     def _open_model(self) -> None:
@@ -622,22 +624,37 @@ class Hands:
         b.y = b.vy = 0.0
         return True
 
-    def freed(self) -> bool:
-        """한도가 풀렸다. 기뻐할 자세가 있으면 참 (지금 바쁘면 `FREED_KEEP` 안에 틈이 날 때)."""
-        if "한도풀림" not in self.f.shots or not self.bare():
-            return False
-        self.freed_till = self.b.now() + FREED_KEEP
-        return True
+    def freed(self, left: float, shown) -> None:
+        """한도가 풀렸다. `left` 초 안에 사람이 있고 틈이 날 때 한 번 기뻐한다."""
+        self.freed_till, self.freed_shown = self.b.now() + left, shown
+
+    def _here(self, now: float) -> bool:
+        """사람이 바를 볼 수 있나: 요즘 진짜 입력이 있었고, 잠금 화면도 전체 화면 창 뒤도 아니다."""
+        if now >= self.here[0]:
+            self.here[0] = now + HERE_EVERY
+            if self.b.fun is not None and self.b.fun.behind or not wins.at_desk(HERE_SEC):
+                self.here[1] = None
+            elif self.here[1] is None:
+                self.here[1] = now
+        return self.here[1] is not None and now - self.here[1] >= HERE_WAIT
 
     def _joy(self, now: float) -> bool:
         b = self.b
         if now >= self.freed_till:
             self.freed_till = 0.0
-        elif not b.mode and b._mood not in ("잠", "오류") and b._carry is None and not b._interacting() and b.motion != "잠" \
-                and now >= self.flash_end and not self.playing and self.f.model.ready and self.bare():
-            self.freed_till = 0.0
-            return self.play("한도풀림")
-        return False
+            return False
+        here = self._here(now)
+        if not here or b.mode or b._mood in ("잠", "오류") or b._carry is not None or b._interacting() or b.motion == "잠" \
+                or now < self.flash_end or self.playing or self.pup is not None and not self.f.model.ready:
+            return False
+        if b.busy and b.motion in ("점프", "인사", "깸") and now < b.until:    # 돌아온 사람을 반기는 중: 마친 뒤에 잇는다
+            return False
+        self.freed_till = 0.0
+        self.freed_shown()
+        if "한도풀림" in self.f.shots and self.bare() and self.play("한도풀림"):
+            return True
+        b.celebrate()       # 그 자세가 없거나 차림이 있다
+        return True
 
     # ------------------------------------------------ 늘이기
     def can_pull(self) -> bool:

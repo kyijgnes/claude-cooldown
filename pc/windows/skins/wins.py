@@ -20,6 +20,37 @@ SIDE_IN = 12     # 창 양 끝에서 이만큼 안쪽이어야 앉는다
 SKIP_CLASS = {"Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Progman", "WorkerW"}
 
 
+def locked() -> bool:
+    """윈도우가 잠겨 있나 (잠금 화면 · 비밀번호 칸). 못 재면 거짓."""
+    if sys.platform != "win32":
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        w = ctypes.WinDLL("wtsapi32")
+        w.WTSQuerySessionInformationW.argtypes = (wintypes.HANDLE, wintypes.DWORD, ctypes.c_int,
+                                                  ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(wintypes.DWORD))
+        w.WTSFreeMemory.argtypes = (ctypes.c_void_p,)
+        buf, size = ctypes.c_void_p(), wintypes.DWORD()
+        if not w.WTSQuerySessionInformationW(None, 0xFFFFFFFF, 25, ctypes.byref(buf), ctypes.byref(size)):  # WTSSessionInfoEx
+            return False
+        try:    # 단계(1) · 맞춤 · 세션 번호 · 연결 상태 · 잠김(0 잠김, 1 풀림)
+            v = ctypes.cast(buf, ctypes.POINTER(wintypes.DWORD))
+            return size.value >= 20 and v[0] == 1 and v[4] == 0
+        finally:
+            w.WTSFreeMemory(buf)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def at_desk(within: float) -> bool:
+    """사람이 화면 앞에 있나: `within` 초 안에 진짜 입력이 있었고 잠겨 있지 않다."""
+    from .base import idle_seconds
+
+    return idle_seconds() < within and not locked()
+
+
 def _user32():
     if sys.platform != "win32":
         return None

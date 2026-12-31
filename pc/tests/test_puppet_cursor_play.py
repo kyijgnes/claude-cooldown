@@ -16,10 +16,20 @@ from test_puppet_play import cell  # noqa: E402
 
 import cooldown_pack as pack  # noqa: E402
 from cooldown_core import Limit, Usage  # noqa: E402
-from skins import base  # noqa: E402
+from skins import base, wins  # noqa: E402
 
 FACE = {"기본": [["얼굴", [-70, -230, 90, -150]], ["머리", [-70, -330, 90, -230]], ["배", [-70, -150, 80, 20]]]}
 AWAY = (-700, -500)
+
+
+@pytest.fixture(autouse=True)
+def desk(monkeypatch):
+    """사람이 자리에 있나. 진짜 입력은 안 본다."""
+    d = Bag(idle=0.0, locked=False)
+    monkeypatch.setattr(base, "idle_seconds", lambda: d.idle)
+    monkeypatch.setattr(wins, "locked", lambda: d.locked)
+    monkeypatch.setattr(base.Skin, "_freed", None)
+    return d
 
 
 @pytest.fixture
@@ -224,7 +234,7 @@ def test_both_at_once_is_one():
 
 @pytest.mark.parametrize("rows", (
     [use(61, 0, 0, week_end=10140)],                                        # 켜자마자
-    [use(50, 20, 92), use(200, 20, 0, week_end=10140)],                     # 꺼져 있던(잠든) 사이에 풀림
+    [use(50, 20, 92), use(60 + 721, 20, 0, week_end=10140)],                # PC 가 12시간 넘게 잠들어 있었다
     [use(10, 20, 92), use(12, 20, 0)],                                      # 값만 잠깐 튐
     [use(10, 20, 92), use(12, 20, 0, week_end=None), use(14, 20, 92)],
     [use(59, 20, 20), use(61, 20, 0, week_end=10140)],                      # 얼마 안 썼다
@@ -259,17 +269,99 @@ def test_dances_once_when_the_limit_is_freed(h):
     assert h.seen == ["한도풀림"]
 
 
-@pytest.mark.parametrize("wait, n", ((60, 1), (700, 0)))
-def test_waits_until_the_hand_lets_go(h, wait, n):
-    b, s = h.b, skin(h.b)
+def leave(h, desk):
+    """자리를 비운 사이 주간 한도가 풀렸다."""
+    s = skin(h.b)
     s.feel(use(50, 20, 92))
-    b.set_away(True)
+    desk.idle = 400
+    h.b.set_away(True)
     s.feel(use(61, 20, 0, week_end=10140))
-    h.run(wait)
+    h.run(5)
     assert not h.seen
-    b.set_away(False)
-    h.run(8)
+    return s
+
+
+def back(h, desk):
+    desk.idle = 0
+    h.b.set_away(False)
+
+
+@pytest.mark.parametrize("minutes, n", ((5, 1), (11, 1), (180, 1), (780, 0)))
+def test_shows_once_when_you_come_back(h, desk, minutes, n):
+    b, s = h.b, leave(h, desk)
+    h.t += minutes * 60
+    s.feel(use(61 + minutes, 20, 0, week_end=10140))
+    h.run(3)
+    assert not h.seen
+    back(h, desk)
+    hello = b.motion
+    assert b.busy and hello in ("점프", "인사")
+    until = b.until
+    while h.t < until - .1:         # 반기는 동작을 끊지 않는다
+        h.run(.04)
+        assert not h.seen and b.motion == hello
+    h.run(2)
     assert h.seen == ["한도풀림"] * n
+    s.feel(use(70 + minutes, 20, 0, week_end=10140))
+    h.run(60)
+    s = skin(b)                     # 껐다 켰다
+    s.feel(use(80 + minutes, 20, 0, week_end=10140))
+    h.run(20)
+    assert h.seen == ["한도풀림"] * n
+
+
+def test_freed_many_times_is_shown_once(h, desk):
+    s = leave(h, desk)
+    s.feel(use(100, 90, 0, five_end=120, week_end=10140))
+    s.feel(use(121, 0, 0, five_end=420, week_end=10140))
+    back(h, desk)
+    h.run(60)
+    assert h.seen == ["한도풀림"]
+
+
+def test_waits_for_the_lock_screen(h, desk):
+    leave(h, desk)
+    desk.locked = True
+    back(h, desk)                   # 비밀번호를 치는 중
+    h.run(60)
+    assert not h.seen
+    desk.locked = False
+    h.run(4)
+    assert h.seen == ["한도풀림"]
+
+
+def test_waits_for_real_input_before_away(h, desk):
+    s = skin(h.b)
+    s.feel(use(50, 20, 92))
+    desk.idle = 100                 # 자리비움이 되기 전에 풀렸다
+    s.feel(use(61, 20, 0, week_end=10140))
+    h.run(60)
+    assert not h.seen
+    desk.idle = 0
+    h.run(6)
+    assert h.seen == ["한도풀림"]
+
+
+def test_pc_slept_through_the_reset(h):
+    s = skin(h.b)
+    s.feel(use(50, 20, 92))
+    s.feel(use(240, 20, 0, week_end=10140))
+    h.run(8)
+    assert h.seen == ["한도풀림"]
+
+
+def test_rebuilt_skin_still_owes_it(h, desk):
+    s = leave(h, desk)
+    h.b.fine.freed_till = 0         # 스킨을 다시 지어 캐릭터가 새것이다
+    s.feel(use(90, 20, 0, week_end=10140))
+    back(h, desk)
+    h.run(8)
+    assert h.seen == ["한도풀림"]
+
+
+def test_lock_check_works_on_this_pc(monkeypatch):
+    monkeypatch.undo()
+    assert wins.locked() in (True, False)
 
 
 def test_wakes_from_the_full_limit(h):
@@ -278,7 +370,7 @@ def test_wakes_from_the_full_limit(h):
     h.run(3)
     assert h.b._mood == "잠"
     s.feel(use(61, 20, 0, week_end=10140))
-    h.run(2)
+    h.run(4)
     assert h.seen == ["한도풀림"]
 
 

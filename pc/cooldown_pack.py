@@ -553,17 +553,19 @@ def was_reset(before: float | None, after: float | None) -> bool:
     return before is not None and after is not None and before - after >= RESET_DROP
 
 
-FREED_LATE = 1200.0     # 초기화 시각에서 이만큼(초) 안에 안 값만 「막 풀린 것」으로 본다
+FREED_LATE = 1200.0     # 미리 풀린 것은 이만큼(초) 안에 이어 받은 값이어야 믿는다
+FREED_KEEP = 12 * 3600.0    # 풀린 지 이만큼(초) 안에 사람이 돌아오면 한 번 보여 준다
 FREED_SAME = 120.0      # 초기화 시각은 받을 때마다 조금 다르다. 이 안이면 같은 시각
 
 
 class Freed:
     """한도가 진짜로 막 풀렸나. 값이 크게 내려가고, 그 창의 초기화 시각이 지금 지났을 때 창 하나에 한 번만.
-    처음 받은 값, 꺼져 있던 사이에 풀린 것, 값이 잠깐 튄 것은 아니다."""
+    처음 받은 값, 꺼져 있던 사이에 풀린 것, 값이 잠깐 튄 것은 아니다. 보여 줄 것은 `shown()` 까지 하나만 남긴다."""
 
     def __init__(self):
         self.last: dict = {}    # 한도 → (퍼센트, 초기화 시각, 받은 때)
         self.done: dict = {}    # 한도 → 이미 알린 창의 초기화 시각
+        self.till = 0.0         # 아직 못 보여 준 것은 이때까지만
 
     @staticmethod
     def _sec(when) -> float | None:
@@ -586,9 +588,17 @@ class Freed:
             if end is None or done is not None and abs(end - done) < FREED_SAME:
                 continue
             early = now[1] is not None and now[1] > end + FREED_LATE and at - was[2] <= FREED_LATE     # 회사가 미리 풀어 줬다
-            if -FREED_SAME <= at - end <= FREED_LATE or at < end and early:
+            if -FREED_SAME <= at - end <= FREED_KEEP or at < end and early:
                 self.done[name], hit = end, True
+                self.till = max(self.till, min(at, end) + FREED_KEEP)
         return hit
+
+    def left(self, usage) -> float:
+        """보여 줄 것이 남았으면 버릴 때까지 남은 초, 없으면 0."""
+        return max(0.0, self.till - self._sec(usage.fetched_at))
+
+    def shown(self) -> None:
+        self.till = 0.0
 
 
 # ---------------------------------------------------------------- 그림 읽기·맞추기
