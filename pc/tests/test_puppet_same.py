@@ -50,15 +50,24 @@ def jobs():
                      "호떡": pull(lambda p: 5 * p, lambda p: 60 * p), "조금 눌림": pull(lambda p: 0, lambda p: 18 * p)}.items():
             out[f"늘이기 {n} {s}"] = {"손": w, "당김": True, "틱": 90, "쪽": s}
         spin = {str(5 + 4 * i): {"때": "빙글", "번": 4 + i} for i in range(4)}
+        out[f"꼬리쫓기 {s}"] = {"일": {"10": {"때": "꼬리쫓기"}}, "틱": 40, "쪽": s}
         out[f"공 {s}"] = {"일": spin | {"40": {"때": "누름"}, "60": {"때": "간지럼", "결": "결대로"}}, "틱": 120, "쪽": s}
     return out | {"가만히": {"틱": 120, "쪽": 1}}
 
 
 def play(job, want):
+    was, cp.LULL_SEC = cp.LULL_SEC, 1.5     # 쉬는 꼬리는 만져보기가 위젯보다 빠르다. 셈만 대조하게 빠르기를 맞춘다
+    try:
+        return _play(job, want)
+    finally:
+        cp.LULL_SEC = was
+
+
+def _play(job, want):
     """위젯의 셈에 같은 손길을 넣는다 → [(값, [꼬리, 몸, 귀, 발])]. 떨어지는 빠르기와 높이는 위젯이 따로 셈하므로 기준의 것을 쓴다."""
     p, sign, rows = cp.Puppet(cp.Model(dp.model(), ""), 1), job["쪽"], []
     pulled = job.get("당김")
-    p.pose = {**p.pose, "몸": dp.HANG if "손" in job and not pulled else dp.SIT}
+    p.pose, p.lull = {**p.pose, "몸": dp.HANG if "손" in job and not pulled else dp.SIT}, True
     if pulled:
         p.pull_on()
     elif "손" in job:
@@ -69,7 +78,7 @@ def play(job, want):
         now, hand, hung = want[i], job["손"][i + 1] if i + 1 < len(job.get("손", ())) else None, p.grip
         act = job.get("일", {}).get(str(i))
         if act and p.ball is None:
-            p.ball_on()
+            p.chase_on() if act["때"] == "꼬리쫓기" else p.ball_on()
         elif act:
             {"빙글": lambda: p.ball_push(330), "누름": lambda: p.ball_push(160, hop=True), "간지럼": p.ball_nap}[act["때"]]()
         if pulled:

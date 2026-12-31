@@ -58,6 +58,15 @@ PRESS_FROM = 7.0                # 아래로는 바 끝까지 남은 자리가 �
 FLAT_BY = 10.0                  # 누른 자리에서 이만큼(px) 내리누르면 다 납작해진다 (배에서 화면 끝까지 8px 쯤 남는다)
 BALL_FROM = 4                   # 휠을 `SPIN_WINDOW` 안에 이만큼 굴리면 공이 된다
 SET_DOWN = 300.0                # 바에 내려놓을 때 닿는 빠르기 (px/초)
+# 커서로 거는 놀이 (12-31). ★ 일하는 커서에 저절로 나오면 안 된다: 사냥은 만져보기(폭 20 · 1초 · 3번)보다 조였고
+# (바 곁 단추를 잇달아 누르는 흉내에서 2시간에 18번 → 0번), 눈싸움은 요즘 만진 캐릭터만 한다. 무대 px 는 46px 바에서 1/8 이다
+HUNT_NEAR, HUNT_WIDE, HUNT_TURN = 420.0, (64.0, 400.0), 0.5     # 머리에서 이 안 · 한 번 오가는 폭 · 다음 되돌림까지의 초
+HUNT_TURNS, HUNT_GAP, HUNT_REST = 4, 4.0, 3.0   # 잇달아 되돌린 수 · 다시 덮칠 때까지 · 덮친 뒤 「지나감」을 안 하는 초
+STARE_SEC, STARE_GAP, STARE_STILL = 2.0, 180.0, 1.5     # 얼굴 위에 가만히 둔 초 · 다시 할 때까지 · 이만큼(px)은 가만히 둔 것
+STARE_MET = 60.0                # 만진 지 이 안일 때만 (숫자를 보거나 읽느라 얼굴 위에 둔 커서에는 안 한다)
+CHASE_WAIT, CHASE_LATE = 0.5, 4.0   # 맴돌던 커서가 멈춘 뒤 제 꼬리를 쫓기까지 · 이보다 늦으면 만다
+FREED_KEEP = 600.0              # 한도가 풀렸는데 다른 일을 하는 중이면 이만큼 기다렸다 기뻐한다
+IDLE = ("서기", "쳐다보기", "갸웃")
 AGAIN_SEC = 60.0                # 「번」(누름 말고): 이 안에 되풀이된 수
 FEEL = {"결대로": 0.25, "거꾸로": -0.3, "비빔": -0.05, "하트": 0.35, "먹기": 0.5, "어질": -0.2, "헤롱": -0.3,
         "기절": -0.5, "날아감": -0.3, "포기": -0.4, "깸": -0.15}
@@ -130,6 +139,13 @@ class Hands:
         self.pulled = self.chain_end = -99.0
         self.pull_at = (0.0, 0.0)           # 늘이려고 누른 손 자리
         self.back = False                   # 등을 돌렸다가 아직 안 돌아봤다
+        self.swing = [None, 0, 0.0, -99.0, 0]   # 커서가 오간 것: [앞 x, 쪽, 되돌린 x, 그때, 잇달아 되돌린 수]
+        self.stare = None                   # 얼굴 위에 가만히 둔 커서 (언제부터, x, y)
+        self.met = -999.0                   # 마지막으로 누르거나 끌거나 놀아 준 때 (쓰다듬기는 지나가는 커서로도 되어 뺀다)
+        self.stared = False                 # 그 커서와 이미 눈싸움했다 (얼굴에서 비켜야 다시)
+        self.chase_at = None                # 커서를 보느라 맴돈 때. 멈추면 제 꼬리를 쫓는다
+        self.game, self.game_end = (), 0.0  # 지금 하는 놀이의 자세들과 끝날 때
+        self.freed_till = 0.0               # 한도가 풀려 기뻐하는 것을 이때까지 미뤄 둔다
         self.hour = lambda: time.localtime().tm_hour + time.localtime().tm_min / 60
 
     def _open_model(self) -> None:
@@ -175,6 +191,11 @@ class Hands:
         resting = b.motion == "서기" and not b.mode and not out and not b.held
         p.lull, p.fret = resting and p.look is None, cp.FRET if resting and b._mood == "허둥" else ""
         p.low, p.base = not out, self.f.base or self.f.model.tall
+        p.room = None
+        if not out:
+            lo, hi = b._bounds()
+            left, right = max(0.0, b.x - lo) / s, max(0.0, hi - b.x) / s
+            p.room = (left, right) if sign > 0 else (right, left)
         t = b._toss
         air = (t["vx"] * sign, t["vy"]) if t is not None else None
         floor = self._floor(now, s) if out else None
@@ -320,7 +341,7 @@ class Hands:
             self.shot = self.found.get(clip.key)
         self.shot_at, self.flash_end, self.chain_end = now, 0.0, -99.0
         if self.pup is not None and self.b._carry is None and self.pup.v["옆"].v:
-            self.b.x += self.pup.v["옆"].v * self.sign() * self.scale()     # 비켜 선 자리에 그대로 있는다
+            self.b.x += self.pup.side * self.sign() * self.scale()     # 비켜 선 자리에 그대로 있는다
             self.pup.v["옆"].v = self.pup.v["옆"].s = 0.0
         if clip.key in self.f.poses:
             self.pup.begin(self.f.poses[clip.key])
@@ -438,6 +459,7 @@ class Hands:
         self.same = self.same + 1 if taps > 1 and self.place == self.tap_place else 1
         self.taps, self.stage, self.tap_place, self.tap_at = taps, stage, self.place, now
         self.heart.add(TAP_FEEL[min(stage, 2)], now)
+        self.met = now
         half = max(1.0, b.w / 2)
         self.push.v += -max(-1.0, min(1.0, self.side / half)) * SHOVE_HZ * math.tau * 0.9
         if self.pup is not None and self.doll and self.pup.m.bodies[self.pup.pose["몸"]]["차례"]:
@@ -472,8 +494,12 @@ class Hands:
         """커서가 몸 가운데에서 (dx, dy) 에 있다. 휙 스치거나 둘레를 맴돌면 그 그림을 튼다."""
         (was, ox, oy), self.cursor = self.cursor, (now, dx, dy)
         gap, b = now - was, self.b
-        if not 0 < gap <= 0.15 or b.held or self.sulking or b.mode not in ("", "봄") or b.motion not in ("서기", "쳐다보기", "갸웃"):
-            self.round = 0.0
+        if not 0 < gap <= 0.15 or b.held or self.sulking or b.mode not in ("", "봄") or b.motion not in IDLE or self.playing:
+            self.round, self.swing[0], self.swing[4], self.stare = 0.0, None, 0, None
+            if not self.playing:
+                self.chase_at = None
+            return
+        if self._games(now, dx, dy):
             return
         far, step = math.hypot(dx, dy), math.hypot(dx - ox, dy - oy)
         if ROUND_NEAR < far <= EYE_REACH and math.hypot(ox, oy) > ROUND_NEAR:
@@ -487,10 +513,131 @@ class Hands:
             self.round = 0.0
         if abs(self.round) >= ROUND_FULL and self.flash("맴돎"):
             self.round = math.copysign(ROUND_FULL - 180, self.round)    # 계속 돌면 이어서 튼다
-        elif b.motion == "서기" and step / gap >= PASS_SPEED:
+            self.chase_at = now
+        elif b.motion == "서기" and step / gap >= PASS_SPEED and not self.swing[4] \
+                and now - self.flashed.get("사냥", -99.0) > HUNT_REST:
             q = max(0.0, min(1.0, -(ox * (dx - ox) + oy * (dy - oy)) / (step * step)))
             if math.hypot(ox + (dx - ox) * q, oy + (dy - oy) * q) <= b.height * 0.7:
                 self.flash("지나감", PASS_GAP)
+
+    # ------------------------------------------------ 커서로 거는 놀이
+    @property
+    def playing(self) -> bool:
+        """사냥이나 눈싸움처럼 끝까지 보여 줄 놀이를 하는 중인가."""
+        return self.b.now() < self.game_end and self.b.clip is not None and self.b.clip.key in self.game
+
+    @property
+    def staring(self) -> bool:
+        """곧 눈싸움이 될 커서인가 (그동안은 쳐다보기로 안 넘어간다)."""
+        return self.stare is not None and not self.stared
+
+    def _games(self, now: float, dx: float, dy: float) -> bool:
+        """커서가 몸 가운데에서 (dx, dy). 놀이를 시작했으면 참."""
+        b, p = self.b, self.pup
+        if p is None or not self.doll or b._carry is not None or not self.bare():
+            self.stare, self.chase_at, self.swing[4] = None, None, 0
+            return False
+        if self.chase_at is not None:       # 맴돌던 커서가 멈췄거나 갔다: 어지러운 그림이 끝나면 제 꼬리를 쫓는다
+            if now - self.round_at > CHASE_LATE:
+                self.chase_at = None
+            elif now - self.round_at > CHASE_WAIT and now >= self.flash_end:
+                self.chase_at = None
+                return self._chase()
+        s = self.scale()
+        if math.hypot(dx, dy) > HUNT_NEAR * s + b.height:
+            self.stare, self.stared, self.swing[0], self.swing[4] = None, False, None, 0
+            return False
+        sign = self.sign()
+        x, y = (dx - self._aside()) / s, (dy - b.height / 2) / s
+        spot = p.zone(x, y, sign, self.f.places)
+        hx, hy = cp.at(p.frame(sign), *p.cell()["머리"][:2])
+        return self._stare(now, dx, dy, spot) or self._hunt(now, x, math.hypot(x - hx, y - hy) < HUNT_NEAR, bool(spot))
+
+    def _stare(self, now: float, dx: float, dy: float, spot: str) -> bool:
+        """얼굴 위에 커서를 가만히 두면 눈을 안 깜빡이고 버틴다. 한 번 하면 커서가 얼굴에서 비킬 때까지 다시 안 한다."""
+        if spot != "얼굴":
+            self.stare, self.stared = None, False
+            return False
+        if self.stared or now - self.flashed.get("눈싸움", -999.0) < STARE_GAP or self.b.motion != "서기" or self.b.mode \
+                or now - self.met > STARE_MET or self.pup.sulk > 0 or "눈싸움" not in self.f.shots:
+            self.stare = None
+            return False
+        if self.stare is None or math.hypot(dx - self.stare[1], dy - self.stare[2]) > STARE_STILL:
+            self.stare = now, dx, dy
+        if now - self.stare[0] < STARE_SEC:
+            return False
+        self.stare, self.stared = None, True
+        return self.play("눈싸움")
+
+    def _hunt(self, now: float, x: float, near: bool, on: bool) -> bool:
+        """몸 곁에서 커서를 좁게 좌우로 흔들면 씰룩이다 덮친다."""
+        was, way, turn, turned, n = self.swing
+        if not near:
+            n = 0
+        elif not on and was is not None and abs(x - was) > 3:
+            to = 1 if x > was else -1
+            if to != way:
+                n = n + 1 if HUNT_WIDE[0] <= abs(was - turn) <= HUNT_WIDE[1] and now - turned < HUNT_TURN else 0
+                way, turn, turned = to, was, now
+        self.swing = [x, way, turn, turned, n]
+        if n < HUNT_TURNS or self.dizzy() or self.chase_at is not None or now - self.flashed.get("사냥", -99.0) <= HUNT_GAP:
+            return False
+        self.swing[4] = 0
+        return self.play("사냥", look=True)
+
+    def play(self, when: str, look: bool = False) -> bool:
+        """놀이 하나를 끝까지 튼다. `look` 이면 커서 쪽으로 돌아선다."""
+        b, now = self.b, self.b.now()
+        got = self.f.pick(when, self.facts(when))
+        if got is None:
+            return False
+        b._end_look()
+        b.target = b._walk_clip = None
+        b._push_next = False
+        if look and abs(self.cursor[1]) > 1:
+            b._face(1 if self.cursor[1] > 0 else -1)
+        self.count(when, now)
+        self.flashed[when] = now
+        if when == "사냥":
+            self.met = now
+        self._found(got)
+        self.once("서기", got[1])
+        self.game, key = [], got[1]
+        while key and key not in self.game:
+            self.game.append(key)
+            key = self.f.pose(self.f.poses[key].get("다음", ""))
+        self.game_end = b.until
+        return True
+
+    def _chase(self) -> bool:
+        """제 꼬리를 쫓아 제자리에서 돌다가 어질하게 풀린다."""
+        b, p = self.b, self.pup
+        if p.sulk > 0 or self.f.model.ball is None or b.motion not in IDLE:
+            return False
+        b._end_look()
+        b._play_clip("공", cf.clip_of(self.f.still), 3600, busy=True, restart=True)
+        p.chase_on()
+        self.met = b.now()
+        b.mode, b.target, b._ret = "공", None, None
+        b.y = b.vy = 0.0
+        return True
+
+    def freed(self) -> bool:
+        """한도가 풀렸다. 기뻐할 자세가 있으면 참 (지금 바쁘면 `FREED_KEEP` 안에 틈이 날 때)."""
+        if "한도풀림" not in self.f.shots or not self.bare():
+            return False
+        self.freed_till = self.b.now() + FREED_KEEP
+        return True
+
+    def _joy(self, now: float) -> bool:
+        b = self.b
+        if now >= self.freed_till:
+            self.freed_till = 0.0
+        elif not b.mode and b._mood not in ("잠", "오류") and b._carry is None and not b._interacting() and b.motion != "잠" \
+                and now >= self.flash_end and not self.playing and self.f.model.ready and self.bare():
+            self.freed_till = 0.0
+            return self.play("한도풀림")
+        return False
 
     # ------------------------------------------------ 늘이기
     def can_pull(self) -> bool:
@@ -565,13 +712,14 @@ class Hands:
             return False
         self.b._play_clip("공", cf.clip_of(self.f.still), 3600, busy=True, restart=True)
         self.pup.ball_on()
+        self.met = self.b.now()
         return True
 
     def ball_tick(self, now: float) -> None:
         """구른 만큼 옮기고, 결대로 쓰다듬으면 재운다. 풀릴 때면 `Buddy` 를 평소로 돌린다."""
         b, g = self.b, self.pup.ball
         lo, hi = b._bounds()
-        go, g["간"] = g["간"] * self.scale() * self.sign(), 0.0
+        go, g["간"] = 0.0 if g.get("제자리") else g["간"] * self.scale() * self.sign(), 0.0
         if hi - lo >= 4:        # 좁으면 제자리에서 구른다
             x = b.x + go
             b.x = min(max(x, lo), hi)
@@ -639,6 +787,7 @@ class Hands:
         self.place = self.place_at(-ox, oy, b._k if b._carry is not None else 1.0)
         self.hand, self.grab_at, self.grab_from, self.grip = (x, y), b.now(), (ox, oy), None
         self.speeds, self.turned, self.moved = [], -99.0, b.now()
+        self.met = b.now()
         self.grain = ""
         self.sway.at = None
         if self.pup is not None:
@@ -782,6 +931,12 @@ class Hands:
             dirty = True
         if b._toss is not None:
             self.way = "위" if b._toss["vy"] < 0 else "아래"
+        if self.freed_till:
+            dirty = self._joy(now) or dirty
+        if self.game_end and now >= self.game_end:      # 놀이가 끝났다: 앉은 자세로
+            ours = b.clip is not None and b.clip.key in self.game
+            self.game, self.game_end = (), 0.0
+            dirty = ours and self._back() or dirty
         dirty = self._settle(now) or dirty
         if self.pup is not None:
             dirty = self._doll_tick(now) or dirty

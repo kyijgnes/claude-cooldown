@@ -51,6 +51,7 @@ import random
 import re
 import shutil
 import time
+from datetime import timezone
 from itertools import islice
 from typing import NamedTuple
 
@@ -550,6 +551,44 @@ def mood(main: float | None, week: float | None) -> str:
 def was_reset(before: float | None, after: float | None) -> bool:
     """주인공 한도가 초기화됐는가. 크게 떨어졌을 때만 (작은 오르내림은 무시)."""
     return before is not None and after is not None and before - after >= RESET_DROP
+
+
+FREED_LATE = 1200.0     # 초기화 시각에서 이만큼(초) 안에 안 값만 「막 풀린 것」으로 본다
+FREED_SAME = 120.0      # 초기화 시각은 받을 때마다 조금 다르다. 이 안이면 같은 시각
+
+
+class Freed:
+    """한도가 진짜로 막 풀렸나. 값이 크게 내려가고, 그 창의 초기화 시각이 지금 지났을 때 창 하나에 한 번만.
+    처음 받은 값, 꺼져 있던 사이에 풀린 것, 값이 잠깐 튄 것은 아니다."""
+
+    def __init__(self):
+        self.last: dict = {}    # 한도 → (퍼센트, 초기화 시각, 받은 때)
+        self.done: dict = {}    # 한도 → 이미 알린 창의 초기화 시각
+
+    @staticmethod
+    def _sec(when) -> float | None:
+        if when is None:
+            return None
+        return (when if when.tzinfo else when.replace(tzinfo=timezone.utc)).timestamp()
+
+    def feed(self, usage) -> bool:
+        """새 사용량. 이번에 풀린 한도가 있으면 참."""
+        at, hit = self._sec(usage.fetched_at), False
+        for name in ("five", "week"):
+            limit = getattr(usage, name)
+            if limit.pct is None:
+                continue
+            was, now = self.last.get(name), (limit.pct, self._sec(limit.resets_at), at)
+            self.last[name] = now
+            if was is None or not was_reset(was[0], now[0]):
+                continue
+            end, done = was[1], self.done.get(name)
+            if end is None or done is not None and abs(end - done) < FREED_SAME:
+                continue
+            early = now[1] is not None and now[1] > end + FREED_LATE and at - was[2] <= FREED_LATE     # 회사가 미리 풀어 줬다
+            if -FREED_SAME <= at - end <= FREED_LATE or at < end and early:
+                self.done[name], hit = end, True
+        return hit
 
 
 # ---------------------------------------------------------------- 그림 읽기·맞추기

@@ -453,6 +453,8 @@ class Skin:
         if ch is not None and hasattr(ch, "set_away"):
             ch.set_away(away)
 
+    _freed = None       # `cooldown_pack.Freed`
+
     def feel(self, usage: Usage) -> None:
         """사용량을 캐릭터 기분으로 넘긴다(스킨의 `show` 가 부른다). 주인공 한도(5시간, 없으면 주간)가
         풀렸으면 축하."""
@@ -463,7 +465,12 @@ class Skin:
         ch.set_mood(char_mood(now, usage.week.pct))
         # 주인공이 5시간에서 주간으로 바뀐 것은 풀린 게 아니다. 같은 한도끼리만 대조한다
         kind, before = getattr(self, "_feel_main", (usage.no_five, None))
-        if (kind == usage.no_five and cooldown_pack.was_reset(before, now)
+        if getattr(ch, "fine", None) is not None:       # 세부 자료가 있는 캐릭터: 5시간이든 주간이든 진짜로 풀린 순간에 한 번
+            if self._freed is None:
+                self._freed = cooldown_pack.Freed()
+            if self._freed.feed(usage):
+                ch.freed()
+        elif (kind == usage.no_five and cooldown_pack.was_reset(before, now)
                 and hasattr(ch, "celebrate")):
             ch.celebrate()
         self._feel_main = (usage.no_five, now)

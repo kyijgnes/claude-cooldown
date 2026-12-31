@@ -42,7 +42,7 @@ SPRINGS = {"쏠림": (-4.4, 4.4), "눌림": (-2.2, 3.2), "흔들": (-58.0, 58.0)
 PAW_MAX = 70.0              # 매달린 발이 도는 끝
 REST = {"늘임": 1.0, "꼬리각": 200.0, "굽이": -21.0, "끝": -21.0}
 SWISH = {"꼬리각": (200.0, 5.0, math.tau / 1.5, 0.0), "굽이": (-21.0, 5.0, math.tau / 1.5, 1 / 1.5), "끝": (-21.0, 9.0, math.tau / 1.5, 2 / 1.5)}
-LULL_SEC, LULL_K, LULL_GAP = 4.2, 0.5, 26.0     # 쉬는 동안의 꼬리: 한 번 살랑이는 시간 · 크기 · 살랑이고 멈추는 한 바퀴
+LULL_SEC, LULL_K, LULL_GAP = 4.2, 0.5, 26.0     # 쉬는 동안의 꼬리: `SWISH` 를 1.5 로 나눈 이 배만큼 느리게(11.7초에 한 번) · 크기 · 살랑이고 멈추는 한 바퀴
 FRET = "못마땅"              # 사용량이 급할 때 앉아 있는 얼굴
 KICK_MAX = 1500.0
 FAR_MAX, TURN_MAX = 4000.0, 20.0     # 모델에 적힌 자리(무대 px)와 틀의 배율이 넘지 못하는 수
@@ -58,6 +58,8 @@ LONG_AT, FLAT_AT = (1.12, 1.46, 1.78, 2.12), (0.3, 0.66)    # 이 값부터 다�
 LONG_MAX, POP_AT = 2.3, 2.45     # 늘어나는 끝 · 이만큼 넘게 당기면 발이 떨어진다
 FLAT_PX = 40.0              # 이만큼(무대 px) 누르면 다 납작해진다
 BALL_SEC, NAP_SEC = 6.0, 15.0   # 공이 가만히 있다 풀리는 시간 · 공인 채 자는 시간
+CHASE_SPIN, CHASE_SEC = 760.0, 1.4      # 제 꼬리 쫓기: 도는 빠르기(도/초) · 도는 시간
+SIDE_MIN = 55.0             # 바 안에서 자리가 없어도 옆으로 이만큼(무대 px)은 비켜 선다
 FINE_PX = 56                # 이보다 큰 그림은 두 배로 그려 줄이지 않는다
 
 
@@ -374,6 +376,7 @@ class Puppet:
         self.popped = False     # 너무 당겨 발이 떨어졌다
         self.ball = None        # 공 {"각", "빠르기", "초", "잠", "간", "풀림"}
         self.mien = ("", 0.0)   # 잠깐 짓는 얼굴과 남은 초
+        self.room = None        # 바 안에서 뒤·앞으로 갈 수 있는 무대 px. 그보다 멀리 뛰지 않는다
 
     # ---- 자세
     def begin(self, pose: dict) -> None:
@@ -515,6 +518,13 @@ class Puppet:
         self.ball = {"각": 0.0, "빠르기": 0.0, "초": 0.0, "잠": 0.0, "간": 0.0, "풀림": False, "더": 300.0}
         self.v["말랑"].s -= 1.4
         self.v["눌림"].s += 10
+
+    def chase_on(self) -> None:
+        """제 꼬리를 쫓아 제자리에서 돈다: 말려 돌다 금세 풀리는 공."""
+        self.begin(self.still())
+        self.ball = {"각": 0.0, "빠르기": 0.0, "초": BALL_SEC - CHASE_SEC - DT, "잠": 0.0, "간": 0.0, "풀림": False, "더": CHASE_SPIN,
+                     "제자리": True}
+        self.v["말랑"].s -= 1.2
 
     def ball_push(self, more: float, hop: bool = False) -> None:
         """휠로 더 굴리거나 눌러서 통 튀긴다."""
@@ -799,6 +809,12 @@ class Puppet:
     def cell(self) -> dict:
         return self.m.cells[self.cell_i()]
 
+    @property
+    def side(self) -> float:
+        """옆으로 비켜 선 만큼 (앞쪽 +, 무대 px). 바 안에서는 갈 수 있는 데까지만."""
+        x = self.v["옆"].v
+        return x if self.room is None else clamp(x, -max(SIDE_MIN, self.room[0]), max(SIDE_MIN, self.room[1]))
+
     def frame(self, sign: int = 1) -> tuple:
         """몸 칸의 원점 px → 발에서 잰 무대 px."""
         c, v = self.cell(), self.v
@@ -827,7 +843,7 @@ class Puppet:
             top = -c["머리"][1] + c["머리"][2] * 1.2
             sy = min(sy, self.base / top)
             up = min(up, self.base - top * sy + 12)
-        m = mul(mul(move(v["옆"].v * sign, -up), grow(sign, 1)), turn(v["돌림"].v + self.lean.v))
+        m = mul(mul(move(self.side * sign, -up), grow(sign, 1)), turn(v["돌림"].v + self.lean.v))
         return mul(m, grow(sx, sy))
 
     def plan(self, sign: int = 1) -> list:
@@ -880,6 +896,12 @@ class Puppet:
             if d < far:
                 best, far = name, d
         return best
+
+    def zone(self, x: float, y: float, sign: int, places: dict) -> str:
+        """발에서 잰 무대 px (x, y) 가 드는 몸 자리의 네모. 몸 밖이면 빈 글자."""
+        x, y = at(inv(self.frame(sign)), x, y)
+        body = re.sub(r"[+-]?\d+$", "", self.cell()["이름"])
+        return next((n for n, (l, t, r, b) in places.get(body) or places.get("기본") or () if l <= x <= r and t <= y <= b), "")
 
     def _gap(self, part: str, row, x, y, s) -> float:
         """그 부품의 칠해진 데까지 얼마나 떨어졌나 (칸을 줄인 그림의 px, 대충)."""

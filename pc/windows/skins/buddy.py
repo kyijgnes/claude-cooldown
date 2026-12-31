@@ -1691,6 +1691,11 @@ class Buddy:
         if rubbed:  # 문질렀다: 간지럼으로 올라가 떠날 때까지 그대로
             self._pick_look("간지럼")
             return
+        if self.fine is not None and (self.fine.playing or self.fine.staring):     # 사냥·눈싸움은 끝까지. 끝난 뒤부터 다시 센다
+            look["since"] = max(look["since"], now - WATCH_LOOK / 2)
+            self._hover = None
+            self._freeze(now)
+            return
         # 몸 위에 (조금 떨려도) HOVER_SEC 머물면 갸웃. 쳐다보기에서 한 단계 올라가는 것이라 1모션에 맞다
         tilt = self._hovering(px, py, cx, cy, now)
         if look["pick"] in (None, "쳐다보기") and tilt:
@@ -1815,6 +1820,11 @@ class Buddy:
         """누르기 반응처럼 mode 없이 도는 상호작용 그림을 트는 중인가."""
         return ((self.busy and self.motion in pack.INTERACT) or self._pending is not None or self.held
                 or self._hop_at is not None or self.fine is not None and self.fine.sulking)
+
+    def freed(self) -> None:
+        """한도 하나가 막 풀렸다 (세부 자료가 있는 캐릭터만, `base.feel`)."""
+        if not self.fine.freed():
+            self.celebrate()
 
     def celebrate(self) -> None:
         if self.mode or self._interacting():
